@@ -10,14 +10,12 @@ import rclpy
 from py_trees.common import Status
 
 import robokudo.annotators.detected_objects_announcer
-from robokudo.annotators.detected_objects_announcer import (
-    DetectedObjectsAnnouncer,
-    RobotVoiceInput,
-)
+from robokudo.annotators.detected_objects_announcer import DetectedObjectsAnnouncer
 from robokudo.annotators.exceptions import RobotVoiceMessagesUnavailable
 from robokudo.pipeline import Pipeline
 from robokudo.types.annotation import Classification
 from robokudo.types.scene import ObjectHypothesis
+from semantic_digital_twin.robots.hsrb import HSRBSpeechEngine
 
 
 # %% helpers
@@ -98,7 +96,7 @@ def test_update_says_sentence_in_english_through_robot_voice(node):
     received = []
     node.create_subscription(
         voice_messages.Voice,
-        RobotVoiceInput.TOPIC,
+        HSRBSpeechEngine.topic,
         received.append,
         10,
     )

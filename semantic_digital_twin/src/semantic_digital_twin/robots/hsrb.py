@@ -11,7 +11,7 @@ from dataclasses import dataclass, field
 from enum import StrEnum
 from importlib.resources import files
 from pathlib import Path
-from typing_extensions import Self
+from typing_extensions import Any, Self
 
 from krrood.patterns.classproperty import classproperty
 from semantic_digital_twin.adapters.sensors.lidar import Lidar, LidarSource
@@ -43,6 +43,7 @@ from semantic_digital_twin.robots.robot_part_mixins import (
     HasTwoFingers,
     HasSensors,
 )
+from semantic_digital_twin.robots.speech_engine import HasSpeechEngine, SpeechEngine
 from semantic_digital_twin.robots.robot_parts import (
     AbstractRobot,
     Arm,
@@ -607,8 +608,33 @@ class HSRBMobileBase(
         )
 
 
-@dataclass(eq=False)
-class HSRB(AbstractRobot, HasMobileBase[HSRBMobileBase]):
+# %% Speech engine
+
+
+@dataclass(eq=False, kw_only=True)
+class HSRBSpeechEngine(SpeechEngine):
+    """
+    The speech engine Toyota runs on the HSRB.
+    """
+
+    @classproperty
+    def topic(cls) -> str:
+        return "/talk_request"
+
+    @classproperty
+    def message_type(cls) -> str:
+        return "tmc_voice_msgs/msg/Voice"
+
+    @classmethod
+    def create_message(cls, *, message_class: type, sentence: str) -> Any:
+        return message_class(sentence=sentence, language=message_class.ENGLISH)
+
+
+# %% Robot
+
+
+@dataclass(eq=False, kw_only=True)
+class HSRB(AbstractRobot, HasMobileBase[HSRBMobileBase], HasSpeechEngine):
     """
     The HSRB Robot built by Toyota.
 
@@ -619,6 +645,10 @@ class HSRB(AbstractRobot, HasMobileBase[HSRBMobileBase]):
         robot, they are tuned for the simulated joints to follow their commanded
         positions.
     """
+
+    @classproperty
+    def speech_engine(cls) -> type[SpeechEngine]:
+        return HSRBSpeechEngine
 
     @classmethod
     def get_ros_file_path(cls) -> str:
