@@ -1,7 +1,7 @@
 """
-Stand-ins for the microphone driver, the loudspeaker, the ``piper`` program, the Whisper
-model and the Silero model, so tests run without audio hardware, Piper or a model
-download.
+Stand-ins for the microphone driver, the loudspeaker, the ``piper`` program, the voice
+repository, the Whisper model and the Silero model, so tests run without audio hardware,
+Piper or a download.
 """
 
 from __future__ import annotations
@@ -15,10 +15,13 @@ from threading import Event, Thread
 import numpy as np
 import sounddevice
 from cramspeech.microphone import Recording
+from cramspeech.piper import PiperVoiceFile
 from cramspeech.speech_detection import SpeechDetector
 from faster_whisper.transcribe import Segment
 from krrood.patterns.called_positionally import called_positionally
 from typing_extensions import Any, Callable, Iterator, Self
+
+from .dataset_files import DownloadedVoiceFile
 
 
 # %% Microphone driver
@@ -278,6 +281,29 @@ class PiperProgram:
         return subprocess.CompletedProcess(
             args=command, returncode=0, stdout=self.samples.tobytes(), stderr=b""
         )
+
+
+@dataclass(kw_only=True)
+class PiperVoiceRepository:
+    """
+    Takes the place of :func:`huggingface_hub.hf_hub_download` for the Piper voice
+    repository: keeps every request and serves the voice files of the test dataset.
+    """
+
+    requests: list[tuple[str, str]] = field(default_factory=list)
+    """
+    The repository and the file name of each request, in request order.
+    """
+
+    def download(self, *, repo_id: str, filename: str) -> str:
+        """
+        :return: The configuration of the test voice for a configuration, the model
+            otherwise.
+        """
+        self.requests.append((repo_id, filename))
+        if filename.endswith(PiperVoiceFile.CONFIGURATION):
+            return str(DownloadedVoiceFile.CONFIGURATION)
+        return str(DownloadedVoiceFile.MODEL)
 
 
 @dataclass(kw_only=True)

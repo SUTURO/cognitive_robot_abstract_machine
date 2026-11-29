@@ -1,13 +1,16 @@
 """
-Fixtures that replace the microphone driver, the models, the ``piper`` program and the
-loudspeaker, the recordings tests play through them, and background listeners.
+Fixtures that replace the microphone driver, the models, the ``piper`` program, the
+voice repository and the loudspeaker, the recordings tests play through them, and
+background listeners.
 """
 
 from __future__ import annotations
 
+import shutil
 import subprocess
 from threading import Thread
 
+import huggingface_hub
 import pytest
 import sounddevice
 from cramspeech.microphone import Microphone, Recording
@@ -25,6 +28,7 @@ from .dataset.stand_ins import (
     ModelHearingSpeechInEverySound,
     ModelReturningSegments,
     PiperProgram,
+    PiperVoiceRepository,
     ReplayingInputDevice,
     SteppedInputDevice,
 )
@@ -116,11 +120,24 @@ def audio_devices_of_a_desktop(
 @pytest.fixture
 def piper_program(monkeypatch: pytest.MonkeyPatch) -> PiperProgram:
     """
-    Replaces running the ``piper`` program with a stand-in for the duration of a test.
+    Replaces running the ``piper`` program with a stand-in, and makes the ``PATH`` hold
+    that program, for the duration of a test.
     """
     program = PiperProgram()
     monkeypatch.setattr(subprocess, "run", program.run)
+    monkeypatch.setattr(shutil, "which", lambda program_name: program_name)
     return program
+
+
+@pytest.fixture
+def piper_voice_repository(monkeypatch: pytest.MonkeyPatch) -> PiperVoiceRepository:
+    """
+    Replaces :func:`huggingface_hub.hf_hub_download` with a stand-in that serves the
+    test voice for the duration of a test, so no test reaches the network.
+    """
+    repository = PiperVoiceRepository()
+    monkeypatch.setattr(huggingface_hub, "hf_hub_download", repository.download)
+    return repository
 
 
 @pytest.fixture

@@ -9,6 +9,7 @@ name = "cramspeech"
 version = "0.0.0"
 dependencies = [
     "faster-whisper>=1.2.1",
+    "huggingface_hub",
     "krrood>=26.10.0",
     "llama-cpp-python>=0.3.36",
     "numpy",

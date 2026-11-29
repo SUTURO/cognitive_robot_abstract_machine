@@ -229,24 +229,29 @@ for plan in instruction_plans.plans:               # one plan per task of the in
 
 ## Testing on a laptop
 
-`cramspeech.piper_speaker.Speaker` says sentences on the laptop with a [Piper](https://github.com/OHF-Voice/piper1-gpl)
+`cramspeech.piper.Speaker` says sentences on the laptop with a [Piper](https://github.com/OHF-Voice/piper1-gpl)
 voice, the engine the HSR speaks with, so answers and self-hearing can be tried without the
 robot. It is for testing only: on the robot, speak through its speech node.
 
+Install Piper, which runs as its own program, with:
+
 ```bash
-uv tool install piper-tts                          # Piper runs as its own program, `piper`
-uv tool run --from piper-tts python -m piper.download_voices --data-dir voices en_GB-jenny_dioco-medium
+uv tool install piper-tts                          # puts the program `piper` on the PATH
 ```
 
 ```python
-from pathlib import Path
+from cramspeech.piper import PiperVoice, Speaker
 
-from cramspeech.piper_speaker import Speaker
-
-speaker = Speaker(voice_model=Path("voices/en_GB-jenny_dioco-medium.onnx"))
+speaker = Speaker()                                # Toya's voice, `PiperVoice.JENNY`
+# speaker = Speaker(voice=PiperVoice.RYAN)         # an American man
 with recognizer.microphone.mute():
     speaker.say(text="Hello, I am Toya.")          # returns once the sentence was played
 ```
+
+A voice downloads into `~/.cache/huggingface/hub` on first use, like the Whisper models, and
+is not downloaded again. Each voice has its own license, in its `MODEL_CARD` in
+[`rhasspy/piper-voices`](https://huggingface.co/rhasspy/piper-voices). Jenny allows commercial use
+and asks to be credited as "Jenny (Dioco)" wherever it speaks. Ryan is CC BY-NC-SA 4.0, for non-commercial use only.
 
 The tests replace the microphone, the models and Piper with stand-ins, so they need no audio
 hardware or download. From the repository root:
@@ -263,5 +268,6 @@ CRAM_ORM_BUILD=never python -m pytest test/cramspeech_test --confcutdir=test/cra
 | `MicrophoneStopped` | the input device stops delivering audio, for example when it is unplugged |
 | `SampleRateMismatch` | a recording reaches a model at a sample rate the model does not take |
 | `AlreadyListening` | a `BackgroundListener` that already listens is entered again |
+| `PiperNotInstalled` | `Speaker.say` finds no `piper` program on the `PATH` |
 
-All four live in `cramspeech.exceptions`.
+They all live in `cramspeech.exceptions`.

@@ -1,7 +1,7 @@
 """
-Errors of listening and transcribing: audio at the wrong sample rate, nobody speaking in
-time, a background listener entered twice, and a microphone that stopped delivering
-audio.
+Errors of listening, transcribing and speaking: audio at the wrong sample rate, nobody
+speaking in time, a background listener entered twice, a microphone that stopped
+delivering audio, and Piper missing from the computer.
 """
 
 from __future__ import annotations
@@ -124,4 +124,26 @@ class DeviceSampleRateNotMultiple(DataclassException):
         return (
             f"Set device_sample_rate to a multiple of {self.sample_rate} Hz that the "
             "device records at, such as 48000 Hz for 16000 Hz."
+        )
+
+
+# %% Speaking
+@dataclass(kw_only=True)
+class PiperNotInstalled(DataclassException):
+    """
+    Raised when a sentence is to be spoken but no ``piper`` program is on the ``PATH``.
+    """
+
+    program: str
+    """
+    The name of the program that was looked for.
+    """
+
+    def error_message(self) -> str:
+        return f"The program {self.program!r} is not on the PATH."
+
+    def suggest_correction(self) -> str:
+        return (
+            "Install Piper with `uv tool install piper-tts` and make sure "
+            f"{self.program!r} is on the PATH."
         )
