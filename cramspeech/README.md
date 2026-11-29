@@ -137,7 +137,7 @@ recognizer = SpeechRecognizer(
         hotwords=["Toya", "dishwasher tab"],
     ),
     detector=SpeechDetector(
-        speech_threshold=0.6,                      # a noisy room
+        speech_threshold=0.7,                      # a noisy room
         pause_duration=0.7,                        # answer sooner after the speaker stops
     ),
     block_duration=0.25,
@@ -155,8 +155,8 @@ recognizer = SpeechRecognizer(
 
 | Parameter | Default | Meaning | Change it when |
 |---|---|---|---|
-| `speech_threshold` | `0.5` | Silero score from which a frame counts as speech, 0 to 1 | noise is taken for speech (raise) or quiet speakers are missed (lower) |
-| `pause_duration` | `1.0` s | silence that ends an utterance | replies come too late (lower) or speakers get cut off mid-sentence (raise) |
+| `speech_threshold` | `0.6` | Silero score from which a frame counts as speech, 0 to 1 | noise is taken for speech (raise) or quiet speakers are missed (lower) |
+| `pause_duration` | `1.5` s | silence that ends an utterance | replies come too late (lower) or speakers get cut off mid-sentence (raise) |
 | `kept_before_speech` | `0.4` s | audio kept before the first speech, so the first word is not clipped | first words go missing (raise) |
 | `maximum_duration` | `30.0` s | longest utterance, longer speech is cut there | long instructions get cut (raise) |
 
