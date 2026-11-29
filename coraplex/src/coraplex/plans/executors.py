@@ -40,6 +40,7 @@ from coraplex.robot_plans.plan_transformations import (
     CloseFingersToObjectWidth,
     DetectWithRoboKudo,
     LetContactCarryTheBodies,
+    TalkThroughTheSpeechEngine,
     WriteTheOdometryInsteadOfCommandingAPose,
 )
 from coraplex.robot_plans.robot_specific_plan_transformations import (
@@ -634,9 +635,13 @@ class RealRobotPlanExecutor(PlanExecutor):
             DriveRobotiqGrippersThroughTheirActionServers(),
             CloseFingersToObjectWidth(),
             DetectWithRoboKudo(),
+            TalkThroughTheSpeechEngine(),
         ],
         kw_only=True,
     )
+    """
+    The plan transformations adapting every plan to being performed by the real robot.
+    """
 
     def compile(self, *, statechart: Statechart) -> None:
         """

@@ -44,6 +44,7 @@ from coraplex.robot_plans.actions.core.pick_up import (
     PickUpAction,
     ReachAction,
 )
+from coraplex.robot_plans.actions.core.speech import TalkAction
 from coraplex.robot_plans.actions.core.robot_body import (
     MoveFingersToWidthAction,
     ParkArmsAction,
@@ -62,11 +63,13 @@ from krrood.entity_query_language.core.variable import (
 )
 from krrood.entity_query_language.factories import a, variable
 from krrood.entity_query_language.query.match import Match
+from krrood.patterns.called_positionally import called_positionally
 from krrood.patterns.subclass_safe_generic import SubClassSafeGeneric
 from semantic_digital_twin.reasoning.predicates import InsideOf
 from semantic_digital_twin.grasping.grasp_candidates import GraspCandidate
 from semantic_digital_twin.semantic_annotations.mixins import IsGraspable
 from semantic_digital_twin.robots.robot_part_mixins import HasTwoFingers
+from semantic_digital_twin.robots.speech_engine import HasSpeechEngine
 from semantic_digital_twin.robots.robot_parts import Arm
 from semantic_digital_twin.semantic_annotations.mixins import HasRootBody
 from semantic_digital_twin.semantic_annotations.semantic_annotations import Drawer
@@ -547,6 +550,25 @@ class DetectWithRoboKudo(ConfigurationTransformation[Perceives]):
 
     def apply(self, plan_node: Perceives) -> None:
         plan_node.perception_source = PerceptionSource.ROBOKUDO
+
+
+# %% talking through the real robot's speech engine
+
+
+@dataclass(kw_only=True)
+class TalkThroughTheSpeechEngine(ConfigurationTransformation[TalkAction]):
+    """
+    Has a real robot that has a speech engine say its sentences out loud instead of
+    writing them to the log.
+    """
+
+    @called_positionally
+    def is_applicable(self, plan_node: TalkAction) -> bool:
+        return isinstance(plan_node.robot, HasSpeechEngine)
+
+    @called_positionally
+    def apply(self, plan_node: TalkAction) -> None:
+        plan_node.speech_engine = plan_node.robot.speech_engine
 
 
 # %% letting contact carry a body
