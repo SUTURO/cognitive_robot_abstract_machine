@@ -56,6 +56,9 @@ from semantic_digital_twin.adapters.urdf import URDFParser
 from semantic_digital_twin.collision_checking.collision_rules import (
     AllowCollisionBetweenGroups,
 )
+from semantic_digital_twin.collision_checking.gripped_object_rules import (
+    AllowCollisionWithGrippedObjects,
+)
 from semantic_digital_twin.datastructures.prefixed_name import PrefixedName
 from semantic_digital_twin.predefined_maps.kitchen_environment import KitchenEnvironment
 from semantic_digital_twin.robots.hsrb import HSRB
@@ -329,23 +332,25 @@ class GeneratedCommandDemonstration(RobotDemonstration):
     def build_simulated_world(self) -> World:
         """
         Differs from :meth:`RobotDemonstration.build_simulated_world` in
-        :meth:`allow_touching_floors_and_milk` and
+        :meth:`allow_touching_floors_and_gripped_objects` and
         :meth:`let_robot_body_pass_through_scene`.
         """
         world = super().build_simulated_world()
         [robot] = world.get_semantic_annotations_by_type(self.used_robot)
-        self.allow_touching_floors_and_milk(robot, world)
+        self.allow_touching_floors_and_gripped_objects(robot=robot, world=world)
         self.let_robot_body_pass_through_scene(robot)
         return world
 
     @staticmethod
-    def allow_touching_floors_and_milk(robot: AbstractRobot, world: World) -> None:
+    def allow_touching_floors_and_gripped_objects(
+        *, robot: AbstractRobot, world: World
+    ) -> None:
         """
         Let collision avoidance allow the robot to touch the floors it stands on and
-        the milk, which only friction holds in the gripper.
+        whichever objects it grips, which only friction holds in the gripper.
 
         :param robot: The robot.
-        :param world: The world holding the robot, the floors and the milk.
+        :param world: The world holding the robot and the floors.
         """
         floor_bodies = [
             body
@@ -353,16 +358,15 @@ class GeneratedCommandDemonstration(RobotDemonstration):
             for body in floor.bodies
         ]
         with world.modify_world():
-            for touched_bodies in (
-                floor_bodies,
-                [world.get_body_by_name(SceneName.MILK)],
-            ):
-                world.collision_manager.add_ignore_collision_rule(
-                    AllowCollisionBetweenGroups(
-                        body_group_a=robot.bodies_with_collision,
-                        body_group_b=touched_bodies,
-                    )
+            world.collision_manager.add_ignore_collision_rule(
+                AllowCollisionBetweenGroups(
+                    body_group_a=robot.bodies_with_collision,
+                    body_group_b=floor_bodies,
                 )
+            )
+            world.collision_manager.add_ignore_collision_rule(
+                AllowCollisionWithGrippedObjects(robot=robot)
+            )
 
     def let_robot_body_pass_through_scene(self, robot: AbstractRobot) -> None:
         """

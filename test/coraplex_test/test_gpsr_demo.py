@@ -25,6 +25,9 @@ from robokudo.io.simulated_camera import RoboKudoSimulatedPerception
 from semantic_digital_twin.adapters.multi_sim import MujocoSim
 from krrood_spatial_math.spatial_types import HomogeneousTransformationMatrix
 from semantic_digital_twin.adapters.multi_sim import MujocoGeom
+from semantic_digital_twin.collision_checking.gripped_object_rules import (
+    AllowCollisionWithGrippedObjects,
+)
 from semantic_digital_twin.datastructures.prefixed_name import PrefixedName
 from semantic_digital_twin.robots.hsrb import HSRB
 from semantic_digital_twin.semantic_annotations.semantic_annotations import Human
@@ -239,6 +242,43 @@ def test_the_person_is_a_human_named_as_the_command_names_them(
         gpsr_demo.SceneName.PERSON
     )
     assert isinstance(person, Human)
+
+
+def test_robot_keeps_clear_of_objects_it_does_not_grip(
+    gpsr_demo: ModuleType, demonstration_world: World
+) -> None:
+    """
+    No object is exempt from collision avoidance by its name: until the robot grips the
+    milk, it keeps clear of it like of the counter top.
+    """
+    collision_manager = demonstration_world.collision_manager
+    collision_manager.update_collision_matrix()
+    bodies_kept_clear_of_milk, bodies_kept_clear_of_counter_top = (
+        {
+            checked_body
+            for check in collision_manager.collision_matrix.collision_checks
+            if body in check.bodies()
+            for checked_body in check.bodies()
+            if checked_body is not body
+        }
+        for body in (
+            demonstration_world.get_body_by_name(gpsr_demo.SceneName.MILK),
+            demonstration_world.get_body_by_name(gpsr_demo.SceneName.COUNTER_TOP),
+        )
+    )
+    assert bodies_kept_clear_of_counter_top
+    assert bodies_kept_clear_of_milk == bodies_kept_clear_of_counter_top
+
+
+def test_robot_may_touch_whatever_object_it_grips(demonstration_world: World) -> None:
+    """
+    The demonstration lets the robot touch the objects it grips, whichever they are.
+    """
+    [robot] = demonstration_world.get_semantic_annotations_by_type(HSRB)
+    assert (
+        AllowCollisionWithGrippedObjects(robot=robot)
+        in demonstration_world.collision_manager.ignore_collision_rules
+    )
 
 
 def test_only_the_grippers_of_the_robot_touch_the_scene_in_mujoco(
