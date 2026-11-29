@@ -51,12 +51,12 @@ class SpeechDetector:
     that ships with faster-whisper.
     """
 
-    speech_threshold: float = 0.5
+    speech_threshold: float = 0.6
     """
     Score from which the model counts a frame as speech, between 0 and 1.
     """
 
-    pause_duration: float = 1.0
+    pause_duration: float = 1.5
     """
     Seconds without speech after which an utterance is finished.
     """
