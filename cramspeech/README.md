@@ -232,6 +232,8 @@ for plan in instruction_plans.plans:               # one plan per task of the in
 `cramspeech.piper.Speaker` says sentences on the laptop with a [Piper](https://github.com/OHF-Voice/piper1-gpl)
 voice, the engine the HSR speaks with, so answers and self-hearing can be tried without the
 robot. It is for testing only: on the robot, speak through its speech node.
+The demo in `demo/demo.py` puts it together: Toya asks, hears the answer with hotwords while it
+mutes itself, and compares runs without hotwords and without muting.
 
 Install Piper, which runs as its own program, with:
 
