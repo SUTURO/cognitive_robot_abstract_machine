@@ -11,7 +11,7 @@ import numpy
 from dataclasses import dataclass
 from enum import StrEnum
 
-from typing_extensions import TYPE_CHECKING, Any, Self
+from typing_extensions import Any, Self
 
 from coraplex.exceptions import (
     LocationNotInWorld,
@@ -28,6 +28,7 @@ from coraplex.exceptions import (
     ObjectNotInRoom,
     UnmappedActionType,
 )
+from semantic_digital_twin.robots.robot_parts import Arm
 from semantic_digital_twin.semantic_annotations.class_finder import (
     SemanticAnnotationClassFinder,
 )
@@ -64,8 +65,7 @@ from krrood_spatial_math.spatial_types import (
 )
 from semantic_digital_twin.collision_checking.collision_matrix import CollisionRule
 from semantic_digital_twin.collision_checking.collision_rules import (
-    AllowAllCollisions,
-    AvoidExternalCollisions,
+    AllowCollisionBetweenGroups,
 )
 from semantic_digital_twin.datastructures.definitions import TorsoState
 from semantic_digital_twin.reasoning.predicates import OverFloorPlan
@@ -88,14 +88,11 @@ from semantic_digital_twin.semantic_annotations.semantic_annotations import (
 )
 
 from semantic_digital_twin.world import World
+from semantic_digital_twin.world_description.geometry import VolumetricBoundingBox
 from semantic_digital_twin.world_description.shape_collection import (
     BoundingBoxCollection,
 )
 from semantic_digital_twin.world_description.world_entity import SemanticAnnotation
-
-
-if TYPE_CHECKING:
-    from semantic_digital_twin.robots.robot_parts import Arm
 
 
 # %% Payload vocabulary
@@ -206,47 +203,12 @@ class FindPersonAction(SequentialAction):
 
 
 @dataclass(eq=False, repr=False, kw_only=True)
-class CollisionAllowingAction(SequentialAction):
-    """
-    Performs an action during which the robot's arms may touch anything, while the rest
-    of the robot, such as its base, keeps clear of everything outside the robot;
-    collision avoidance holds again for the arms once the action ended.
-    """
-
-    performed_action: Action
-    """
-    The action performed while the robot's arms may touch anything.
-    """
-
-    def create_temporary_collision_rules(self) -> list[CollisionRule]:
-        """
-        Differs from :meth:`Action.create_temporary_collision_rules` in allowing every
-        collision but those between the robot's bodies besides its arms and the bodies
-        outside the robot.
-        """
-        arm_bodies = {
-            body for arm in self.robot.all_arms for body in arm.bodies_with_collision
-        }
-        return [
-            AllowAllCollisions(),
-            AvoidExternalCollisions(
-                robot=self.robot,
-                body_subset=set(self.robot.bodies_with_collision) - arm_bodies,
-            ),
-        ]
-
-    def create_steps(self) -> list[StatechartNode]:
-        return [self.performed_action]
-
-
-@dataclass(eq=False, repr=False, kw_only=True)
 class ManipulationAtStandingPoseAction(SequentialAction):
     """
     Drives around the furniture and walls, avoiding collisions, to one base radius in
     front of where the robot stands for a manipulation, raises the torso, performs the
     manipulation, which drives the last stretch, backs straight out by
-    :attr:`back_out_distance`, and parks all arms and lowers the torso. The robot's arms
-    may touch anything from the manipulation until it has backed out; the rest may not.
+    :attr:`back_out_distance`, and parks all arms and lowers the torso.
 
     .. note:: The standing pose may lie closer to the furniture than a planned path
         keeps the base.
@@ -269,6 +231,16 @@ class ManipulationAtStandingPoseAction(SequentialAction):
     with driving there.
     """
 
+    arm: Arm
+    """
+    The arm that performs :attr:`manipulation`.
+    """
+
+    manipulated_object: HasRootBody
+    """
+    The object :attr:`arm` picks up or puts down.
+    """
+
     obstacle_clearance: float
     """
     How much further than its radius the base keeps away from the furniture on the way
@@ -281,6 +253,19 @@ class ManipulationAtStandingPoseAction(SequentialAction):
     driving on does not sweep its base or arm into what it just manipulated.
     """
 
+    def create_temporary_collision_rules(self) -> list[CollisionRule]:
+        """
+        Differs from :meth:`Action.create_temporary_collision_rules` in allowing
+        :attr:`arm`, whose wrist comes close to what its gripper grasps, to touch
+        :attr:`manipulated_object`.
+        """
+        return [
+            AllowCollisionBetweenGroups(
+                body_group_a=self.arm.bodies_with_collision,
+                body_group_b=[self.manipulated_object.root],
+            )
+        ]
+
     def create_steps(self) -> list[StatechartNode | Match]:
         return [
             a(PathPlanningNavigateAction)(
@@ -288,12 +273,8 @@ class ManipulationAtStandingPoseAction(SequentialAction):
                 obstacle_clearance=self.obstacle_clearance,
             ),
             MoveTorsoAction(torso_state=TorsoState.HIGH),
-            CollisionAllowingAction(performed_action=self.manipulation),
-            CollisionAllowingAction(
-                performed_action=NavigateAction(
-                    planar_goal_pose=self.back_out_heading()
-                )
-            ),
+            self.manipulation,
+            NavigateAction(planar_goal_pose=self.back_out_heading()),
             ParkArmsAction(arms=self.robot.all_arms),
             MoveTorsoAction(torso_state=TorsoState.LOW),
         ]
@@ -637,8 +618,7 @@ class ManipulationPlanner:
         :param graspable: The object to pick up.
         :return: A pick-up that drives to the standing pose closest to the object the
             reachability costmap offers, and takes the object by the grasp closest to the robot
-            standing there that the gripper opens wide enough for, its arms touching
-            anything while it does.
+            standing there that the gripper opens wide enough for.
         :raises NoGraspFitsGripper: If every grasp is wider than the gripper opens.
         """
         arm = self.arm
@@ -670,6 +650,8 @@ class ManipulationPlanner:
             manipulation=MoveAndPickUpAction.from_standing_position(
                 standing_position=standing_pose, grasp=fitting_grasp, arm=arm
             ),
+            arm=arm,
+            manipulated_object=graspable,
             obstacle_clearance=self.obstacle_clearance,
         )
 
@@ -681,7 +663,7 @@ class ManipulationPlanner:
         :param target_location: Where to put the object down.
         :return: A placing that carries the object to the standing pose closest to
             ``target_location`` the reachability costmap offers and puts it down there,
-            turned as it is held, its arms touching anything while it does.
+            turned as it is held.
         """
         arm = self.arm
         standing_pose = self.standing_pose_on_floor(
@@ -702,6 +684,8 @@ class ManipulationPlanner:
                 arm=arm,
                 place_type=YawKeepingPlaceAction,
             ),
+            arm=arm,
+            manipulated_object=held_object,
             obstacle_clearance=self.obstacle_clearance,
         )
 

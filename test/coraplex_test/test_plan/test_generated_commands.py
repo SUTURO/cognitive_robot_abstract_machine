@@ -11,7 +11,7 @@ from pathlib import Path
 
 import numpy
 import pytest
-from typing_extensions import Any, Iterator
+from typing_extensions import Any, Callable, Iterator
 
 from krrood.patterns.path_enumeration import PathEnumeration
 
@@ -32,7 +32,6 @@ from coraplex.exceptions import (
 from coraplex.robot_plans.generated_commands import (
     ActionMapper,
     ActionType,
-    CollisionAllowingAction,
     DetectedObjectType,
     FindPersonAction,
     GeneratedCommand,
@@ -45,6 +44,7 @@ from coraplex.robot_plans.generated_commands import (
     WorldReferenceResolver,
 )
 from coraplex.perception import RoboKudoQuery, RoboKudoQueryTask
+from coraplex.robot_plans.actions.base import Action
 from coraplex.robot_plans.actions.composite.transporting import (
     MoveAndPickUpAction,
     MoveAndPlaceAction,
@@ -70,7 +70,6 @@ from krrood_spatial_math.spatial_types import (
 )
 from coraplex.plans.context_extensions import RobotAccess
 from coraplex.robot_plans.transformation_by_room import RoomVisitPlanner
-from semantic_digital_twin.collision_checking.collision_matrix import CollisionMatrix
 from semantic_digital_twin.datastructures.prefixed_name import PrefixedName
 from semantic_digital_twin.reasoning.predicates import OverFloorPlan
 from semantic_digital_twin.reasoning.queries import find_objects_in_room
@@ -567,86 +566,6 @@ def test_step_naming_nothing_is_performed_wherever_the_robot_is() -> None:
     assert saying("hello").room_type is None
 
 
-# %% Allowing collisions
-
-
-@pytest.fixture
-def collision_checks_while_allowing_collisions(
-    apartment_world_pr2_copy_with_context: tuple[
-        World, AbstractRobot, list[ContextExtension]
-    ],
-) -> set[frozenset[Body]]:
-    """
-    The pairs of bodies whose collisions the rules of a collision allowing action check.
-    """
-    world, robot, extensions = apartment_world_pr2_copy_with_context
-    action = CollisionAllowingAction(
-        performed_action=TalkingAction(speaking_text="placing")
-    )
-    Statechart(
-        context=StatechartContext.with_extensions(world=world, extensions=extensions)
-    ).add_node(node=action)
-    collision_matrix = CollisionMatrix()
-    for rule in action.create_temporary_collision_rules():
-        rule.update(world)
-        rule.apply_to_collision_matrix(collision_matrix)
-    return {
-        frozenset((check.body_a, check.body_b))
-        for check in collision_matrix.collision_checks
-    }
-
-
-def test_collision_allowing_action_lets_the_arms_touch_anything(
-    collision_checks_while_allowing_collisions: set[frozenset[Body]],
-    apartment_world_pr2_copy_with_context: tuple[
-        World, AbstractRobot, list[ContextExtension]
-    ],
-) -> None:
-    """
-    While the wrapped action runs, the arms may touch anything outside the robot.
-    """
-    world, robot, _ = apartment_world_pr2_copy_with_context
-    outside_bodies = set(world.bodies_with_collision) - set(robot.bodies)
-    arm_bodies = {body for arm in robot.all_arms for body in arm.bodies_with_collision}
-    assert not any(
-        frozenset((arm_body, outside_body))
-        in collision_checks_while_allowing_collisions
-        for arm_body in arm_bodies
-        for outside_body in outside_bodies
-    )
-
-
-def test_collision_allowing_action_keeps_the_rest_of_the_robot_clear_of_the_world(
-    collision_checks_while_allowing_collisions: set[frozenset[Body]],
-    apartment_world_pr2_copy_with_context: tuple[
-        World, AbstractRobot, list[ContextExtension]
-    ],
-) -> None:
-    """
-    While the wrapped action runs, the robot's base and every other part but its arms
-    keep clear of everything outside the robot, so it does not drive into furniture.
-    """
-    world, robot, _ = apartment_world_pr2_copy_with_context
-    outside_bodies = set(world.bodies_with_collision) - set(robot.bodies)
-    arm_bodies = {body for arm in robot.all_arms for body in arm.bodies_with_collision}
-    bodies_besides_arms = set(robot.bodies_with_collision) - arm_bodies
-    assert all(
-        frozenset((robot_body, outside_body))
-        in collision_checks_while_allowing_collisions
-        for robot_body in bodies_besides_arms
-        for outside_body in outside_bodies
-    )
-
-
-def test_collision_allowing_action_performs_the_wrapped_action() -> None:
-    """
-    The only step is the wrapped action.
-    """
-    performed = TalkingAction(speaking_text="placing")
-    action = CollisionAllowingAction(performed_action=performed)
-    assert action.create_steps() == [performed]
-
-
 # %% Manipulating at a standing pose
 
 
@@ -670,6 +589,8 @@ def test_approaching_a_manipulation_keeps_its_standing_pose(
             x=2.0, y=0.5, reference_frame=world.root
         ),
         manipulation=TalkingAction(speaking_text="placing"),
+        arm=robot.all_arms[0],
+        manipulated_object=world.get_semantic_annotations_by_type(Milk)[0],
         obstacle_clearance=0.0,
     )
     statechart.add_node(node=manipulation)
@@ -684,7 +605,7 @@ def test_approach_stands_one_base_radius_back_from_the_standing_pose(
 ) -> None:
     """
     The robot first drives to one base radius further from the manipulated location
-    than the standing pose, then performs the manipulation allowing collisions.
+    than the standing pose, then performs the manipulation.
     """
     world, robot, extensions = apartment_world_pr2_copy_with_context
     statechart = Statechart(
@@ -698,18 +619,19 @@ def test_approach_stands_one_base_radius_back_from_the_standing_pose(
             x=2.0, y=0.5, reference_frame=world.root
         ),
         manipulation=performed,
+        arm=robot.all_arms[0],
+        manipulated_object=world.get_semantic_annotations_by_type(Milk)[0],
         obstacle_clearance=0.0,
     )
     statechart.add_node(node=manipulation)
-    drive, _, allowing_collisions, *_ = manipulation.create_steps()
+    drive, _, manipulating, *_ = manipulation.create_steps()
     approach = drive._kwargs_["planar_goal_pose"]
     assert drive._type_ is PathPlanningNavigateAction
     assert float(approach.x) == pytest.approx(
         float(standing_pose.x) - robot.mobile_base.base_radius
     )
     assert float(approach.y) == pytest.approx(float(standing_pose.y))
-    assert isinstance(allowing_collisions, CollisionAllowingAction)
-    assert allowing_collisions.performed_action is performed
+    assert manipulating is performed
 
 
 def test_approach_keeps_the_obstacle_clearance_on_the_way(
@@ -731,6 +653,8 @@ def test_approach_keeps_the_obstacle_clearance_on_the_way(
             x=2.0, y=0.5, reference_frame=world.root
         ),
         manipulation=TalkingAction(speaking_text="placing"),
+        arm=robot.all_arms[0],
+        manipulated_object=world.get_semantic_annotations_by_type(Milk)[0],
         obstacle_clearance=0.2,
     )
     statechart.add_node(node=manipulation)
@@ -760,6 +684,8 @@ def steps_of_sideways_manipulation(
             x=2.0, y=0.5, reference_frame=world.root
         ),
         manipulation=TalkingAction(speaking_text="placing"),
+        arm=robot.all_arms[0],
+        manipulated_object=world.get_semantic_annotations_by_type(Milk)[0],
         obstacle_clearance=0.0,
     )
     statechart.add_node(node=manipulation)
@@ -769,7 +695,7 @@ def steps_of_sideways_manipulation(
 @pytest.fixture
 def back_out_after_manipulation(
     steps_of_sideways_manipulation: list[StatechartNode | Match],
-) -> CollisionAllowingAction:
+) -> NavigateAction:
     """
     The step right after a manipulation at a standing pose facing sideways to the
     manipulated location.
@@ -788,7 +714,7 @@ def test_before_manipulating_the_robot_raises_its_torso(
     _, raising, manipulating, *_ = steps_of_sideways_manipulation
     assert type(raising) is MoveTorsoAction
     assert raising.torso_state is TorsoState.HIGH
-    assert type(manipulating) is CollisionAllowingAction
+    assert type(manipulating) is TalkingAction
 
 
 def test_after_backing_out_the_robot_parks_its_arms_and_lowers_its_torso(
@@ -803,7 +729,7 @@ def test_after_backing_out_the_robot_parks_its_arms_and_lowers_its_torso(
     """
     _, robot, _ = apartment_world_pr2_copy_with_context
     *_, back_out, parking, lowering = steps_of_sideways_manipulation
-    assert type(back_out) is CollisionAllowingAction
+    assert type(back_out) is NavigateAction
     assert type(parking) is ParkArmsAction
     assert parking.arms == robot.all_arms
     assert type(lowering) is MoveTorsoAction
@@ -811,18 +737,17 @@ def test_after_backing_out_the_robot_parks_its_arms_and_lowers_its_torso(
 
 
 def test_after_the_manipulation_the_robot_backs_out_straight_from_where_it_stands(
-    back_out_after_manipulation: CollisionAllowingAction,
+    back_out_after_manipulation: NavigateAction,
     apartment_world_pr2_copy_with_context: tuple[
         World, AbstractRobot, list[ContextExtension]
     ],
 ) -> None:
     """
     After the manipulation the robot drives the back-out distance straight back from
-    wherever the manipulation left it, allowing collisions, so it leaves the surface
-    behind.
+    wherever the manipulation left it, so it leaves the surface behind.
     """
     _, robot, _ = apartment_world_pr2_copy_with_context
-    drive = back_out_after_manipulation.performed_action
+    drive = back_out_after_manipulation
     forward_axis = robot.mobile_base.forward_axis
     back_out_distance = ManipulationAtStandingPoseAction.back_out_distance
     assert type(drive) is NavigateAction
@@ -837,7 +762,7 @@ def test_after_the_manipulation_the_robot_backs_out_straight_from_where_it_stand
 
 
 def test_backing_out_does_not_turn_the_base(
-    back_out_after_manipulation: CollisionAllowingAction,
+    back_out_after_manipulation: NavigateAction,
     apartment_world_pr2_copy_with_context: tuple[
         World, AbstractRobot, list[ContextExtension]
     ],
@@ -847,7 +772,7 @@ def test_backing_out_does_not_turn_the_base(
     sweep across what it just manipulated.
     """
     _, robot, _ = apartment_world_pr2_copy_with_context
-    drive = back_out_after_manipulation.performed_action
+    drive = back_out_after_manipulation
     goal = robot.mobile_base.pose_facing(heading=drive.planar_goal_pose)
     assert numpy.allclose(goal.rotation_matrix.to_np()[:3, :3], numpy.eye(3))
 
@@ -872,6 +797,8 @@ def test_standing_at_the_manipulated_location_approaches_the_standing_pose(
             x=1.0, y=0.5, z=0.8, reference_frame=world.root
         ),
         manipulation=TalkingAction(speaking_text="placing"),
+        arm=robot.all_arms[0],
+        manipulated_object=world.get_semantic_annotations_by_type(Milk)[0],
         obstacle_clearance=0.0,
     )
     statechart.add_node(node=manipulation)
@@ -1001,6 +928,84 @@ def test_standing_pose_without_a_candidate_over_a_floor_raises(
         ManipulationPlanner(
             context=context, obstacle_clearance=0.0
         ).standing_pose_on_floor(candidates)
+
+
+# %% Keeping collision avoidance on while manipulating
+
+
+def pick_up_milk(planner: ManipulationPlanner) -> ManipulationAtStandingPoseAction:
+    """
+    :param planner: The planner of the manipulation.
+    :return: Picking up the milk in the planner's world.
+    """
+    [milk] = planner.context.world.get_semantic_annotations_by_type(Milk)
+    return planner.pick_up(milk)
+
+
+def place_milk(planner: ManipulationPlanner) -> ManipulationAtStandingPoseAction:
+    """
+    :param planner: The planner of the manipulation.
+    :return: Putting the milk down where it stands in the planner's world.
+    """
+    [milk] = planner.context.world.get_semantic_annotations_by_type(Milk)
+    return planner.place(milk, milk.root.global_pose)
+
+
+@pytest.mark.parametrize("plan_manipulation", [pick_up_milk, place_milk])
+def test_manipulating_frees_only_grippers_and_the_arm_at_its_object(
+    pr2_context: StatechartContext,
+    plan_manipulation: Callable[
+        [ManipulationPlanner], ManipulationAtStandingPoseAction
+    ],
+) -> None:
+    """
+    Throughout a manipulation, the robot keeps clear of itself and of the furniture;
+    only a gripper may touch something, and the manipulating arm its object.
+    """
+    collision_manager = pr2_context.world.collision_manager
+    collision_manager.update_collision_matrix()
+    checks_before = {
+        frozenset(check.bodies())
+        for check in collision_manager.collision_matrix.collision_checks
+    }
+    manipulation = plan_manipulation(
+        ManipulationPlanner(context=pr2_context, obstacle_clearance=0.0)
+    )
+    Statechart(context=pr2_context).add_node(node=manipulation)
+
+    collision_manager.extend_temporary_rule(
+        [
+            rule
+            for action in (manipulation, *manipulation.descendants)
+            if isinstance(action, Action)
+            for rule in action.create_temporary_collision_rules()
+        ]
+    )
+    collision_manager.update_collision_matrix()
+
+    checks_while_manipulating = {
+        frozenset(check.bodies())
+        for check in collision_manager.collision_matrix.collision_checks
+    }
+    [robot] = pr2_context.world.get_semantic_annotations_by_type(AbstractRobot)
+    gripper_bodies = {
+        body
+        for end_effector in robot.all_end_effectors
+        for body in end_effector.bodies_with_collision
+    }
+    [milk] = pr2_context.world.get_semantic_annotations_by_type(Milk)
+    checks_of_arm_and_object = {
+        frozenset((arm_body, milk.root))
+        for arm_body in manipulation.arm.bodies_with_collision
+    }
+    freed_checks = checks_before - checks_while_manipulating
+    freed_without_gripper = {
+        freed_check
+        for freed_check in freed_checks
+        if freed_check.isdisjoint(gripper_bodies)
+    }
+    assert freed_without_gripper
+    assert freed_without_gripper <= checks_of_arm_and_object
 
 
 # %% Finding a free place to put an object down

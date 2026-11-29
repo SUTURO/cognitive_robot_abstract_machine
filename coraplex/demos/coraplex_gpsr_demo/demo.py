@@ -12,7 +12,7 @@ import threading
 import weakref
 from dataclasses import dataclass, field
 from datetime import timedelta
-from enum import IntFlag, StrEnum
+from enum import StrEnum
 from pathlib import Path
 
 import coraplex
@@ -113,17 +113,6 @@ class SceneName(StrEnum):
 
     HUMAN = "human"
     """The body of the human model, as its URDF names it."""
-
-
-class SceneContactCategory(IntFlag):
-    """
-    The MuJoCo contact categories the demonstration adds to the shared default one.
-    """
-
-    ROBOT_BODY = 2
-    """
-    Every part of the robot but its grippers, which collides with nothing outside it.
-    """
 
 
 class SceneFile(PathEnumeration):
@@ -288,12 +277,6 @@ class GeneratedCommandDemonstration(RobotDemonstration):
     perception.
     """
 
-    robot_body_contact_category: ContactCategories = ContactCategories(
-        SceneContactCategory.ROBOT_BODY
-    )
-    """The contact category of every part of the robot but its grippers, which
-    collides with nothing outside that category."""
-
     json_plan: str = field(kw_only=True)
     """The plan JSON the plan model wrote for the command the robot carries out."""
 
@@ -332,13 +315,11 @@ class GeneratedCommandDemonstration(RobotDemonstration):
     def build_simulated_world(self) -> World:
         """
         Differs from :meth:`RobotDemonstration.build_simulated_world` in
-        :meth:`allow_touching_floors_and_gripped_objects` and
-        :meth:`let_robot_body_pass_through_scene`.
+        :meth:`allow_touching_floors_and_gripped_objects`.
         """
         world = super().build_simulated_world()
         [robot] = world.get_semantic_annotations_by_type(self.used_robot)
         self.allow_touching_floors_and_gripped_objects(robot=robot, world=world)
-        self.let_robot_body_pass_through_scene(robot)
         return world
 
     @staticmethod
@@ -367,30 +348,6 @@ class GeneratedCommandDemonstration(RobotDemonstration):
             world.collision_manager.add_ignore_collision_rule(
                 AllowCollisionWithGrippedObjects(robot=robot)
             )
-
-    def let_robot_body_pass_through_scene(self, robot: AbstractRobot) -> None:
-        """
-        Put every collision shape of the robot but those of its grippers into
-        :attr:`robot_body_contact_category`, so in MuJoCo only the grippers touch the
-        scene.
-
-        :param robot: The robot.
-        """
-        gripper_bodies = {
-            body
-            for arm in robot.all_arms
-            for body in arm.end_effector.bodies_with_collision
-        }
-        for body in robot.bodies_with_collision:
-            if body in gripper_bodies:
-                continue
-            for geometry in body.collision:
-                geometry.add_simulator_property(
-                    MujocoGeom(
-                        contact_type=self.robot_body_contact_category,
-                        contact_affinity=self.robot_body_contact_category,
-                    )
-                )
 
     def build_simulation(self, world: World) -> MujocoSim:
         """Differs from :meth:`RobotDemonstration.build_simulation` in contacts

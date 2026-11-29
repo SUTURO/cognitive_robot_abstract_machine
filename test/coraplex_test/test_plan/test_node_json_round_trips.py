@@ -25,7 +25,6 @@ from coraplex.perception import (
 from coraplex.robot_plans import generated_commands
 from coraplex.robot_plans.actions import core
 from coraplex.robot_plans.generated_commands import (
-    CollisionAllowingAction,
     FindPersonAction,
     ManipulationAtStandingPoseAction,
 )
@@ -86,7 +85,6 @@ from cramph.node import StatechartNode
 from semantic_digital_twin.datastructures.definitions import GripperState, TorsoState
 from semantic_digital_twin.robots.robot_parts import AbstractRobot, Arm
 from semantic_digital_twin.semantic_annotations.semantic_annotations import (
-    Human,
     CuttingKnife,
     Door,
     Elevator,
@@ -583,23 +581,6 @@ def _tool_cases() -> list[ActionRoundTripCase]:
     ]
 
 
-def _generated_command_cases() -> list[ActionRoundTripCase]:
-    """
-    :return: The actions a generated command plan consists of, whose JSON round trip
-        is tested.
-    """
-    return [
-        ActionRoundTripCase(
-            CollisionAllowingAction,
-            lambda world: [
-                CollisionAllowingAction(
-                    performed_action=ParkArmsAction(arms=_robot(world).all_arms)
-                )
-            ],
-        ),
-    ]
-
-
 def _cases() -> list[ActionRoundTripCase]:
     """
     :return: One case per action and perception node class, each in the apartment of
@@ -612,7 +593,6 @@ def _cases() -> list[ActionRoundTripCase]:
             *_navigation_and_perception_cases(),
             *_manipulation_cases(),
             *_tool_cases(),
-            *_generated_command_cases(),
         )
     ]
 

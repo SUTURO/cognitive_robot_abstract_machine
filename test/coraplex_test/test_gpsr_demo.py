@@ -24,7 +24,6 @@ from robokudo.analysis_engine_process import AnalysisEngineProcess
 from robokudo.io.simulated_camera import RoboKudoSimulatedPerception
 from semantic_digital_twin.adapters.multi_sim import MujocoSim
 from krrood_spatial_math.spatial_types import HomogeneousTransformationMatrix
-from semantic_digital_twin.adapters.multi_sim import MujocoGeom
 from semantic_digital_twin.collision_checking.gripped_object_rules import (
     AllowCollisionWithGrippedObjects,
 )
@@ -279,29 +278,6 @@ def test_robot_may_touch_whatever_object_it_grips(demonstration_world: World) ->
         AllowCollisionWithGrippedObjects(robot=robot)
         in demonstration_world.collision_manager.ignore_collision_rules
     )
-
-
-def test_only_the_grippers_of_the_robot_touch_the_scene_in_mujoco(
-    gpsr_demo: ModuleType,
-    demonstration_world: World,
-) -> None:
-    """
-    Every collision shape of the robot but those of its grippers is in the robot body's
-    own contact category; the grippers' shapes keep the default one.
-    """
-    [robot] = demonstration_world.get_semantic_annotations_by_type(HSRB)
-    gripper_bodies = {
-        body
-        for arm in robot.all_arms
-        for body in arm.end_effector.bodies_with_collision
-    }
-    for body in robot.bodies_with_collision:
-        for geometry in body.collision:
-            contact = geometry.get_simulator_property_of_type(MujocoGeom)
-            if body in gripper_bodies:
-                assert contact is None
-            else:
-                assert contact.contact_type == gpsr_demo.SceneContactCategory.ROBOT_BODY
 
 
 def test_context_without_perception_gives_the_plan_its_robot(
