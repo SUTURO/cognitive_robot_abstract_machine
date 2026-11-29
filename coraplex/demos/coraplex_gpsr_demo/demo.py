@@ -294,20 +294,7 @@ class GeneratedCommandDemonstration(RobotDemonstration):
             )
 
     def scene_specification(self) -> WorldSpecification:
-        """
-        Never called: :meth:`build_scene` builds the scene from
-        :attr:`kitchen_environment` instead.
-        """
-        raise NotImplementedError
-
-    def build_scene(self) -> World:
-        """Differs from :meth:`RobotDemonstration.build_scene` in starting from
-        the kitchen instead of :meth:`scene_specification`."""
-        scene = self.kitchen_environment.create_world()
-        self.populate_scene(scene)
-        if not self.scene_joints_movable:
-            self.replace_joints_with_fixed_connections(scene)
-        return scene
+        return WorldSpecification(world_source=self.kitchen_environment)
 
     def robot_specification(self) -> RobotSpecification:
         return RobotSpecification(self.used_robot)

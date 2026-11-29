@@ -187,6 +187,18 @@ def demonstration_world(demonstration: RobotDemonstration) -> World:
     return demonstration.build_simulated_world()
 
 
+def test_the_scene_is_specified_by_the_kitchen_of_the_demonstration(
+    demonstration: RobotDemonstration,
+) -> None:
+    """
+    The scene starts from the kitchen whose measurements place the person.
+    """
+    assert (
+        demonstration.scene_specification().world_source
+        is demonstration.kitchen_environment
+    )
+
+
 def test_milk_stands_at_the_front_edge_of_the_counter_top(
     gpsr_demo: ModuleType,
     demonstration_world: World,
