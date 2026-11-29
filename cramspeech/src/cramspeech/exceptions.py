@@ -96,3 +96,32 @@ class MicrophoneStopped(DataclassException):
             "Check that the device is still connected and that no other program holds "
             "it, then listen again."
         )
+
+
+@dataclass(kw_only=True)
+class DeviceSampleRateNotMultiple(DataclassException):
+    """
+    Raised when an input device's sample rate is no whole multiple of the requested one.
+    """
+
+    device_sample_rate: int
+    """
+    Samples per second the input device records at, in hertz.
+    """
+
+    sample_rate: int
+    """
+    Samples per second requested, in hertz.
+    """
+
+    def error_message(self) -> str:
+        return (
+            f"The input device records at {self.device_sample_rate} Hz, which is no "
+            f"whole multiple of the requested {self.sample_rate} Hz."
+        )
+
+    def suggest_correction(self) -> str:
+        return (
+            f"Set device_sample_rate to a multiple of {self.sample_rate} Hz that the "
+            "device records at, such as 48000 Hz for 16000 Hz."
+        )

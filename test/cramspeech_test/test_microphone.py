@@ -9,7 +9,7 @@ import logging
 
 import numpy as np
 import pytest
-from cramspeech.exceptions import MicrophoneStopped
+from cramspeech.exceptions import DeviceSampleRateNotMultiple, MicrophoneStopped
 from cramspeech.microphone import InputDevice, Microphone, Recording
 from cramspeech.transcription import WhisperTranscriber
 from typing_extensions import Callable
@@ -308,6 +308,76 @@ def test_stream_closes_the_device_when_the_caller_stops(
     blocks.close()
 
     assert not device.is_open
+
+
+# %% Device sample rate
+def test_stream_decimates_what_a_device_records_at_a_higher_sample_rate(
+    replay_through_the_microphone: Callable[[Recording], ReplayingInputDevice],
+) -> None:
+    """
+    A device recording at three times the sample rate is opened at its own rate with
+    blocks three times as long, and its blocks come out at the sample rate.
+
+    A tone the sample rate holds keeps its amplitude, a tone above half of it is
+    filtered out.
+    """
+    sample_rate = WhisperTranscriber.sample_rate
+    factor = 3
+    device_sample_rate = factor * sample_rate
+    block_duration = 0.25
+    block_length = round(block_duration * sample_rate)
+    kept_frequency = 1000.0
+    folded_frequency = 12000.0
+    amplitude = NonSpeechRecording(sound=NonSpeechSound.TONE).tone_amplitude
+    tones = [
+        NonSpeechRecording(
+            sound=NonSpeechSound.TONE, tone_frequency=frequency, duration=2.0
+        ).recording(sample_rate=device_sample_rate)
+        for frequency in (kept_frequency, folded_frequency)
+    ]
+    device = replay_through_the_microphone(
+        Recording(
+            waveform=tones[0].waveform + tones[1].waveform,
+            sample_rate=device_sample_rate,
+        )
+    )
+    microphone = Microphone(device_sample_rate=device_sample_rate)
+    blocks = microphone.stream(sample_rate=sample_rate, block_duration=block_duration)
+
+    streamed = [next(blocks) for _ in range(8)]
+
+    assert device.requests == [
+        {
+            "samplerate": device_sample_rate,
+            "blocksize": factor * block_length,
+            "channels": 1,
+            "dtype": np.float32,
+            "device": microphone.device,
+        }
+    ]
+    assert all(block.shape == (block_length,) for block in streamed)
+    # The last second holds whole periods of both tones, so each sits in one frequency bin.
+    settled = np.concatenate(streamed[4:])
+    magnitudes = 2 * np.abs(np.fft.rfft(settled)) / settled.size
+    assert magnitudes[round(kept_frequency)] == pytest.approx(amplitude, abs=0.01)
+    assert magnitudes[round(sample_rate - folded_frequency)] < 0.001
+
+
+def test_stream_rejects_a_device_sample_rate_that_is_no_multiple_of_the_sample_rate(
+    replay_through_the_microphone: Callable[[Recording], ReplayingInputDevice],
+) -> None:
+    """
+    Only a whole number of device samples fit into one sample, so no other device sample
+    rate can be reduced to the requested one.
+    """
+    sample_rate = WhisperTranscriber.sample_rate
+    replay_through_the_microphone(
+        NonSpeechRecording(sound=NonSpeechSound.TONE).recording(sample_rate=sample_rate)
+    )
+    microphone = Microphone(device_sample_rate=44100)
+
+    with pytest.raises(DeviceSampleRateNotMultiple):
+        next(microphone.stream(sample_rate=sample_rate, block_duration=0.25))
 
 
 # %% Input devices

@@ -14,9 +14,14 @@ from threading import Lock
 import numpy as np
 import sounddevice
 from krrood.patterns.classproperty import classproperty
-from typing_extensions import Any, Iterator
+from scipy import signal
+from typing_extensions import Any, Iterator, Self
 
-from cramspeech.exceptions import MicrophoneStopped, SampleRateMismatch
+from cramspeech.exceptions import (
+    DeviceSampleRateNotMultiple,
+    MicrophoneStopped,
+    SampleRateMismatch,
+)
 
 
 # %% Recording
@@ -105,6 +110,70 @@ class InputDevice:
         return f"{marker} {self.index:>3}  {self.name}"
 
 
+# %% Decimation
+@dataclass(kw_only=True)
+class Decimator:
+    """
+    Lowers the sample rate of consecutive blocks of audio by a whole factor, removing
+    what the lower rate cannot hold, without a break between the blocks.
+    """
+
+    factor: int
+    """
+    How many times fewer samples per second come out than go in.
+    """
+
+    second_order_sections: np.ndarray = field(init=False, repr=False)
+    """
+    The anti-aliasing low-pass filter, an order 8 Chebyshev type I filter with 0.05 dB
+    of ripple that passes up to 0.8 of the lower Nyquist frequency.
+    """
+
+    filter_state: np.ndarray = field(init=False, repr=False)
+    """
+    What the filter remembers of the blocks decimated so far.
+    """
+
+    def __post_init__(self) -> None:
+        """
+        Design the filter for :attr:`factor` and start it at rest.
+        """
+        self.second_order_sections = signal.cheby1(
+            8, 0.05, 0.8 / self.factor, output="sos"
+        )
+        self.filter_state = np.zeros((len(self.second_order_sections), 2))
+
+    @classmethod
+    def from_sample_rates(cls, *, device_sample_rate: int, sample_rate: int) -> Self:
+        """
+        :param device_sample_rate: Samples per second that go in, in hertz.
+        :param sample_rate: Samples per second that come out, in hertz.
+        :return: The decimator from the one to the other.
+        :raises DeviceSampleRateNotMultiple: When the sample rate going in is no whole
+            multiple of the one coming out.
+        """
+        if device_sample_rate % sample_rate != 0:
+            raise DeviceSampleRateNotMultiple(
+                device_sample_rate=device_sample_rate, sample_rate=sample_rate
+            )
+        return cls(factor=device_sample_rate // sample_rate)
+
+    def decimate(self, *, samples: np.ndarray) -> np.ndarray:
+        """
+        Filter and keep every :attr:`factor`-th sample, a factor of 1 passing the
+        samples on as they are.
+
+        :param samples: The next block of samples, as many as a multiple of the factor.
+        :return: The samples at the lower rate.
+        """
+        if self.factor == 1:
+            return samples
+        filtered, self.filter_state = signal.sosfilt(
+            self.second_order_sections, samples, zi=self.filter_state
+        )
+        return filtered[:: self.factor].astype(np.float32)
+
+
 # %% Microphone
 @dataclass(kw_only=True)
 class Microphone:
@@ -117,6 +186,14 @@ class Microphone:
     Index or name of the input device as ``python -m sounddevice`` lists it.
 
     ``None`` selects the system's default input.
+    """
+
+    device_sample_rate: int | None = None
+    """
+    Samples per second the device records at, in hertz, a whole multiple of the sample
+    rate asked for, which the recording is then reduced to.
+
+    ``None`` records at the sample rate asked for.
     """
 
     mute_lock: Lock = field(default_factory=Lock, init=False, compare=False, repr=False)
@@ -186,6 +263,12 @@ class Microphone:
         :raises MicrophoneStopped: When the device stops delivering audio.
         """
         block_length = round(block_duration * sample_rate)
+        decimator = Decimator.from_sample_rates(
+            device_sample_rate=sample_rate
+            if self.device_sample_rate is None
+            else self.device_sample_rate,
+            sample_rate=sample_rate,
+        )
         arrived_blocks: Queue[np.ndarray | None] = Queue()
         mutes_ended_before_block = self.ended_mute_count
 
@@ -208,18 +291,19 @@ class Microphone:
             # block started, whether it is still running, ended or began meanwhile.
             was_muted = self.begun_mute_count > mutes_ended_before_block
             mutes_ended_before_block = self.ended_mute_count
-            kept_length = 0 if was_muted else frame_count
+            decimated = decimator.decimate(samples=samples[:frame_count, 0])
+            kept_length = 0 if was_muted else decimated.size
             arrived_blocks.put(
                 np.clip(
-                    samples[:kept_length, 0],
+                    decimated[:kept_length],
                     -Recording.full_scale,
                     Recording.full_scale,
                 )
             )
 
         with sounddevice.InputStream(
-            samplerate=sample_rate,
-            blocksize=block_length,
+            samplerate=sample_rate * decimator.factor,
+            blocksize=block_length * decimator.factor,
             channels=1,
             dtype=np.float32,
             device=self.device,

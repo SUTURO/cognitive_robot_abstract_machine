@@ -149,6 +149,7 @@ recognizer = SpeechRecognizer(
 | Parameter | Default | Meaning |
 |---|---|---|
 | `device` | `None`, the system's default input | index, or any unique part of the name `InputDevice.list_available()` shows |
+| `device_sample_rate` | `None`, records at the rate asked for | a multiple of the rate asked for, such as `48000` for 16 kHz audio. Set it when recording fails with `Invalid sample rate`, as on many onboard sound cards that only record at 44.1 or 48 kHz |
 
 ### Speech detection (`SpeechDetector`)
 
