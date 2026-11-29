@@ -24,6 +24,7 @@ from krrood.utils import get_generic_type_parameters, recursive_subclasses
 from semantic_digital_twin.adapters.package_resolver import CompositePathResolver
 from semantic_digital_twin.specifications.robots import RobotSpecification
 from semantic_digital_twin.exceptions import ParsingError
+from semantic_digital_twin.robots.hsrb import HSRB
 from semantic_digital_twin.robots.robot_part_mixins import HasMobileBase
 from semantic_digital_twin.robots.robot_parts import AbstractRobot, MobileBase
 from krrood_spatial_math.spatial_types import (
@@ -303,3 +304,26 @@ def test_an_x_forward_base_takes_the_heading_unchanged(
     np.testing.assert_allclose(
         mobile_base.pose_facing(heading=heading).to_np(), heading.to_np(), atol=1e-9
     )
+
+
+# %% the size of a base does not depend on its heading
+
+
+def test_the_radius_of_a_base_is_the_same_whatever_way_it_faces() -> None:
+    """
+    The round base of an HSR turned halfway between the axes of the world is kept as far
+    from obstacles as one facing along them.
+    """
+    along_the_axes, between_them = [
+        RobotSpecification(
+            semantic_annotation_type=HSRB,
+            odometry_T_robot_start=HomogeneousTransformationMatrix.from_xyz_rpy(
+                yaw=yaw
+            ),
+        )
+        .spawn(World.create_with_root_body("root"))
+        .mobile_base.base_radius
+        for yaw in (0.0, np.pi / 4)
+    ]
+
+    assert between_them == pytest.approx(along_the_axes)

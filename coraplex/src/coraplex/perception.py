@@ -14,7 +14,7 @@ import numpy as np
 
 from krrood.patterns.classproperty import classproperty
 from cramph.node import EndedByOwner, FailsOnObservingFalse, SucceedsOnObservingTrue
-from cramph.context import ContextExtension
+from cramph.context import ContextExtension, StatechartContext
 from cramph.data_types import ObservationStateValue
 from cramph.node import StatechartNode
 from giskardpy.motion_statechart.ros_context import RosContextExtension
@@ -486,7 +486,7 @@ class RoboKudoPerception(RoboKudoQuerying, PerceptionInterface):
         designators = self.ask(
             ObjectDesignator(type=query.semantic_annotation.__name__.lower())
         )
-        return [
+        detections = [
             Detection(
                 semantic_annotation=query.semantic_annotation,
                 pose=self.pose_in(query.world, designator.pose[0]),
@@ -494,18 +494,21 @@ class RoboKudoPerception(RoboKudoQuerying, PerceptionInterface):
             for designator in designators
             if designator.pose and self._can_be_requested_object(designator, query)
         ]
+        return [
+            detection
+            for detection in detections
+            if query.region.contains(detection.pose.position)
+        ]
 
     @staticmethod
     def _can_be_requested_object(
         designator: ObjectDesignator, query: PerceptionQuery
     ) -> bool:
         """
-        Whether a reported designator could be the object the query asked for.
-
-        A pipeline that only localizes reports no class label, and every object it found
-        is then a candidate. One that classifies lets the objects that were not asked
-        for be discarded here; the detection is then identified as the queried
-        annotation.
+        Whether a reported designator could be the queried object: always if it has no
+        label, as from a pipeline that only localizes; otherwise if the words of its
+        label, written together, begin with the name of the queried class, as
+        ``salt container box`` does for ``SaltContainer``.
 
         :param designator: The designator the pipeline reported.
         :param query: The query it was answering.
@@ -514,8 +517,9 @@ class RoboKudoPerception(RoboKudoQuerying, PerceptionInterface):
         if not designator.type:
             return True
         return (
-            designator.type.strip().lower()
-            == query.semantic_annotation.__name__.lower()
+            "".join(designator.type.split())
+            .lower()
+            .startswith(query.semantic_annotation.__name__.lower())
         )
 
 
@@ -691,7 +695,14 @@ class WorldWritingPerceptionTask(
         self._observation = None
 
     def on_tick(self) -> ObservationStateValue | None:
+        """
+        Differs from :meth:`~cramph.node.StatechartNode.on_tick` in answering the query
+        on the first tick, about a new camera frame if the context provides one.
+
+        :return: The observation the answer gave.
+        """
         if self._observation is None:
+            CameraFrameCapture.capture_available_frame(context=self.context)
             self._observation = self.answer_query()
         return self._observation
 
@@ -874,6 +885,17 @@ class CameraFrameCapture(ContextExtension):
     capture_frame: Callable[[], None]
     """Publish the camera frame for the next query."""
 
+    @classmethod
+    def capture_available_frame(cls, *, context: StatechartContext) -> None:
+        """
+        Publish the camera frame for the next query, if the context provides a camera.
+
+        :param context: The context of the node about to ask a query.
+        """
+        camera = context.get_extension(extension_type=cls)
+        if camera is not None:
+            camera.capture_frame()
+
 
 @dataclass(eq=False, repr=False, kw_only=True)
 class RoboKudoQueryTask(SucceedsOnObservingTrue, FailsOnObservingFalse, StatechartNode):
@@ -913,9 +935,7 @@ class RoboKudoQueryTask(SucceedsOnObservingTrue, FailsOnObservingFalse, Statecha
         :return: The observation indicating whether the answer contains results.
         """
         if self.answer is None:
-            camera = self.context.extensions.get(CameraFrameCapture)
-            if camera is not None:
-                camera.capture_frame()
+            CameraFrameCapture.capture_available_frame(context=self.context)
             ros_node = self.context.require_extension(
                 extension_type=RosContextExtension
             ).ros_node

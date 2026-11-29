@@ -18,6 +18,7 @@ from coraplex.robot_plans.actions.base import (
     ParallelAction,
     SequentialAction,
 )
+from coraplex.robot_plans.actions.core.robot_body import MoveTorsoAction
 from coraplex.robot_plans.mixins import (
     HasCameraParameter,
     HasLookTargetParameter,
@@ -36,6 +37,7 @@ from giskardpy.motion_statechart.monitors.joint_monitors import (
 )
 from giskardpy.motion_statechart.tasks.cartesian_tasks import CartesianPosition
 from giskardpy.motion_statechart.tasks.pointing import Pointing
+from semantic_digital_twin.datastructures.definitions import TorsoState
 from semantic_digital_twin.exceptions import MissingMovableJointError
 from semantic_digital_twin.reasoning.predicates import InsideOf
 from semantic_digital_twin.semantic_annotations.semantic_annotations import (
@@ -47,6 +49,7 @@ from krrood_spatial_math.spatial_types import (
     HomogeneousTransformationMatrix,
     Point2,
     Point3,
+    Pose,
     Pose2D,
     Vector3,
 )
@@ -125,6 +128,36 @@ class LookAtAction(ParallelAction, HasLookTargetParameter, HasCameraParameter):
         world_T_target_frame.reference_frame = self.world.root
         world_T_target_frame.child_frame = target_frame
         return world_T_target_frame @ self.look_target.position
+
+
+@dataclass(eq=False, repr=False, kw_only=True)
+class GetReadyToDriveAction(ParallelAction, HasCameraParameter):
+    """
+    Lowers the torso of the robot, if it has one, and looks straight ahead of its base,
+    the way the robot is about to drive.
+    """
+
+    look_distance: float = 10.0
+    """
+    How far ahead of the base the robot looks, in meters.
+    """
+
+    def create_steps(self) -> list[StatechartNode]:
+        camera = self.pointed_camera(robot=self.robot)
+        camera_height = self.world.compute_forward_kinematics_np(
+            self.robot.root, camera.root
+        )[2, 3]
+        look_ahead = LookAtAction(
+            look_target=Pose.from_xyz_rpy(
+                x=self.look_distance,
+                z=float(camera_height),
+                reference_frame=self.robot.root,
+            ),
+            camera=self.camera,
+        )
+        if self.robot.get_torso_if_specified() is None:
+            return [look_ahead]
+        return [MoveTorsoAction(torso_state=TorsoState.LOW), look_ahead]
 
 
 @dataclass(eq=False, repr=False, kw_only=True)

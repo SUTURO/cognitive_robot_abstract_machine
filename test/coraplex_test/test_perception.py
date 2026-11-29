@@ -71,6 +71,7 @@ from semantic_digital_twin.semantic_annotations.semantic_annotations import (
     Chair,
     Human,
     Milk,
+    SaltContainer,
 )
 from krrood_spatial_math.spatial_types import HomogeneousTransformationMatrix, Point3
 from krrood_spatial_math.spatial_types import Pose
@@ -79,7 +80,10 @@ from semantic_digital_twin.specifications.kinematic_structure_entities import (
     RegionSpecification,
 )
 from semantic_digital_twin.world import World
-from semantic_digital_twin.world_description.geometry import Scale
+from semantic_digital_twin.world_description.geometry import (
+    Scale,
+    VolumetricBoundingBox,
+)
 from semantic_digital_twin.world_description.kinematic_chain import KinematicChain
 from semantic_digital_twin.world_description.world_entity import Region
 from .conftest import motion_nodes_in_physics_of, motion_nodes_of
@@ -780,6 +784,63 @@ def test_labelled_candidates_are_narrowed_to_the_requested_type(
     assert detection.semantic_annotation is Milk
 
 
+def test_robokudo_detection_leaves_out_what_lies_outside_the_queried_region(
+    pr2_apartment_context, rclpy_node, query_server_reporting
+):
+    """
+    Of two milks the pipeline sees, only the one in the queried region is a candidate,
+    as for the world model.
+    """
+    world, view, extensions = pr2_apartment_context
+    query_server_reporting(
+        [
+            ReportedObject("Milk", PERCEIVED_MILK_POSITION),
+            ReportedObject("Milk", (5.0, 5.0, 1.05)),
+        ]
+    )
+    region_around_the_first = VolumetricBoundingBox(
+        origin=HomogeneousTransformationMatrix.from_xyz_rpy(
+            *PERCEIVED_MILK_POSITION, reference_frame=world.root
+        ),
+        min_x=-0.5,
+        min_y=-0.5,
+        min_z=-0.5,
+        max_x=0.5,
+        max_y=0.5,
+        max_z=0.5,
+    )
+    query = PerceptionQuery(Milk, region_around_the_first, view, world)
+
+    detection = RoboKudoPerception(ros_node=rclpy_node).detect(query)
+
+    np.testing.assert_allclose(
+        detection.pose.position.to_np().flatten()[:3],
+        PERCEIVED_MILK_POSITION,
+        atol=1e-9,
+    )
+
+
+@pytest.mark.parametrize("label", ["salt container", "salt container box"])
+def test_a_candidate_labelled_with_the_words_of_the_type_is_of_that_type(
+    pr2_apartment_context,
+    whole_scene_region,
+    rclpy_node,
+    query_server_reporting,
+    label: str,
+):
+    """
+    A pipeline searching by text labels a salt container in words, which may go on to
+    say what it comes in.
+    """
+    world, view, extensions = pr2_apartment_context
+    query_server_reporting([ReportedObject(label, PERCEIVED_MILK_POSITION)])
+    query = PerceptionQuery(SaltContainer, whole_scene_region, view, world)
+
+    detection = RoboKudoPerception(ros_node=rclpy_node).detect(query)
+
+    assert detection.semantic_annotation is SaltContainer
+
+
 # %% perception inside the motion chart
 
 
@@ -1193,6 +1254,34 @@ def test_query_requests_one_frame_before_sending(
     """
     world, view, extensions = pr2_apartment_context
     task = RoboKudoQueryTask(query=query_for_a_waving_human)
+    chart = build_perception_task(task, world, rclpy_node)
+    observed_queries = []
+
+    def capture_frame() -> None:
+        """
+        Record how many queries arrived before the frame was requested.
+        """
+        observed_queries.append(len(robokudo_query_server.received_designators))
+
+    chart.context.add_extension(
+        extension=CameraFrameCapture(capture_frame=capture_frame)
+    )
+    run_perception_task(task)
+    task.on_tick()
+
+    assert observed_queries == [0]
+    assert len(robokudo_query_server.received_designators) == 1
+
+
+def test_perception_task_requests_one_frame_before_asking(
+    pr2_apartment_context, whole_scene_region, rclpy_node, robokudo_query_server
+) -> None:
+    """
+    A detection asks about a frame of the camera taken for it, not an older one.
+    """
+    world, view, extensions = pr2_apartment_context
+    query = PerceptionQuery(Milk, whole_scene_region, view, world)
+    task = PerceptionTask(query=query, answered_by=PerceptionSource.ROBOKUDO)
     chart = build_perception_task(task, world, rclpy_node)
     observed_queries = []
 
