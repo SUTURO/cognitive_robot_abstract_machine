@@ -2,6 +2,8 @@
 Queries over the semantic annotations of a world.
 """
 
+from __future__ import annotations
+
 from krrood.inheritance_path_length import (
     nearest_common_ancestor,
     inheritance_path_length,
