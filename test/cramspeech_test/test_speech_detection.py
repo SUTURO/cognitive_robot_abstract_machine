@@ -7,10 +7,13 @@ from __future__ import annotations
 import numpy as np
 import pytest
 from cramspeech.exceptions import SampleRateMismatch
-from cramspeech.microphone import Recording
 from cramspeech.speech_detection import SpeechDetector
 
 from .dataset.non_speech import NonSpeechRecording, NonSpeechSound, SoundSequence
+from typing_extensions import TYPE_CHECKING
+
+if TYPE_CHECKING:
+    from cramspeech.microphone import Recording
 
 
 # %% No utterance

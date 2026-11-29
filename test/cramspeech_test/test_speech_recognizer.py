@@ -11,19 +11,23 @@ from itertools import islice
 import numpy as np
 import pytest
 from cramspeech.exceptions import AlreadyListening, MicrophoneStopped, NothingHeard
-from cramspeech.microphone import Microphone, Recording
+from cramspeech.microphone import Microphone
 from cramspeech.speech_detection import SpeechDetector
-from cramspeech.speech_recognizer import BackgroundListener, SpeechRecognizer
+from cramspeech.speech_recognizer import SpeechRecognizer
 from cramspeech.transcription import Transcript, WhisperTranscriber
-from typing_extensions import Callable
+from typing_extensions import TYPE_CHECKING, Callable
 
 from .dataset.non_speech import NonSpeechRecording, NonSpeechSound, SoundSequence
-from .dataset.stand_ins import (
-    LiveInputDevice,
-    ModelHearingSpeechInEverySound,
-    ModelReturningSegments,
-    ReplayingInputDevice,
-)
+from .dataset.stand_ins import ModelReturningSegments
+
+if TYPE_CHECKING:
+    from cramspeech.speech_recognizer import BackgroundListener
+    from .dataset.stand_ins import (
+        LiveInputDevice,
+        ModelHearingSpeechInEverySound,
+        ReplayingInputDevice,
+    )
+    from cramspeech.microphone import Recording
 
 
 # %% Defaults

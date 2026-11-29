@@ -17,7 +17,11 @@ from enum import StrEnum
 
 from cramspeech.piper import PiperVoice, Speaker
 from cramspeech.speech_recognizer import BackgroundListener, SpeechRecognizer
-from cramspeech.transcription import Transcript, WhisperTranscriber
+from cramspeech.transcription import WhisperTranscriber
+from typing_extensions import TYPE_CHECKING
+
+if TYPE_CHECKING:
+    from cramspeech.transcription import Transcript
 
 
 # %% Operator

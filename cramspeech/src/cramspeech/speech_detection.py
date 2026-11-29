@@ -10,10 +10,14 @@ from functools import cached_property
 from math import ceil
 
 import numpy as np
-from faster_whisper.vad import SileroVADModel, get_vad_model
+from faster_whisper.vad import get_vad_model
 from krrood.patterns.classproperty import classproperty
 
 from cramspeech.microphone import Recording
+from typing_extensions import TYPE_CHECKING
+
+if TYPE_CHECKING:
+    from faster_whisper.vad import SileroVADModel
 
 
 # %% Speech detection
@@ -99,7 +103,7 @@ class SpeechDetector:
             before it, and the part of the audio later searches still need.
         :raises SampleRateMismatch: When the recording is not at :attr:`sample_rate`.
         """
-        speech_frames = self.speech_frames_in(recording=recording)
+        speech_frames = self.find_speech_frames(recording=recording)
         frame_count = len(recording.waveform) // self.frame_length
         lead_in = round(self.kept_before_speech * self.sample_rate)
         if speech_frames.size == 0:
@@ -114,7 +118,7 @@ class SpeechDetector:
 
         start = max(0, int(speech_frames[0]) * self.frame_length - lead_in)
         maximum_end = start + round(self.maximum_duration * self.sample_rate)
-        pause_start = self.start_of_first_pause(
+        pause_start = self.find_first_pause_start(
             speech_frames=speech_frames, frame_count=frame_count
         )
         if pause_start is None and len(recording.waveform) < maximum_end:
@@ -129,7 +133,7 @@ class SpeechDetector:
             utterance=utterance, holds_speech=True, first_sample_to_keep=end
         )
 
-    def speech_frames_in(self, *, recording: Recording) -> np.ndarray:
+    def find_speech_frames(self, *, recording: Recording) -> np.ndarray:
         """
         :param recording: Audio at :attr:`sample_rate`, oldest sample first.
         :return: Indices of the whole frames that hold speech, in ascending order.
@@ -142,7 +146,7 @@ class SpeechDetector:
         scores = self.model(recording.waveform[: frame_count * self.frame_length])
         return np.flatnonzero(scores >= self.speech_threshold)
 
-    def start_of_first_pause(
+    def find_first_pause_start(
         self, *, speech_frames: np.ndarray, frame_count: int
     ) -> int | None:
         """

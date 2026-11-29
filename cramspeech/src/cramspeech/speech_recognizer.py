@@ -5,7 +5,7 @@ a time, or in the background while a plan goes on.
 
 from __future__ import annotations
 
-from concurrent.futures import Future, ThreadPoolExecutor
+from concurrent.futures import ThreadPoolExecutor
 from contextlib import closing
 from dataclasses import dataclass, field
 from math import ceil
@@ -13,12 +13,16 @@ from queue import Queue
 from threading import Event
 
 import numpy as np
-from typing_extensions import Iterator, Self
+from typing_extensions import TYPE_CHECKING, Iterator, Self
 
 from cramspeech.exceptions import AlreadyListening, NothingHeard
 from cramspeech.microphone import Microphone, Recording
 from cramspeech.speech_detection import SpeechDetector, UtteranceSearch
-from cramspeech.transcription import Transcript, WhisperTranscriber
+from cramspeech.transcription import WhisperTranscriber
+
+if TYPE_CHECKING:
+    from concurrent.futures import Future
+    from cramspeech.transcription import Transcript
 
 
 # %% Speech recognizer

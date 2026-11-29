@@ -11,8 +11,10 @@ from functools import cached_property
 from faster_whisper import WhisperModel
 from faster_whisper.feature_extractor import FeatureExtractor
 from krrood.patterns.classproperty import classproperty
+from typing_extensions import TYPE_CHECKING
 
-from cramspeech.microphone import Recording
+if TYPE_CHECKING:
+    from cramspeech.microphone import Recording
 
 
 # %% Transcript

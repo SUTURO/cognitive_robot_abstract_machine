@@ -14,14 +14,16 @@ from threading import Event, Thread
 
 import numpy as np
 import sounddevice
-from cramspeech.microphone import Recording
 from cramspeech.piper import PiperVoiceFile
 from cramspeech.speech_detection import SpeechDetector
 from faster_whisper.transcribe import Segment
 from krrood.patterns.called_positionally import called_positionally
-from typing_extensions import Any, Callable, Iterator, Self
+from typing_extensions import TYPE_CHECKING, Any, Callable, Iterator, Self
 
 from .dataset_files import DownloadedVoiceFile
+
+if TYPE_CHECKING:
+    from cramspeech.microphone import Recording
 
 
 # %% Microphone driver
@@ -164,6 +166,7 @@ class LiveInputDevice(ReplayingInputDevice):
         silence = np.zeros(block_length, dtype=np.float32)
         blocks = chain(recorded_blocks, repeat(silence))
         status = sounddevice.CallbackFlags()
+        status.input_overflow = self.drops_audio
         for block in blocks:
             if self.closed.wait(timeout=self.block_interval):
                 return
@@ -254,7 +257,7 @@ class DefaultDevicesOfADesktop:
 
 # %% Piper and the loudspeaker
 @dataclass(kw_only=True)
-class PiperProgram:
+class PiperAnsweringWithFixedAudio:
     """
     Takes the place of :func:`subprocess.run` for the ``piper`` program: answers every
     sentence with the same raw 16-bit audio and keeps every call.
@@ -284,7 +287,7 @@ class PiperProgram:
 
 
 @dataclass(kw_only=True)
-class PiperVoiceRepository:
+class VoiceRepositoryServingTestFiles:
     """
     Takes the place of :func:`huggingface_hub.hf_hub_download` for the Piper voice
     repository: keeps every request and serves the voice files of the test dataset.

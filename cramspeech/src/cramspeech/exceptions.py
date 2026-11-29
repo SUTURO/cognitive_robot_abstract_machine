@@ -71,7 +71,7 @@ class AlreadyListening(DataclassException):
 
     def suggest_correction(self) -> str:
         return (
-            "Leave the listener's with statement before entering it again; a second "
+            "Leave the listener's with statement before entering it again. A second "
             "listener on the same microphone would hear every sentence twice."
         )
 

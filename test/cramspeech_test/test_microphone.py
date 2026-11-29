@@ -12,15 +12,17 @@ import pytest
 from cramspeech.exceptions import DeviceSampleRateNotMultiple, MicrophoneStopped
 from cramspeech.microphone import InputDevice, Microphone, Recording
 from cramspeech.transcription import WhisperTranscriber
-from typing_extensions import Callable
+from typing_extensions import TYPE_CHECKING, Callable
 
 from ..pytest_environment import runs_in_continuous_integration
 from .dataset.non_speech import NonSpeechRecording, NonSpeechSound
-from .dataset.stand_ins import (
-    AudioDevicesOfADesktop,
-    ReplayingInputDevice,
-    SteppedInputDevice,
-)
+
+if TYPE_CHECKING:
+    from .dataset.stand_ins import (
+        AudioDevicesOfADesktop,
+        ReplayingInputDevice,
+        SteppedInputDevice,
+    )
 
 
 # %% Recording
@@ -151,7 +153,9 @@ def test_stream_empties_the_block_recorded_while_a_mute_ended(
 ) -> None:
     """
     The block that was being recorded when a mute ended still holds the end of what was
-    muted, such as the robot's last word, so it stays empty; the block after it is kept.
+    muted, such as the robot's last word, so it stays empty.
+
+    The block after it is kept.
     """
     sample_rate = WhisperTranscriber.sample_rate
     block_duration = 0.25
@@ -226,8 +230,9 @@ def test_stream_clips_samples_to_full_scale(
     replay_through_the_microphone: Callable[[Recording], ReplayingInputDevice],
 ) -> None:
     """
-    A driver that resamples or amplifies can deliver samples beyond full scale; they are
-    clipped to it.
+    A driver that resamples or amplifies can deliver samples beyond full scale.
+
+    They are clipped to it.
     """
     sample_rate = WhisperTranscriber.sample_rate
     block_length = sample_rate // 4

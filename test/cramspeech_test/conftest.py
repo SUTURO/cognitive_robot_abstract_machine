@@ -13,11 +13,11 @@ from threading import Thread
 import huggingface_hub
 import pytest
 import sounddevice
-from cramspeech.microphone import Microphone, Recording
+from cramspeech.microphone import Microphone
 from cramspeech.speech_detection import SpeechDetector
 from cramspeech.speech_recognizer import BackgroundListener, SpeechRecognizer
 from cramspeech.transcription import WhisperTranscriber
-from typing_extensions import Callable, Iterator
+from typing_extensions import TYPE_CHECKING, Callable, Iterator
 
 from .dataset.non_speech import NonSpeechRecording, NonSpeechSound, SoundSequence
 from .dataset.stand_ins import (
@@ -27,11 +27,14 @@ from .dataset.stand_ins import (
     LoudspeakerKeepingWhatItPlays,
     ModelHearingSpeechInEverySound,
     ModelReturningSegments,
-    PiperProgram,
-    PiperVoiceRepository,
+    PiperAnsweringWithFixedAudio,
+    VoiceRepositoryServingTestFiles,
     ReplayingInputDevice,
     SteppedInputDevice,
 )
+
+if TYPE_CHECKING:
+    from cramspeech.microphone import Recording
 
 
 # %% Microphone driver
@@ -118,24 +121,26 @@ def audio_devices_of_a_desktop(
 
 # %% Piper and the loudspeaker
 @pytest.fixture
-def piper_program(monkeypatch: pytest.MonkeyPatch) -> PiperProgram:
+def piper_program(monkeypatch: pytest.MonkeyPatch) -> PiperAnsweringWithFixedAudio:
     """
     Replaces running the ``piper`` program with a stand-in, and makes the ``PATH`` hold
     that program, for the duration of a test.
     """
-    program = PiperProgram()
+    program = PiperAnsweringWithFixedAudio()
     monkeypatch.setattr(subprocess, "run", program.run)
     monkeypatch.setattr(shutil, "which", lambda program_name: program_name)
     return program
 
 
 @pytest.fixture
-def piper_voice_repository(monkeypatch: pytest.MonkeyPatch) -> PiperVoiceRepository:
+def piper_voice_repository(
+    monkeypatch: pytest.MonkeyPatch,
+) -> VoiceRepositoryServingTestFiles:
     """
     Replaces :func:`huggingface_hub.hf_hub_download` with a stand-in that serves the
     test voice for the duration of a test, so no test reaches the network.
     """
-    repository = PiperVoiceRepository()
+    repository = VoiceRepositoryServingTestFiles()
     monkeypatch.setattr(huggingface_hub, "hf_hub_download", repository.download)
     return repository
 

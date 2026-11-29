@@ -95,7 +95,7 @@ it from another thread. Listening ends at the next block, after a transcription 
 Wrap everything the robot says in `recognizer.microphone.mute()`. Audio recorded meanwhile is
 dropped, together with the block of `block_duration` that was being recorded when the mute
 ended, and with an utterance that was under way when the mute began, also when the recognizer is
-still busy with an earlier utterance. Mutes may overlap, also from several threads; the
+still busy with an earlier utterance. Mutes may overlap, also from several threads, and the
 microphone stays muted until the last one ends. A recording of `hear(duration=...)` that
 overlaps a mute is silence:
 

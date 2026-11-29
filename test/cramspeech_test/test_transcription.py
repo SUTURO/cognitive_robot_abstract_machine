@@ -7,18 +7,20 @@ from __future__ import annotations
 
 import pytest
 from cramspeech.exceptions import SampleRateMismatch
-from cramspeech.microphone import Recording
 from cramspeech.transcription import (
     Transcript,
     WhisperLanguage,
     WhisperModelSize,
     WhisperTranscriber,
 )
-from typing_extensions import Callable
+from typing_extensions import TYPE_CHECKING, Callable
 
 from ..pytest_environment import runs_in_continuous_integration
 from .dataset.non_speech import NonSpeechRecording, NonSpeechSound
 from .dataset.stand_ins import ModelReturningSegments
+
+if TYPE_CHECKING:
+    from cramspeech.microphone import Recording
 
 
 # %% Settings

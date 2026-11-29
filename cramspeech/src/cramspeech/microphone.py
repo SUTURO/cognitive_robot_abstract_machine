@@ -123,10 +123,24 @@ class Decimator:
     How many times fewer samples per second come out than go in.
     """
 
+    filter_order: int = 8
+    """
+    Order of the anti-aliasing low-pass filter, a Chebyshev type I filter.
+    """
+
+    passband_ripple: float = 0.05
+    """
+    Largest ripple of the filter below its cutoff, in decibels.
+    """
+
+    cutoff: float = 0.8
+    """
+    Highest frequency the filter passes, as a fraction of the lower Nyquist frequency.
+    """
+
     second_order_sections: np.ndarray = field(init=False, repr=False)
     """
-    The anti-aliasing low-pass filter, an order 8 Chebyshev type I filter with 0.05 dB
-    of ripple that passes up to 0.8 of the lower Nyquist frequency.
+    The anti-aliasing low-pass filter, as second-order sections.
     """
 
     filter_state: np.ndarray = field(init=False, repr=False)
@@ -139,7 +153,10 @@ class Decimator:
         Design the filter for :attr:`factor` and start it at rest.
         """
         self.second_order_sections = signal.cheby1(
-            8, 0.05, 0.8 / self.factor, output="sos"
+            self.filter_order,
+            self.passband_ripple,
+            self.cutoff / self.factor,
+            output="sos",
         )
         self.filter_state = np.zeros((len(self.second_order_sections), 2))
 

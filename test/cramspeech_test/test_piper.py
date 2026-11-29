@@ -19,17 +19,20 @@ from cramspeech.piper import (
 )
 
 from .dataset.dataset_files import DownloadedVoiceFile
-from .dataset.stand_ins import (
-    LoudspeakerKeepingWhatItPlays,
-    PiperProgram,
-    PiperVoiceRepository,
-)
+from typing_extensions import TYPE_CHECKING
+
+if TYPE_CHECKING:
+    from .dataset.stand_ins import (
+        LoudspeakerKeepingWhatItPlays,
+        PiperAnsweringWithFixedAudio,
+        VoiceRepositoryServingTestFiles,
+    )
 
 
 # %% Saying a sentence
 def test_say_plays_what_piper_speaks(
-    piper_voice_repository: PiperVoiceRepository,
-    piper_program: PiperProgram,
+    piper_voice_repository: VoiceRepositoryServingTestFiles,
+    piper_program: PiperAnsweringWithFixedAudio,
     loudspeaker: LoudspeakerKeepingWhatItPlays,
 ) -> None:
     """
@@ -59,8 +62,8 @@ def test_say_plays_what_piper_speaks(
 
 def test_say_raises_when_piper_is_not_installed(
     monkeypatch: pytest.MonkeyPatch,
-    piper_voice_repository: PiperVoiceRepository,
-    piper_program: PiperProgram,
+    piper_voice_repository: VoiceRepositoryServingTestFiles,
+    piper_program: PiperAnsweringWithFixedAudio,
     loudspeaker: LoudspeakerKeepingWhatItPlays,
 ) -> None:
     """
@@ -78,7 +81,7 @@ def test_say_raises_when_piper_is_not_installed(
 
 # %% Downloading a voice
 def test_voice_downloads_its_two_files_from_the_voice_repository(
-    piper_voice_repository: PiperVoiceRepository,
+    piper_voice_repository: VoiceRepositoryServingTestFiles,
 ) -> None:
     """
     A voice's model and configuration are requested at the places the voice repository
