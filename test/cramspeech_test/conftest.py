@@ -229,9 +229,10 @@ def frame_duration() -> float:
 @pytest.fixture
 def detector_hearing_every_sound() -> SpeechDetector:
     """
-    A speech detector that takes every sound for speech and silence for a pause.
+    A speech detector with a one-second pause that takes every sound for speech and
+    silence for a pause.
     """
-    detector = SpeechDetector()
+    detector = SpeechDetector(pause_duration=1.0)
     detector.model = ModelHearingSpeechInEverySound()
     return detector
 
