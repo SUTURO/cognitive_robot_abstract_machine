@@ -1,5 +1,5 @@
 """
-The receptionist: the robot greets each arriving guest, learns the guest's name and
+Human-robot interaction: the robot greets each arriving guest, learns the guest's name and
 favourite drink, and introduces the guests who came before.
 """
 
@@ -37,9 +37,9 @@ class Guest:
 
 
 # %% Sentences
-class ReceptionistSentence(StrEnum):
+class InteractionSentence(StrEnum):
     """
-    What the receptionist says, with format fields for what it fills in.
+    What the robot says, with format fields for what it fills in.
     """
 
     GREETING = (
@@ -91,9 +91,9 @@ class ReceptionistSentence(StrEnum):
     """
 
 
-# %% Receptionist
+# %% HumanRobotInteraction
 @dataclass(kw_only=True)
-class Receptionist:
+class HumanRobotInteraction:
     """
     Greets guests one after another and remembers each guest's name and favourite
     drink, to tell every later guest about them.
@@ -146,7 +146,7 @@ class Receptionist:
         for guest_number in range(1, self.guest_count + 1):
             guest = self.meet_guest()
             sentences = [
-                ReceptionistSentence.REPLY.format(
+                InteractionSentence.REPLY.format(
                     favourite_drink=guest.favourite_drink, name=guest.name
                 ),
                 *self.earlier_guest_introductions(new_guest=guest),
@@ -155,7 +155,7 @@ class Receptionist:
             if guest_number == self.guest_count:
                 self.conversation.say(sentences=sentences)
                 return
-            sentences.append(ReceptionistSentence.WAITING_FOR_NEXT_GUEST)
+            sentences.append(InteractionSentence.WAITING_FOR_NEXT_GUEST)
             self.conversation.say(sentences=sentences)
             self.conversation.hear_answer(timeout=inf)
 
@@ -169,7 +169,7 @@ class Receptionist:
         :raises MicrophoneStopped: When the microphone stops delivering audio.
         """
         introduction = GuestIntroduction(name=None, favourite_drink=None)
-        question = ReceptionistSentence.GREETING.format(robot_name=self.robot_name)
+        question = InteractionSentence.GREETING.format(robot_name=self.robot_name)
         for _ in range(self.question_count):
             self.conversation.say(sentences=[question])
             answer = self.conversation.hear_answer(timeout=self.answer_timeout)
@@ -191,17 +191,17 @@ class Receptionist:
 
     def follow_up_question(
         self, *, introduction: GuestIntroduction
-    ) -> ReceptionistSentence:
+    ) -> InteractionSentence:
         """
         :param introduction: What the guest has told so far, with a detail missing.
         :return: The question for what the guest has not told yet, the name first.
         """
         missing_details = introduction.missing_details
         if len(missing_details) == len(GuestDetail):
-            return ReceptionistSentence.NOTHING_UNDERSTOOD
+            return InteractionSentence.NOTHING_UNDERSTOOD
         if GuestDetail.NAME in missing_details:
-            return ReceptionistSentence.NAME_MISSING
-        return ReceptionistSentence.FAVOURITE_DRINK_MISSING
+            return InteractionSentence.NAME_MISSING
+        return InteractionSentence.FAVOURITE_DRINK_MISSING
 
     def earlier_guest_introductions(self, *, new_guest: Guest) -> list[str]:
         """
@@ -210,7 +210,7 @@ class Receptionist:
             favourite drink, in order of arrival.
         """
         return [
-            ReceptionistSentence.EARLIER_GUEST_INTRODUCTION.format(
+            InteractionSentence.EARLIER_GUEST_INTRODUCTION.format(
                 new_guest_name=new_guest.name,
                 earlier_guest_name=earlier_guest.name,
                 favourite_drink=earlier_guest.favourite_drink,

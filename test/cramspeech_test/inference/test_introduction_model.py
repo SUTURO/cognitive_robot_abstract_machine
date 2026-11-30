@@ -8,7 +8,9 @@ from __future__ import annotations
 from pathlib import Path
 
 import pytest
+import huggingface_hub
 from cramspeech.inference.introduction_model import (
+    DefaultIntroductionModel,
     GuestDetail,
     GuestIntroduction,
     IntroductionModel,
@@ -101,6 +103,36 @@ def test_introduction_grammar_loads() -> None:
     model = IntroductionModel(model_path=Path("instruct_model.gguf"))
 
     assert isinstance(model.grammar, LlamaGrammar)
+
+
+# %% Downloading the model
+def test_default_model_is_downloaded_from_hugging_face(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    """
+    Without a model file, the default model is fetched into the Hugging Face cache,
+    outside the repository.
+    """
+    requests: list[tuple[str, str]] = []
+    downloaded_file = tmp_path / DefaultIntroductionModel.FILE
+
+    def download(*, repo_id: str, filename: str) -> str:
+        """
+        Takes the place of :func:`huggingface_hub.hf_hub_download`.
+
+        :return: Where the file would be cached.
+        """
+        requests.append((repo_id, filename))
+        return str(downloaded_file)
+
+    monkeypatch.setattr(huggingface_hub, "hf_hub_download", download)
+
+    model = IntroductionModel.from_hugging_face()
+
+    assert requests == [
+        (DefaultIntroductionModel.REPOSITORY, DefaultIntroductionModel.FILE)
+    ]
+    assert model.model_path == downloaded_file
 
 
 # %% Merging introductions

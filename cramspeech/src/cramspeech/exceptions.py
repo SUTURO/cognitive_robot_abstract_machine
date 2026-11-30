@@ -1,8 +1,8 @@
 """
 Errors of listening, transcribing, speaking and talking: audio at the wrong sample rate,
 nobody speaking in time, a background listener entered twice, a microphone that stopped
-delivering audio, Piper missing from the computer, and a guest the robot could not
-understand.
+delivering audio, Piper or the robot's voice messages missing from the computer, and a
+guest the robot could not understand.
 """
 
 from __future__ import annotations
@@ -154,7 +154,31 @@ class PiperNotInstalled(DataclassException):
         )
 
 
-# %% Receptionist
+@dataclass(kw_only=True)
+class RobotVoiceMessagesUnavailable(DataclassException):
+    """
+    Raised when the message package of the robot's speech engine cannot be found.
+    """
+
+    message_type: str
+    """
+    The message type the robot's speech engine reads its sentences in.
+    """
+
+    def error_message(self) -> str:
+        return (
+            f"Speaking through the robot's voice needs the message type "
+            f"{self.message_type}."
+        )
+
+    def suggest_correction(self) -> str:
+        return (
+            "Source the robot's ROS workspace, e.g. ~/hsr_core/install/setup.bash, or "
+            "choose another voice."
+        )
+
+
+# %% HumanRobotInteraction
 @dataclass(kw_only=True)
 class GuestNotUnderstood(DataclassException):
     """

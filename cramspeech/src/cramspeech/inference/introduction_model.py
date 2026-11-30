@@ -9,6 +9,9 @@ import json
 from dataclasses import dataclass
 from enum import StrEnum
 from functools import cached_property
+from pathlib import Path
+
+import huggingface_hub
 
 from llama_cpp import LlamaGrammar
 from typing_extensions import Any
@@ -86,6 +89,23 @@ class GuestIntroduction:
 
 
 # %% Introduction model
+class DefaultIntroductionModel(StrEnum):
+    """
+    Where the instruct model the robot reads introductions with is downloaded
+    from, on Hugging Face.
+    """
+
+    REPOSITORY = "Qwen/Qwen2.5-1.5B-Instruct-GGUF"
+    """
+    The repository of Qwen 2.5 with 1.5 billion parameters in GGUF format.
+    """
+
+    FILE = "qwen2.5-1.5b-instruct-q4_k_m.gguf"
+    """
+    The model with 4-bit weights, about 1 GB.
+    """
+
+
 @dataclass(kw_only=True)
 class IntroductionModel(GrammarConstrainedModel):
     """
@@ -98,6 +118,18 @@ class IntroductionModel(GrammarConstrainedModel):
     The most tokens the model writes for one answer, far more than a name and a drink
     take.
     """
+
+    @classmethod
+    def from_hugging_face(cls) -> IntroductionModel:
+        """
+        :return: A model of :class:`DefaultIntroductionModel`, downloaded into the
+            Hugging Face cache on the first call and taken from there afterwards.
+        """
+        model_file = huggingface_hub.hf_hub_download(
+            repo_id=DefaultIntroductionModel.REPOSITORY,
+            filename=DefaultIntroductionModel.FILE,
+        )
+        return cls(model_path=Path(model_file))
 
     @cached_property
     def known_drinks(self) -> list[str]:

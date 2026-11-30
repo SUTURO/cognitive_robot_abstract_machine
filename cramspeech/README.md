@@ -227,9 +227,9 @@ for plan in instruction_plans.plans:               # one plan per task of the in
       --reinstall-package llama-cpp-python --no-cache
   ```
 
-## Receptionist
+## HumanRobotInteraction
 
-`receptionist` lets the robot welcome guests. It greets each guest, learns the guest's name and
+`human-robot-interaction` lets the robot welcome guests. It greets each guest, learns the guest's name and
 favourite drink, answers, and tells every later guest about the guests who came before:
 
 > **Toya:** Hi, I'm Toya, nice to meet you. What's your name and what is your favourite drink?\
@@ -242,16 +242,25 @@ favourite drink, answers, and tells every later guest about the guests who came 
 
 ```bash
 source /opt/ros/jazzy/setup.bash
-python -c "from huggingface_hub import hf_hub_download; hf_hub_download('Qwen/Qwen2.5-1.5B-Instruct-GGUF', 'qwen2.5-1.5b-instruct-q4_k_m.gguf', local_dir='models')"
-receptionist --introduction-model models/qwen2.5-1.5b-instruct-q4_k_m.gguf                     # on the robot
-receptionist --introduction-model models/qwen2.5-1.5b-instruct-q4_k_m.gguf --voice loudspeaker # on a laptop
+source ~/hsr_core/install/setup.bash          # on the robot's computer: the HSR's message types
+human-robot-interaction                       # speaks through the HSR's speech engine
+human-robot-interaction --voice loudspeaker   # on a laptop: speaks with Piper
 ```
 
-- `--voice robot`, the default, publishes each turn as a `std_msgs/String` on `/tts_text` for the
-  robot's speech node. The microphone may pick up the robot's voice, whole or in misheard pieces;
-  that is recognized and never taken for an answer.
+- `--voice robot`, the default, speaks through the HSR's speech engine, like RoboKudo's
+  `DetectedObjectsAnnouncer`: a `tmc_voice_msgs/msg/Voice` in English. Where the engine offers
+  the action `/talk_request_action`, each sentence is spoken to its end with the microphone
+  muted. Otherwise it is published on `/talk_request`, and the robot's own voice, whole or in
+  misheard pieces, is recognized in what the microphone hears and never taken for an answer.
+  The message types come from the robot's ROS workspace, so it must be sourced.
+- `--voice tts-text` publishes plain `std_msgs/String` on `/tts_text`, for a text-to-speech node
+  on a laptop.
 - `--voice loudspeaker` speaks on this computer with `cramspeech.piper.Speaker` and mutes the
-  microphone meanwhile, so the robot never hears itself. It needs Piper (see below).
+  microphone meanwhile. It needs Piper (see below).
+- The instruct model is downloaded from Hugging Face on first use
+  (`Qwen/Qwen2.5-1.5B-Instruct-GGUF`, about 1 GB) into `~/.cache/huggingface/hub`, like the
+  Whisper models, so it never lands in the repository. `--introduction-model <file.gguf>` uses
+  another GGUF file instead.
 - A general instruct model in the chat format of Qwen reads the name and drink from the answer.
   It knows the drinks in
   [`known_drinks.csv`](src/cramspeech/inference/resources/known_drinks.csv) and writes them as
@@ -261,7 +270,7 @@ receptionist --introduction-model models/qwen2.5-1.5b-instruct-q4_k_m.gguf --voi
   `question_count` questions without an answer it raises `GuestNotUnderstood`.
 - After a guest, the robot waits until somebody speaks before greeting the next guest.
 - Further options: `--guest-count` (default 2), `--device`, `--device-sample-rate`,
-  `--list-devices`, `--model-size`, `--compute-type` and `--language`; `receptionist --help`
+  `--list-devices`, `--model-size`, `--compute-type` and `--language`; `human-robot-interaction --help`
   lists them.
 
 ## Testing on a laptop
@@ -308,6 +317,7 @@ CRAM_ORM_BUILD=never python -m pytest test/cramspeech_test --confcutdir=test/cra
 | `SampleRateMismatch` | a recording reaches a model at a sample rate the model does not take |
 | `AlreadyListening` | a `BackgroundListener` that already listens is entered again |
 | `PiperNotInstalled` | `Speaker.say` finds no `piper` program on the `PATH` |
-| `GuestNotUnderstood` | a guest has not told their name and favourite drink after every question the receptionist may ask |
+| `RobotVoiceMessagesUnavailable` | the robot is to speak through the HSR's speech engine, but the robot's ROS workspace is not sourced |
+| `GuestNotUnderstood` | a guest has not told their name and favourite drink after every question the robot may ask |
 
 They all live in `cramspeech.exceptions`.
