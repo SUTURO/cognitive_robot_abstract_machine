@@ -282,8 +282,8 @@ class CloseVisibilityLocation(VisibilityLocation):
 @dataclass(kw_only=True)
 class ClearViewLocation(RobotLocationFilter):
     """
-    Poses from which :attr:`camera` has a clear view of every target in
-    :attr:`joint_state`.
+    Poses from which :attr:`camera` has a clear view of every one of :attr:`targets`
+    after the robot takes :attr:`joint_state`.
 
     The robot and objects in :attr:`viewed_region` do not block it.
     """

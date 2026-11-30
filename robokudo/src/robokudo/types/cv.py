@@ -182,7 +182,7 @@ class ImageROI(Type):
         """
         Place the region's mask at its position in a full-size image.
 
-        The region must have a mask.
+        The region must have a mask covering the part of the region inside the image.
 
         :param image_resolution: The dimensions of the original image.
         :return: The mask in image coordinates, with zero outside the region.
@@ -191,7 +191,7 @@ class ImageROI(Type):
             (image_resolution.height, image_resolution.width), dtype=np.uint8
         )
         left, top, right, bottom = self.roi.get_corner_points()
-        image_mask[top:bottom, left:right] = self.mask
+        image_mask[max(top, 0) : bottom, max(left, 0) : right] = self.mask
         return image_mask
 
 

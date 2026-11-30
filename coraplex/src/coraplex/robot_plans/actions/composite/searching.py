@@ -351,11 +351,15 @@ class SearchSurfaceAction(SequentialAction, HasCameraParameter):
     def create_steps(self) -> list[StatechartNode]:
         camera = self.pointed_camera(robot=self.robot)
         self.looks = self._looks(camera=camera)
-        torso_moves = self._torso_moves(camera=camera)
+        torso_move = MoveTorsoAction.from_body_height(
+            robot=self.robot,
+            body=camera.root,
+            height=float(self.target_above_the_middle.z),
+        )
         return [
             GetReadyToDriveAction(camera=camera),
-            self._drive_to_a_clear_view(camera=camera, torso_moves=torso_moves),
-            *torso_moves,
+            self._drive_to_a_clear_view(camera=camera, torso_move=torso_move),
+            torso_move,
             TryInOrder(nodes=list(self.looks)),
         ]
 
@@ -381,30 +385,14 @@ class SearchSurfaceAction(SequentialAction, HasCameraParameter):
             for look_target in self._look_targets(camera=camera)
         ]
 
-    def _torso_moves(self, *, camera: Camera) -> list[MoveTorsoAction]:
-        """
-        :param camera: The camera the robot looks with.
-        :return: The move that raises the torso just high enough for the camera to look
-            down at :attr:`target_above_the_middle`, none if the robot has no torso.
-        """
-        if self.robot.get_torso_if_specified() is None:
-            return []
-        return [
-            MoveTorsoAction.from_body_height(
-                robot=self.robot,
-                body=camera.root,
-                height=float(self.target_above_the_middle.z),
-            )
-        ]
-
     def _drive_to_a_clear_view(
-        self, *, camera: Camera, torso_moves: list[MoveTorsoAction]
+        self, *, camera: Camera, torso_move: MoveTorsoAction
     ) -> StatechartNode:
         """
         :param camera: The camera the robot looks with.
-        :param torso_moves: The torso moves made once the robot stands.
+        :param torso_move: The torso move made once the robot stands.
         :return: The drive to a pose of :meth:`_standing_poses` from which the camera,
-            after the torso moves, sees the place of each of :attr:`looks`.
+            after the torso move, sees the place of each of :attr:`looks`.
         """
         return a(PathPlanningNavigateAction)(
             planar_goal_pose=variable(
@@ -413,14 +401,8 @@ class SearchSurfaceAction(SequentialAction, HasCameraParameter):
                     location=self._standing_poses(target=self.target_above_the_middle),
                     context=self.context,
                     camera=camera,
-                    joint_state=next(
-                        (
-                            self.robot.get_torso().get_joint_state_by_type(
-                                torso_move.torso_state
-                            )
-                            for torso_move in torso_moves
-                        ),
-                        None,
+                    joint_state=self.robot.get_torso().get_joint_state_by_type(
+                        torso_move.torso_state
                     ),
                     targets=[look.look_at.look_target.position for look in self.looks],
                     viewed_region=self.detection_box,

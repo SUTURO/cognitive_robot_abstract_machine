@@ -133,8 +133,8 @@ class LookAtAction(ParallelAction, HasLookTargetParameter, HasCameraParameter):
 @dataclass(eq=False, repr=False, kw_only=True)
 class GetReadyToDriveAction(ParallelAction, HasCameraParameter):
     """
-    Lowers the torso of the robot, if it has one, and looks straight ahead of its base,
-    the way the robot is about to drive.
+    Lowers the torso of the robot and looks straight ahead of its base, the way the
+    robot is about to drive.
     """
 
     look_distance: float = 10.0
@@ -164,8 +164,6 @@ class GetReadyToDriveAction(ParallelAction, HasCameraParameter):
             ),
             camera=self.camera,
         )
-        if self.robot.get_torso_if_specified() is None:
-            return [look_ahead]
         return [MoveTorsoAction(torso_state=TorsoState.LOW), look_ahead]
 
 
