@@ -11,12 +11,12 @@ from enum import StrEnum
 from py_trees.composites import Sequence
 from typing_extensions import TYPE_CHECKING
 
-from krrood.entity_query_language.utils import camel_case_to_words
 from krrood.utils import recursive_subclasses
 from robokudo.analysis_engine import AnalysisEngineInterface
 from robokudo.annotators.cluster_position import ClusterPositionAnnotator
 from robokudo.annotators.collection_reader import CollectionReaderAnnotator
 from robokudo.annotators.image_preprocessor import ImagePreprocessorAnnotator
+from robokudo.annotators.lambda_function import LambdaFunctionAnnotator
 from robokudo.annotators.mask_point_cloud import MaskPointCloudAnnotator
 from robokudo.annotators.open_vocabulary_object_detection_annotator import (
     OpenVocabularyObjectDetectionAnnotator,
@@ -29,7 +29,10 @@ from robokudo.descriptors.factories.cr_descriptor_factory import (
 from robokudo.idioms import pipeline_init
 from robokudo.pipeline import Pipeline
 from robokudo.tree_components.query_based_task_scheduler import QueryBasedScheduler
+from robokudo.types.annotation import Classification
+from robokudo.types.scene import ObjectHypothesis
 from robokudo.utils.module_loader import ModuleLoader
+from semantic_digital_twin.utils import camel_case_split
 from semantic_digital_twin.world_description.world_entity import SemanticAnnotation
 
 if TYPE_CHECKING:
@@ -76,7 +79,7 @@ class AnalysisEngine(AnalysisEngineInterface):
     Detect the objects of the kind a query names and answer with their positions.
 
     The type of the query names the kind as the lowercase name of a semantic annotation
-    class, such as ``saltcontainer``.
+    class, such as ``saltcontainer``, and each answer has that type.
     """
 
     def name(self) -> str:
@@ -101,7 +104,9 @@ class AnalysisEngine(AnalysisEngineInterface):
             None,
         )
         words = (
-            kind if named_class is None else camel_case_to_words(named_class.__name__)
+            kind
+            if named_class is None
+            else " ".join(camel_case_split(named_class.__name__)).lower()
         )
         return [words] + [f"{words} {package_word}" for package_word in PackageWord]
 
@@ -137,6 +142,24 @@ class AnalysisEngine(AnalysisEngineInterface):
             detector.classes = self.describe_kind(kind=query.obj.type)
             return ObjectRoute.DETECTION
 
+        def label_detections_with_the_queried_kind(
+            annotator: LambdaFunctionAnnotator,
+        ) -> None:
+            """
+            Label every detected object with the queried kind instead of the words it
+            was found by.
+
+            :param annotator: The annotator running this function.
+            """
+            cas = annotator.get_cas()
+            for hypothesis in cas.filter_annotations_by_type(ObjectHypothesis):
+                for annotation in hypothesis.annotations:
+                    if isinstance(annotation, Classification):
+                        annotation.classname = cas.query.obj.type
+
+        labelling_descriptor = LambdaFunctionAnnotator.Descriptor()
+        labelling_descriptor.parameters.func = label_detections_with_the_queried_kind
+
         task_scheduling = Sequence("Task Scheduling", memory=True)
         task_scheduling.add_child(
             QueryBasedScheduler(
@@ -153,6 +176,10 @@ class AnalysisEngine(AnalysisEngineInterface):
                 ImagePreprocessorAnnotator(),
                 task_scheduling,
                 detector,
+                LambdaFunctionAnnotator(
+                    name="LabelDetectionsWithTheQueriedKind",
+                    descriptor=labelling_descriptor,
+                ),
                 MaskPointCloudAnnotator(),
                 ClusterPositionAnnotator(),
                 GenerateQueryResult(),

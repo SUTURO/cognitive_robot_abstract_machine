@@ -533,7 +533,7 @@ class RoboKudoPerception(RoboKudoQuerying, PerceptionInterface):
         designators = self.ask(
             ObjectDesignator(type=query.semantic_annotation.__name__.lower())
         )
-        detections = [
+        return [
             Detection(
                 semantic_annotation=query.semantic_annotation,
                 pose=self.pose_in(query.world, designator.pose[0]),
@@ -541,22 +541,16 @@ class RoboKudoPerception(RoboKudoQuerying, PerceptionInterface):
             for designator in designators
             if designator.pose and self._can_be_requested_object(designator, query)
         ]
-        return [
-            detection
-            for detection in detections
-            if query.region.contains(detection.pose.position)
-        ]
 
     @staticmethod
     def _can_be_requested_object(
         designator: ObjectDesignator, query: PerceptionQuery
     ) -> bool:
         """
-        Whether a reported designator could be the queried object.
+        Whether a reported designator could be the object the query asked for.
 
-        An unlabeled designator is a candidate. Otherwise its label, without spaces,
-        must begin with the queried class name, as ``salt container box`` does for
-        :class:`~semantic_digital_twin.semantic_annotations.semantic_annotations.SaltContainer`.
+        A designator without a class label, from a pipeline that only localizes, is a
+        candidate. A labelled one is a candidate if its label is the queried class name.
 
         :param designator: The designator the pipeline reported.
         :param query: The query it was answering.
@@ -565,9 +559,8 @@ class RoboKudoPerception(RoboKudoQuerying, PerceptionInterface):
         if not designator.type:
             return True
         return (
-            "".join(designator.type.split())
-            .lower()
-            .startswith(query.semantic_annotation.__name__.lower())
+            designator.type.strip().lower()
+            == query.semantic_annotation.__name__.lower()
         )
 
 

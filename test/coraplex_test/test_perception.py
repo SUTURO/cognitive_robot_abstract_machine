@@ -73,7 +73,6 @@ from semantic_digital_twin.semantic_annotations.semantic_annotations import (
     Chair,
     Human,
     Milk,
-    SaltContainer,
 )
 from krrood_spatial_math.spatial_types import HomogeneousTransformationMatrix, Point3
 from krrood_spatial_math.spatial_types import Pose
@@ -840,63 +839,6 @@ def test_labelled_candidates_are_narrowed_to_the_requested_type(
     detection = RoboKudoPerception(ros_node=rclpy_node).detect(query)
 
     assert detection.semantic_annotation is Milk
-
-
-def test_robokudo_detection_leaves_out_what_lies_outside_the_queried_region(
-    pr2_apartment_context, rclpy_node, query_server_reporting
-):
-    """
-    Of two milks the pipeline sees, only the one in the queried region is a candidate,
-    as for the world model.
-    """
-    world, view, extensions = pr2_apartment_context
-    query_server_reporting(
-        [
-            ReportedObject("Milk", PERCEIVED_MILK_POSITION),
-            ReportedObject("Milk", (5.0, 5.0, 1.05)),
-        ]
-    )
-    region_around_the_first = VolumetricBoundingBox(
-        origin=HomogeneousTransformationMatrix.from_xyz_rpy(
-            *PERCEIVED_MILK_POSITION, reference_frame=world.root
-        ),
-        min_x=-0.5,
-        min_y=-0.5,
-        min_z=-0.5,
-        max_x=0.5,
-        max_y=0.5,
-        max_z=0.5,
-    )
-    query = PerceptionQuery(Milk, region_around_the_first, view, world)
-
-    detection = RoboKudoPerception(ros_node=rclpy_node).detect(query)
-
-    np.testing.assert_allclose(
-        detection.pose.position.to_np().flatten()[:3],
-        PERCEIVED_MILK_POSITION,
-        atol=1e-9,
-    )
-
-
-@pytest.mark.parametrize("label", ["salt container", "salt container box"])
-def test_a_candidate_labelled_with_the_words_of_the_type_is_of_that_type(
-    pr2_apartment_context,
-    whole_scene_region,
-    rclpy_node,
-    query_server_reporting,
-    label: str,
-):
-    """
-    A pipeline searching by text labels a salt container in words, which may go on to
-    say what it comes in.
-    """
-    world, view, extensions = pr2_apartment_context
-    query_server_reporting([ReportedObject(label, PERCEIVED_MILK_POSITION)])
-    query = PerceptionQuery(SaltContainer, whole_scene_region, view, world)
-
-    detection = RoboKudoPerception(ros_node=rclpy_node).detect(query)
-
-    assert detection.semantic_annotation is SaltContainer
 
 
 # %% perception inside the motion chart
