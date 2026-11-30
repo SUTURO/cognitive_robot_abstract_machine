@@ -264,8 +264,8 @@ human-robot-interaction --voice loudspeaker   # on a laptop: speaks with Piper
 - A general instruct model in the chat format of Qwen reads the name and drink from the answer.
   It knows the drinks in
   [`known_drinks.csv`](src/cramspeech/inference/resources/known_drinks.csv) and writes them as
-  spelled there; it also accepts any other drink. Whisper gets the robot's name and the known
-  drinks as hotwords. Edit the file to change the known drinks.
+  spelled there; it also accepts any other drink, such as an espresso martini. Whisper gets no
+  hotwords, so it hears any drink freely. Edit the file to change the known drinks.
 - When the guest left out the name or the drink, the robot asks for only that. After
   `question_count` questions without an answer it raises `GuestNotUnderstood`.
 - After a guest, the robot waits until somebody speaks before greeting the next guest.

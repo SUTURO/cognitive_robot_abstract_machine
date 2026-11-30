@@ -206,7 +206,7 @@ def test_command_line_lists_the_input_devices_without_a_model(
 def test_interaction_follows_the_command_line_settings(rclpy_node: Node) -> None:
     """
     The node, the model file, the microphone and the number of guests follow the
-    settings, and Whisper expects the robot's name and the known drinks.
+    settings, and Whisper is given no hotwords, so it hears any drink freely.
     """
     settings = HumanRobotInteractionCommandLine(
         introduction_model_path=Path("qwen.gguf"),
@@ -226,10 +226,7 @@ def test_interaction_follows_the_command_line_settings(rclpy_node: Node) -> None
     assert microphone.device == settings.device
     assert microphone.device_sample_rate == settings.device_sample_rate
     assert interaction.guest_count == settings.guest_count
-    assert transcriber.hotwords == [
-        interaction.robot_name,
-        *interaction.introduction_model.known_drinks,
-    ]
+    assert transcriber.hotwords == []
     voice.node.destroy_node()
 
 

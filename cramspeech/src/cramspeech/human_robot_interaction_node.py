@@ -563,8 +563,7 @@ class HumanRobotInteractionCommandLine:
     def human_robot_interaction(self, *, context: Context) -> HumanRobotInteraction:
         """
         :param context: The initialized ROS context the node joins.
-        :return: An interaction with these settings, not greeting yet. Whisper is told
-            to expect the robot's name and the known drinks.
+        :return: An interaction with these settings, not greeting yet.
         """
         introduction_model = (
             IntroductionModel.from_hugging_face()
@@ -580,10 +579,6 @@ class HumanRobotInteractionCommandLine:
                 model_size=self.model_size,
                 language=self.language,
                 compute_type=self.compute_type,
-                hotwords=[
-                    HumanRobotInteraction.robot_name,
-                    *introduction_model.known_drinks,
-                ],
             ),
         )
         return HumanRobotInteraction(
