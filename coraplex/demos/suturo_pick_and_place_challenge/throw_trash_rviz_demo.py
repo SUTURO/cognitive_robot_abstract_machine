@@ -205,8 +205,8 @@ class FloorToTrashCanDemonstration(RobotDemonstration):
 
     real_time_factor: float | None = 1.0
     """
-    Unlike :attr:`RobotDemonstration.real_time_factor`, real time, so the HSR's drive
-    can be followed in RViz.
+    Overrides the default of :attr:`RobotDemonstration.real_time_factor` with real time (1.0),
+    so the HSR's drive can be followed in RViz.
     """
 
     def scene_specification(self) -> WorldSpecification:
