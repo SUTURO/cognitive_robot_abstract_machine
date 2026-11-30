@@ -300,7 +300,12 @@ class SearchSurfaceAction(SequentialAction, HasCameraParameter):
 
     def create_steps(self) -> list[StatechartNode]:
         world = self.world
-        surface_box = self.surface.root.collision.as_bounding_box_collection_in_frame(
+        surface_geometry = (
+            self.surface.root.collision
+            if self.surface.supporting_surface is None
+            else self.surface.supporting_surface.area
+        )
+        surface_box = surface_geometry.as_bounding_box_collection_in_frame(
             world.root
         ).bounding_box()
         above_the_middle = Pose.from_xyz_rpy(
@@ -313,7 +318,7 @@ class SearchSurfaceAction(SequentialAction, HasCameraParameter):
             origin=HomogeneousTransformationMatrix(reference_frame=world.root),
             min_x=surface_box.min_x - self.detection_margin,
             min_y=surface_box.min_y - self.detection_margin,
-            min_z=surface_box.min_z - self.detection_margin,
+            min_z=surface_box.max_z - self.detection_margin,
             max_x=surface_box.max_x + self.detection_margin,
             max_y=surface_box.max_y + self.detection_margin,
             max_z=surface_box.max_z + self.detection_height,
@@ -327,6 +332,7 @@ class SearchSurfaceAction(SequentialAction, HasCameraParameter):
                     technique=DetectionTechnique.TYPES,
                     object_sem_annotation=self.object_type,
                     detection_box=detection_box,
+                    camera=camera,
                     accept_first_if_multiple=True,
                     trust_detected_orientation=False,
                 ),

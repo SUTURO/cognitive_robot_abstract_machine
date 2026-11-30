@@ -70,6 +70,7 @@ from coraplex.exceptions import (
 if TYPE_CHECKING:
     from geometry_msgs.msg import PoseStamped
     from robokudo_msgs.msg import ObjectDesignator
+    from semantic_digital_twin.robots.robot_parts import Camera
 
 ROBOKUDO_QUERY_ACTION_NAME = "robokudo/query"
 """
@@ -77,6 +78,25 @@ Name of the action RoboKudo answers perception queries on.
 """
 
 # %% queries
+
+
+class PerceptionQueryField(StrEnum):
+    """Fields in the serialized perception query."""
+
+    SEMANTIC_ANNOTATION = "semantic_annotation"
+    """The annotation describing what to look for."""
+
+    REGION = "region"
+    """The region to look in."""
+
+    ROBOT_ID = "robot_id"
+    """The identity of the robot that looks."""
+
+    TRUST_DETECTED_ORIENTATION = "trust_detected_orientation"
+    """Whether the detected orientation replaces the object's orientation."""
+
+    CAMERA_ID = "camera_id"
+    """The identity of the camera used for visibility."""
 
 
 class RoboKudoMessageType(StrEnum):
@@ -123,6 +143,11 @@ class PerceptionQuery(SubclassJSONSerializer):
     existing orientation is kept. See :meth:`Detection.apply_to`.
     """
 
+    camera: Camera | None = field(default=None, kw_only=True)
+    """
+    The camera used for visibility, or the robot's default camera if None.
+    """
+
     def from_world(self) -> list[Body]:
         """
         Answer this query from the world model alone.
@@ -144,7 +169,9 @@ class PerceptionQuery(SubclassJSONSerializer):
             if self.region.contains(body.global_transform.position)
         ]
 
-        robot_camera = self.robot.get_default_camera()
+        robot_camera = (
+            self.robot.get_default_camera() if self.camera is None else self.camera
+        )
         return [
             body
             for body in region_bodies
@@ -152,22 +179,42 @@ class PerceptionQuery(SubclassJSONSerializer):
         ]
 
     def to_json(self, **kwargs) -> dict[str, Any]:
+        """
+        Extend :meth:`~krrood.adapters.json_serializer.SubclassJSONSerializer.to_json`
+        with the query's fields; the robot and the camera are stored by identity.
+        """
         result = super().to_json(**kwargs)
-        result["semantic_annotation"] = to_json(self.semantic_annotation, **kwargs)
-        result["region"] = to_json(self.region, **kwargs)
-        result["robot_id"] = to_json(self.robot.id, **kwargs)
-        result["trust_detected_orientation"] = self.trust_detected_orientation
+        result[PerceptionQueryField.SEMANTIC_ANNOTATION] = to_json(
+            self.semantic_annotation, **kwargs
+        )
+        result[PerceptionQueryField.REGION] = to_json(self.region, **kwargs)
+        result[PerceptionQueryField.ROBOT_ID] = to_json(self.robot.id, **kwargs)
+        result[PerceptionQueryField.TRUST_DETECTED_ORIENTATION] = (
+            self.trust_detected_orientation
+        )
+        if self.camera is not None:
+            result[PerceptionQueryField.CAMERA_ID] = to_json(self.camera.id, **kwargs)
         return result
 
     @classmethod
     def _from_json(cls, *, data: dict[str, Any], **kwargs) -> Self:
+        """
+        Rebuild a query written by :meth:`to_json`, with the robot and the camera of
+        the receiving world.
+        """
         tracker = WorldEntityWithIDKwargsTracker.from_kwargs(from_json_kwargs=kwargs)
+        camera_id = data.get(PerceptionQueryField.CAMERA_ID)
         return cls(
-            semantic_annotation=from_json(data["semantic_annotation"], **kwargs),
-            region=from_json(data["region"], **kwargs),
-            robot=tracker.get(key=from_json(data["robot_id"])),
+            semantic_annotation=from_json(
+                data[PerceptionQueryField.SEMANTIC_ANNOTATION], **kwargs
+            ),
+            region=from_json(data[PerceptionQueryField.REGION], **kwargs),
+            robot=tracker.get(key=from_json(data[PerceptionQueryField.ROBOT_ID])),
             world=kwargs["world"],
-            trust_detected_orientation=data.get("trust_detected_orientation", True),
+            trust_detected_orientation=data.get(
+                PerceptionQueryField.TRUST_DETECTED_ORIENTATION, True
+            ),
+            camera=None if camera_id is None else tracker.get(key=from_json(camera_id)),
         )
 
 

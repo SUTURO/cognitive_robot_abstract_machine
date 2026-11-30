@@ -30,6 +30,9 @@ Both searches look with the robot's default camera unless they are given another
 search = SearchRoomAction(object_type=..., room=..., camera=xtion)
 ```
 
+The world model checks visibility through that camera. When RoboKudo answers the
+queries, its camera source must be configured to use the same camera.
+
 To search a single surface, such as a table someone named, use `SearchSurfaceAction`, which
 the room search runs for each surface:
 
@@ -53,7 +56,8 @@ search = SearchSurfaceAction(
    halfway up for all but the coffee table.
 2. **The surfaces of the room.** A room only knows its floor. The search takes the furniture
    standing over the floor that things stand on openly, such as tables, counter tops and
-   sofas, and leaves out closed containers such as drawers. The nearest surface comes first.
+   sofas, and leaves out closed containers such as drawers. It searches the sofa's seat,
+   not its backrest or armrests. The nearest surface comes first.
 3. **Where to stand.** For each surface, `CloseVisibilityLocation` samples places from which
    the camera sees the middle of its top, the likelier the closer they are to the distance
    the arm grasps from, so that picking up what it finds needs hardly any driving.
@@ -116,6 +120,10 @@ the HSR searches the desk, the sofa and the coffee table, the nearest first, and
 flakes on the desk. The search looks with, and RoboKudo sees through, the Asus Xtion on top of
 the HSR's head; `main(camera_type=...)` mounts and looks with another camera of the HSR, such as
 `HSRBHandCamera`, and the simulation renders color and depth images for each of them.
+
+The room names are `kitchen`, `living room`, `bed room`, and `bathroom`. Underscores
+also work in place of spaces. The demo puts the milk in the kitchen, and the cereal and
+bowl in the living room.
 
 Without a viewer, on a laptop without a graphics card of its own, `test_demo.py` found the milk
 after about 5 minutes and held it after about 7. With RoboKudo seeing, the milk was found after

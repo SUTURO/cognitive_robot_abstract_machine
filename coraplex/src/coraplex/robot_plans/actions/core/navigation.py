@@ -147,9 +147,18 @@ class GetReadyToDriveAction(ParallelAction, HasCameraParameter):
         camera_height = self.world.compute_forward_kinematics_np(
             self.robot.root, camera.root
         )[2, 3]
+        robot_T_base = self.world.compute_forward_kinematics_np(
+            self.robot.root, self.robot.mobile_base.root
+        )
+        forward = (
+            robot_T_base[:3, :3]
+            @ self.robot.mobile_base.forward_axis.to_np()[:3].flatten()
+        )
+        look_position = robot_T_base[:3, 3] + forward * self.look_distance
         look_ahead = LookAtAction(
             look_target=Pose.from_xyz_rpy(
-                x=self.look_distance,
+                x=float(look_position[0]),
+                y=float(look_position[1]),
                 z=float(camera_height),
                 reference_frame=self.robot.root,
             ),

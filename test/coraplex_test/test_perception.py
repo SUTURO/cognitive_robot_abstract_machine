@@ -14,6 +14,7 @@ import json
 import threading
 from copy import deepcopy
 from dataclasses import dataclass, field
+from unittest.mock import Mock
 
 import numpy as np
 import pytest
@@ -66,6 +67,7 @@ from krrood.adapters.json_serializer import from_json, to_json
 from semantic_digital_twin.adapters.world_entity_kwargs_tracker import (
     WorldEntityWithIDKwargsTracker,
 )
+from semantic_digital_twin.robots.hsrb import HSRB, HSRBHeadRGBDCamera
 from semantic_digital_twin.semantic_annotations.semantic_annotations import (
     Bowl,
     Chair,
@@ -311,6 +313,62 @@ def test_trusting_orientation_is_the_default():
 
 
 # %% reading detections out of the world
+
+
+def test_world_perception_uses_the_camera_in_the_query(
+    hsr_world_copy: World, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """
+    Visibility is checked through the camera selected for the query.
+    """
+    world = hsr_world_copy
+    [robot] = world.get_semantic_annotations_by_type(HSRB)
+    [camera] = world.get_semantic_annotations_by_type(HSRBHeadRGBDCamera)
+    milk = Milk.get_annotation_specification(
+        name="milk",
+        root_specification=BodySpecification.box("milk", Scale(0.1, 0.1, 0.1)),
+    ).spawn(world)
+    region = VolumetricBoundingBox(
+        origin=HomogeneousTransformationMatrix(reference_frame=world.root),
+        min_x=-1,
+        min_y=-1,
+        min_z=-1,
+        max_x=1,
+        max_y=1,
+        max_z=1,
+    )
+    visibility = Mock(return_value=Mock(return_value=True))
+    monkeypatch.setattr(perception_module, "VisibleTo", visibility)
+    query = PerceptionQuery(Milk, region, robot, world, camera=camera)
+
+    assert query.from_world() == [milk.root]
+    assert visibility.call_args.kwargs["camera"] is camera
+
+
+def test_a_query_restores_its_camera_in_the_receiving_world(
+    hsr_world_copy: World,
+) -> None:
+    """
+    A serialized query resolves the camera against the receiving world.
+    """
+    world = hsr_world_copy
+    [robot] = world.get_semantic_annotations_by_type(HSRB)
+    [camera] = world.get_semantic_annotations_by_type(HSRBHeadRGBDCamera)
+    region = VolumetricBoundingBox(
+        origin=HomogeneousTransformationMatrix(reference_frame=world.root),
+        min_x=-1,
+        min_y=-1,
+        min_z=-1,
+        max_x=1,
+        max_y=1,
+        max_z=1,
+    )
+    receiving_world = deepcopy(world)
+    query = PerceptionQuery(Milk, region, robot, world, camera=camera)
+
+    restored = from_json(to_json(query), **receiving_world_kwargs(receiving_world))
+
+    assert restored.camera is receiving_world.get_world_entity_with_id_by_id(camera.id)
 
 
 def test_world_perception_reports_the_pose_the_world_holds(
