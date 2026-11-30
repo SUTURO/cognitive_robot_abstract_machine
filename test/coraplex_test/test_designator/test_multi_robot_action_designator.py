@@ -151,6 +151,7 @@ from semantic_digital_twin.semantic_annotations.semantic_annotations import (
     Cup,
     Milk,
     Spoon,
+    Table,
 )
 from semantic_digital_twin.semantic_annotations.semantic_annotations import (
     Door,
@@ -1851,7 +1852,7 @@ def test_a_surface_search_raises_the_torso_just_high_enough_to_overlook_the_top(
         "sideboard": TorsoState.MID,
         "counter_top": TorsoState.MID,
         "desk": TorsoState.MID,
-        "sofa": TorsoState.MID,
+        "sofa": TorsoState.LOW,
         "coffee_table": TorsoState.LOW,
     }
 
@@ -1884,6 +1885,109 @@ def test_a_room_search_looks_through_the_camera_it_is_given(
         for look in surface_search.looks
     ]
     assert [look.look_at.camera for look in looks] == [xtion] * len(looks)
+
+
+def test_a_surface_search_looks_above_the_sofa_seat(
+    hsr_in_the_living_room: HSRB,
+) -> None:
+    """
+    The sofa's seating surface defines where to look and detect.
+    """
+    robot = hsr_in_the_living_room
+    world = robot._world
+    sofa = world.get_semantic_annotation_by_name("sofa")
+    seat = sofa.supporting_surface.area.as_bounding_box_collection_in_frame(
+        world.root
+    ).bounding_box()
+    search = SearchSurfaceAction(
+        object_type=Milk,
+        surface=sofa,
+        floors=[world.get_semantic_annotation_by_name("living_room").floor],
+    )
+
+    expand(search, robot_extensions(robot))
+
+    [first_look, *_] = search.looks
+    assert float(first_look.look_at.look_target.z) == pytest.approx(
+        seat.max_z + search.look_height
+    )
+    assert first_look.detect.detection_box.min_z == pytest.approx(
+        seat.max_z - search.detection_margin
+    )
+
+
+def test_a_surface_search_finds_an_object_on_the_sofa_seat(
+    hsr_in_the_living_room: HSRB,
+) -> None:
+    """
+    The search finds an object on the sofa's seating surface.
+    """
+    robot = hsr_in_the_living_room
+    world = robot._world
+    sofa = world.get_semantic_annotation_by_name("sofa")
+    seat = sofa.supporting_surface.area.as_bounding_box_collection_in_frame(
+        world.root
+    ).bounding_box()
+    milk = place_on(surface=sofa, annotation_type=Milk, name="milk")
+    height_above_surface = (
+        float(milk.root.global_pose.z) - surface_box(surface=sofa).max_z
+    )
+    milk.root.parent_connection.origin = HomogeneousTransformationMatrix.from_xyz_rpy(
+        x=float(seat.center.x),
+        y=float(seat.center.y),
+        z=seat.max_z + height_above_surface,
+        reference_frame=world.root,
+    )
+    search = SearchSurfaceAction(
+        object_type=Milk,
+        surface=sofa,
+        floors=[world.get_semantic_annotation_by_name("living_room").floor],
+    )
+
+    run_plan(search, robot_extensions(robot))
+
+    assert search.life_cycle_state == LifeCycleValue.SUCCEEDED
+
+
+def test_a_surface_search_detects_above_the_top_but_not_under_the_table(
+    hsr_world_copy: World,
+) -> None:
+    """
+    The detection region excludes the space below the tabletop.
+    """
+    world = hsr_world_copy
+    [robot] = world.get_semantic_annotations_by_type(HSRB)
+    table = Table.get_annotation_specification(
+        name="thick_table",
+        root_specification=BodySpecification.box(
+            "thick_table",
+            Scale(0.6, 0.6, 0.4),
+            parent_T_self=HomogeneousTransformationMatrix.from_xyz_rpy(
+                x=1.0, y=1.0, z=0.5
+            ),
+        ),
+    ).spawn(world)
+    search = SearchSurfaceAction(
+        object_type=Milk,
+        surface=table,
+        floors=[],
+    )
+
+    expand(search, robot_extensions(robot))
+
+    box = surface_box(surface=table)
+    on_top = Point3(
+        float(box.center.x), float(box.center.y), box.max_z, reference_frame=world.root
+    )
+    underneath = Point3(
+        float(box.center.x), float(box.center.y), box.min_z, reference_frame=world.root
+    )
+    [first_look, *_] = search.looks
+    detection_box = first_look.detect.detection_box
+    assert (detection_box.contains(on_top), detection_box.contains(underneath)) == (
+        True,
+        False,
+    )
 
 
 def test_looking_through_the_xtion_the_hsr_searches_every_top_with_its_torso_down(
@@ -2080,7 +2184,13 @@ def test_a_room_search_looks_at_every_corner_of_a_top_from_close_in_front_of_it(
             stand_off = (
                 float(robot.mobile_base.base_radius) + surface_search.obstacle_clearance
             )
-            top = surface_box(surface=surface)
+            top = (
+                surface_box(surface=surface)
+                if surface.supporting_surface is None
+                else surface.supporting_surface.area.as_bounding_box_collection_in_frame(
+                    world.root
+                ).bounding_box()
+            )
             lower = top.min_x, top.min_y
             upper = top.max_x, top.max_y
             along = 0 if upper[0] - lower[0] >= upper[1] - lower[1] else 1
