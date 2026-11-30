@@ -13,6 +13,8 @@ from difflib import SequenceMatcher, get_close_matches
 
 from krrood.patterns.classproperty import classproperty
 
+from cramspeech.microphone import Microphone
+from cramspeech.piper import Speaker
 from cramspeech.speech_recognizer import SpeechRecognizer
 
 
@@ -30,6 +32,33 @@ class Voice(ABC):
 
         :param sentence: The text to say.
         """
+
+
+@dataclass(kw_only=True)
+class LoudspeakerVoice(Voice):
+    """
+    Says sentences on this computer's loudspeaker with a Piper voice, the microphone
+    muted meanwhile so the robot never hears itself.
+    """
+
+    speaker: Speaker = field(default_factory=Speaker)
+    """
+    Speaks the sentences.
+    """
+
+    microphone: Microphone
+    """
+    The microphone that is muted while a sentence is spoken.
+    """
+
+    def say(self, *, sentence: str) -> None:
+        """
+        Say *sentence* and return once it has been played.
+
+        :raises PiperNotInstalled: When no ``piper`` program is on the ``PATH``.
+        """
+        with self.microphone.mute():
+            self.speaker.say(text=sentence)
 
 
 # %% Own speech

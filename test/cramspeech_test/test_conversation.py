@@ -6,18 +6,25 @@ one microphone stream until the room goes quiet.
 from __future__ import annotations
 
 import pytest
-from cramspeech.conversation import Conversation, OwnSpeechFilter
-from cramspeech.microphone import Recording
+import sounddevice
+from cramspeech.conversation import Conversation, LoudspeakerVoice, OwnSpeechFilter
+from cramspeech.microphone import Microphone, Recording
 from cramspeech.speech_recognizer import SpeechDetector, SpeechRecognizer
 from cramspeech.transcription import Transcript
 from typing_extensions import Callable
 
 from .dataset.conversation_stand_ins import (
+    LoudspeakerNotingMutes,
     RecognizerHearingScriptedTurns,
     VoiceWritingDownSentences,
 )
 from .dataset.non_speech import NonSpeechRecording, NonSpeechSound, SoundSequence
-from .dataset.stand_ins import ModelReturningSegments, ReplayingInputDevice
+from .dataset.stand_ins import (
+    ModelReturningSegments,
+    PiperAnsweringWithFixedAudio,
+    ReplayingInputDevice,
+    VoiceRepositoryServingTestFiles,
+)
 
 
 # %% Fixtures
@@ -46,6 +53,29 @@ def conversation_hearing(turns: list[list[str]]) -> Conversation:
         voice=VoiceWritingDownSentences(),
         recognizer=RecognizerHearingScriptedTurns(turns=turns),
     )
+
+
+# %% Loudspeaker voice
+def test_loudspeaker_voice_mutes_the_microphone_while_speaking(
+    piper_voice_repository: VoiceRepositoryServingTestFiles,
+    piper_program: PiperAnsweringWithFixedAudio,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """
+    The microphone is muted while the sentence plays and unmuted once it has played.
+    """
+    microphone = Microphone()
+    loudspeaker = LoudspeakerNotingMutes(microphone=microphone)
+    monkeypatch.setattr(sounddevice, "play", loudspeaker.play)
+    monkeypatch.setattr(sounddevice, "wait", loudspeaker.wait)
+    sentence = "Hi, I'm Toya."
+
+    LoudspeakerVoice(microphone=microphone).say(sentence=sentence)
+
+    [(_, spoken)] = piper_program.calls
+    assert loudspeaker.muted_while_playing == [True]
+    assert microphone.begun_mute_count == microphone.ended_mute_count
+    assert spoken == sentence.encode()
 
 
 # %% Own speech

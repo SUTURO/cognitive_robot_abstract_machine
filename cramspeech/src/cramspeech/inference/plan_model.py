@@ -39,7 +39,7 @@ class PlanModel(GrammarConstrainedModel):
         """
         return LlamaGrammar.from_file(InferenceResourcePath.PLAN_GRAMMAR, verbose=False)
 
-    def write_plans(self, instruction: str) -> InstructionPlans:
+    def write_plans(self, *, instruction: str) -> InstructionPlans:
         """
         :param instruction: The spoken instruction.
         :return: One plan per task of the instruction.
@@ -50,4 +50,4 @@ class PlanModel(GrammarConstrainedModel):
             prompt=self.prompt_template.format(instruction=instruction),
             grammar=self.grammar,
         )
-        return InstructionPlans.from_json(json.loads(answer.text))
+        return InstructionPlans.from_json(payload=json.loads(answer.text))
