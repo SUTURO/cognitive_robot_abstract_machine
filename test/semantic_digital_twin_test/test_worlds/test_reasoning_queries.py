@@ -2,6 +2,8 @@
 The queries over the semantic annotations of a world.
 """
 
+from __future__ import annotations
+
 import os
 
 from semantic_digital_twin.adapters.urdf import URDFParser

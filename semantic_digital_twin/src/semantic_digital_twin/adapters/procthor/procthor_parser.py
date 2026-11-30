@@ -2,6 +2,8 @@
 Worlds parsed from the JSON house descriptions of ProcTHOR.
 """
 
+from __future__ import annotations
+
 import json
 import logging
 import math
