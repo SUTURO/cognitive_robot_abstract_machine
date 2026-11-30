@@ -1817,9 +1817,7 @@ def test_a_room_search_moves_a_seen_object_without_turning_it(
         for surface_search in surface_searches.values()
         for look in surface_search.looks
     ]
-    assert [look.detect.trust_detected_orientation for look in looks] == [False] * len(
-        looks
-    )
+    assert {look.detect.trust_detected_orientation for look in looks} == {False}
 
 
 def test_a_surface_search_raises_the_torso_just_high_enough_to_overlook_the_top(
@@ -1884,7 +1882,7 @@ def test_a_room_search_looks_through_the_camera_it_is_given(
         for surface_search in surface_searches.values()
         for look in surface_search.looks
     ]
-    assert [look.look_at.camera for look in looks] == [xtion] * len(looks)
+    assert {look.look_at.camera for look in looks} == {xtion}
 
 
 def test_a_surface_search_uses_its_camera_for_detection(
@@ -1997,7 +1995,13 @@ def test_looking_through_the_xtion_the_hsr_searches_every_top_with_its_torso_dow
             ]
             torso_states[surface.name.name] = raise_torso.torso_state
 
-    assert torso_states == {name: TorsoState.LOW for name in torso_states}
+    assert torso_states == {
+        "sideboard": TorsoState.LOW,
+        "counter_top": TorsoState.LOW,
+        "desk": TorsoState.LOW,
+        "sofa": TorsoState.LOW,
+        "coffee_table": TorsoState.LOW,
+    }
 
 
 def test_a_surface_search_drives_with_the_torso_down_and_raises_it_only_to_look(
@@ -2019,13 +2023,8 @@ def test_a_surface_search_drives_with_the_torso_down_and_raises_it_only_to_look(
         surface.name.name: [type(step) for step in surface_search.nodes]
         for surface, surface_search in search.search_of_surface.items()
     } == {
-        surface.name.name: [
-            GetReadyToDriveAction,
-            StatementNode,
-            MoveTorsoAction,
-            TryInOrder,
-        ]
-        for surface in search.search_of_surface
+        name: [GetReadyToDriveAction, StatementNode, MoveTorsoAction, TryInOrder]
+        for name in ("sideboard", "counter_top")
     }
 
 
@@ -2042,9 +2041,14 @@ def test_getting_ready_to_drive_lowers_the_torso_and_looks_straight_ahead(
 
     [lower_torso] = nodes_of_type(getting_ready, MoveTorsoAction)
     [look] = nodes_of_type(getting_ready, LookAtAction)
+    camera_height = robot._world.compute_forward_kinematics_np(
+        robot.root, robot.get_default_camera().root
+    )[2, 3]
     assert lower_torso.torso_state is TorsoState.LOW
     assert look.look_target.reference_frame is robot.root
-    assert [float(look.look_target.y), float(look.look_target.x) > 0] == [0.0, True]
+    assert look.look_target.position.to_np()[:3].flatten() == pytest.approx(
+        [getting_ready.look_distance, 0.0, camera_height]
+    )
 
 
 def test_getting_ready_to_drive_looks_along_each_robots_forward_axis(
@@ -2067,6 +2071,22 @@ def test_getting_ready_to_drive_looks_along_each_robots_forward_axis(
     forward = base_rotation @ robot.mobile_base.forward_axis.to_np()[:3].flatten()
     look_direction = look.look_target.position.to_np()[:2].flatten()
     assert look_direction == pytest.approx(forward[:2] * getting_ready.look_distance)
+
+
+def test_a_torso_move_to_a_height_no_state_reaches_goes_as_high_as_it_can(
+    hsr_in_the_living_room: HSRB,
+) -> None:
+    """
+    The head camera of the HSR cannot reach ten meters, so the torso goes up all the
+    way.
+    """
+    robot = hsr_in_the_living_room
+
+    torso_move = MoveTorsoAction.from_body_height(
+        robot=robot, body=robot.get_default_camera().root, height=10.0
+    )
+
+    assert torso_move.torso_state is TorsoState.HIGH
 
 
 def test_a_pick_up_only_gets_ready_to_drive_before_it_drives(
@@ -2106,7 +2126,7 @@ def test_a_pick_up_only_gets_ready_to_drive_before_it_drives(
     ]
 
 
-def test_a_pick_up_stands_further_from_the_counter_by_its_obstacle_clearance(
+def test_a_pick_up_stands_further_from_the_counter_by_its_free_floor_clearance(
     hsr_in_the_living_room: HSRB,
 ) -> None:
     """
@@ -2118,17 +2138,17 @@ def test_a_pick_up_stands_further_from_the_counter_by_its_obstacle_clearance(
     counter_top = world.get_semantic_annotation_by_name("counter_top")
     milk = place_on(surface=counter_top, annotation_type=Milk, name="milk")
     [arm] = robot.all_arms
-    obstacle_clearance = 0.1
+    free_floor_clearance = 0.1
     pick_up = MoveAndPickUpAction.from_graspable_by_closest_grasps(
         milk,
         arm,
         context_of(robot_extensions(robot)),
-        obstacle_clearance=obstacle_clearance,
+        free_floor_clearance=free_floor_clearance,
     )
     closest = (
         surface_box(surface=counter_top).max_y
         + float(robot.mobile_base.base_radius)
-        + obstacle_clearance
+        + free_floor_clearance
         - CostmapLocation.map_resolution
     )
 
@@ -2139,9 +2159,7 @@ def test_a_pick_up_stands_further_from_the_counter_by_its_obstacle_clearance(
         )
     ]
 
-    assert [float(pose.y) >= closest for pose in standing_poses] == [True] * len(
-        standing_poses
-    )
+    assert {float(pose.y) >= closest for pose in standing_poses} == {True}
 
 
 def test_a_surface_search_detects_above_the_top_but_not_under_the_table(
@@ -2228,13 +2246,7 @@ def test_a_room_search_looks_at_every_corner_of_a_top_from_close_in_front_of_it(
             stand_off = (
                 float(robot.mobile_base.base_radius) + surface_search.obstacle_clearance
             )
-            top = (
-                surface_box(surface=surface)
-                if surface.supporting_surface is None
-                else surface.supporting_surface.area.as_bounding_box_collection_in_frame(
-                    world.root
-                ).bounding_box()
-            )
+            top = surface_search.top_box
             lower = top.min_x, top.min_y
             upper = top.max_x, top.max_y
             along = 0 if upper[0] - lower[0] >= upper[1] - lower[1] else 1
@@ -2263,7 +2275,10 @@ def test_a_room_search_looks_at_every_corner_of_a_top_from_close_in_front_of_it(
                 )
             ]
 
-    assert covered == {name: [True] * 4 for name in covered}
+    assert covered == {
+        name: [True] * 4
+        for name in ("sideboard", "counter_top", "desk", "sofa", "coffee_table")
+    }
 
 
 def test_a_room_search_searches_the_surfaces_again_from_other_directions_last_one_first(
@@ -2307,7 +2322,6 @@ def test_a_room_search_finds_an_object_from_within_three_spreads_of_the_grasping
     )
     [arm] = robot.all_arms
     top = surface_box(surface=counter_top)
-    target = target_above_the_middle(surface=counter_top)
     closest = (top.max_y - top.min_y) / 2 + float(robot.mobile_base.base_radius)
     farthest = max(
         closest,
@@ -2320,6 +2334,7 @@ def test_a_room_search_finds_an_object_from_within_three_spreads_of_the_grasping
 
     run_plan(search, robot_extensions(robot))
 
+    target = search.search_of_surface[counter_top].target_above_the_middle
     base = robot.root.global_pose.position.to_np()[:2]
     assert search.found_surface is counter_top
     assert float(np.linalg.norm(base - target.position.to_np()[:2])) <= farthest

@@ -265,7 +265,7 @@ class MoveAndPickUpAction(SequentialAction):
         context: StatechartContext,
         number_of_grasps: int = GraspsByCloseness.number_of_grasps,
         *,
-        obstacle_clearance: float | None = None,
+        free_floor_clearance: float | None = None,
     ) -> Match:
         """
         A pick-up of `graspable`, standing wherever it can be reached from and taking it
@@ -277,7 +277,7 @@ class MoveAndPickUpAction(SequentialAction):
             them.
         :param number_of_grasps: How many of the object's grasps closest to a standing
             pose are tried from there.
-        :param obstacle_clearance: If given, the robot stands only on the free floor,
+        :param free_floor_clearance: If given, the robot stands only on the free floor,
             this much further than its radius from obstacles, in meters.
         :return: The pick-up, with the standing pose and the grasp left open.
         """
@@ -289,12 +289,12 @@ class MoveAndPickUpAction(SequentialAction):
             Pose2D,
             domain=(
                 reachable
-                if obstacle_clearance is None
+                if free_floor_clearance is None
                 else NavigableLocation(
                     location=reachable,
                     context=context,
                     floors=context.world.get_semantic_annotations_by_type(Floor),
-                    obstacle_clearance=obstacle_clearance,
+                    obstacle_clearance=free_floor_clearance,
                 )
             ),
         )

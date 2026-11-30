@@ -9,7 +9,7 @@ from abc import ABC, abstractmethod
 from dataclasses import dataclass, field
 
 import numpy as np
-from typing_extensions import Iterator
+from typing_extensions import Callable, Iterator
 
 from coraplex.datastructures.enums import ReachFraction
 from coraplex.locations.base import Location
@@ -208,6 +208,36 @@ class LocationFilter(Location, ABC):
     The location whose poses are tested.
     """
 
+    @abstractmethod
+    def build_candidate_test(self) -> Callable[[Pose2D], bool]:
+        """
+        :return: The test a pose of :attr:`location` passes to be offered, built from
+            the world as it is now.
+        """
+
+    def candidates(self) -> Iterator[Pose2D]:
+        return filter(self.build_candidate_test(), self.location)
+
+
+@dataclass(kw_only=True)
+class RobotLocationFilter(LocationFilter, ABC):
+    """
+    A filter whose test depends on the robot of the plan the location is sampled for.
+    """
+
+    context: StatechartContext
+    """
+    The context of the plan the location is sampled for, whose robot is the one to
+    stand.
+    """
+
+    @property
+    def robot(self) -> AbstractRobot:
+        """
+        :return: The robot to stand.
+        """
+        return self.context.require_extension(extension_type=RobotAccess).robot
+
 
 # %% seeing a target from close by
 
@@ -250,18 +280,12 @@ class CloseVisibilityLocation(VisibilityLocation):
 
 
 @dataclass(kw_only=True)
-class ClearViewLocation(LocationFilter):
+class ClearViewLocation(RobotLocationFilter):
     """
     Poses from which :attr:`camera` has a clear view of every target in
     :attr:`joint_state`.
 
     The robot and objects in :attr:`viewed_region` do not block it.
-    """
-
-    context: StatechartContext
-    """
-    The context of the plan the location is sampled for, whose robot carries
-    :attr:`camera`.
     """
 
     camera: Camera
@@ -286,21 +310,27 @@ class ClearViewLocation(LocationFilter):
     The region the targets lie in, whose contents may be what the robot looks for.
     """
 
-    def candidates(self) -> Iterator[Pose2D]:
+    def build_candidate_test(self) -> Callable[[Pose2D], bool]:
         world = self.context.world
-        robot = self.context.require_extension(extension_type=RobotAccess).robot
         with world.reset_state_context():
             if self.joint_state is not None:
                 self.joint_state.apply_to(world)
             base_T_camera = world.compute_forward_kinematics_np(
-                robot.root, self.camera.root
+                self.robot.root, self.camera.root
             )
-        robot_bodies = set(world.get_kinematic_structure_entities_of_branch(robot.root))
+        robot_bodies = set(
+            world.get_kinematic_structure_entities_of_branch(self.robot.root)
+        )
         targets = np.array(
             [world.transform(target, world.root).to_np()[:3] for target in self.targets]
         )
         ray_tracer = RayTracer(world)
-        for candidate in self.location:
+
+        def has_a_clear_view(candidate: Pose2D) -> bool:
+            """
+            :param candidate: A pose of :attr:`location`.
+            :return: Whether nothing hides a target from the camera at that pose.
+            """
             camera_position = (
                 world.transform(candidate.pose, world.root).to_np() @ base_T_camera
             )[:3, 3]
@@ -309,7 +339,7 @@ class ClearViewLocation(LocationFilter):
             )
             hit_distances = np.linalg.norm(hits.hit_points - camera_position, axis=1)
             target_distances = np.linalg.norm(targets - camera_position, axis=1)
-            if not any(
+            return not any(
                 body not in robot_bodies
                 and distance < target_distances[ray_index]
                 and not self.viewed_region.contains(
@@ -318,24 +348,19 @@ class ClearViewLocation(LocationFilter):
                 for point, distance, ray_index, body in zip(
                     hits.hit_points, hit_distances, hits.ray_indices, hits.bodies
                 )
-            ):
-                yield candidate
+            )
+
+        return has_a_clear_view
 
 
 # %% where the base can stand
 
 
 @dataclass(kw_only=True)
-class NavigableLocation(LocationFilter):
+class NavigableLocation(RobotLocationFilter):
     """
     The poses of another location at which the robot's base stands in the free space of
     one of the floors.
-    """
-
-    context: StatechartContext
-    """
-    The context of the plan the location is sampled for, whose robot is the one to
-    stand.
     """
 
     floors: list[Floor]
@@ -348,15 +373,11 @@ class NavigableLocation(LocationFilter):
     How much further than its radius the base keeps away from obstacles, in meters.
     """
 
-    def candidates(self) -> Iterator[Pose2D]:
-        robot = self.context.require_extension(extension_type=RobotAccess).robot
+    def build_candidate_test(self) -> Callable[[Pose2D], bool]:
         free_spaces = [
-            floor.navigable_space(robot=robot, margin=self.obstacle_clearance)
+            floor.navigable_space(robot=self.robot, margin=self.obstacle_clearance)
             for floor in self.floors
         ]
-        for candidate in self.location:
-            if any(
-                free_space.is_free(point=candidate.position)
-                for free_space in free_spaces
-            ):
-                yield candidate
+        return lambda candidate: any(
+            free_space.is_free(point=candidate.position) for free_space in free_spaces
+        )

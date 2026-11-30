@@ -112,7 +112,7 @@ Run it from this folder after `cramsetup`, which makes ROS importable:
 For the pick-up, `GetReadyToDriveToPickUp` lowers the torso and looks ahead before the robot
 drives to where it reaches the milk; the pick-up itself moves the base, the torso and the arm
 together as it needs. The robot stands there 0.1 m further from the furniture than its radius
-(`obstacle_clearance` of `MoveAndPickUpAction.from_graspable_by_closest_grasps`), so its arm
+(`free_floor_clearance` of `MoveAndPickUpAction.from_graspable_by_closest_grasps`), so its arm
 reaches over the edge of the counter top instead of getting stuck below it.
 
 To search for another object or room, call `main(object_name="cereal", room_name="living room")`:

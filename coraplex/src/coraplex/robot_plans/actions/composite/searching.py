@@ -7,7 +7,7 @@ from __future__ import annotations
 from dataclasses import dataclass, field
 
 import numpy as np
-from typing_extensions import Iterator, Self
+from typing_extensions import Callable, Self
 
 from coraplex.datastructures.enums import DetectionTechnique
 from coraplex.locations.base import Location
@@ -208,20 +208,26 @@ class DifferentDirectionLocation(LocationFilter):
     where the base stood in the earlier action.
     """
 
-    def candidates(self) -> Iterator[Pose2D]:
+    def build_candidate_test(self) -> Callable[[Pose2D], bool]:
         earlier_position = self._earlier_standing_position()
         if earlier_position is None:
-            yield from self.location
-            return
+            return lambda candidate: True
         target = self.target.to_np()[:2]
         earlier_direction = earlier_position - target
-        for candidate in self.location:
+
+        def is_in_another_direction(candidate: Pose2D) -> bool:
+            """
+            :param candidate: A pose of :attr:`location`.
+            :return: Whether it stands at least :attr:`minimum_angle` around the target
+                from the earlier standing position.
+            """
             direction = candidate.position.to_np()[:2] - target
             cosine = np.dot(direction, earlier_direction) / (
                 np.linalg.norm(direction) * np.linalg.norm(earlier_direction)
             )
-            if np.arccos(np.clip(cosine, -1.0, 1.0)) >= self.minimum_angle:
-                yield candidate
+            return np.arccos(np.clip(cosine, -1.0, 1.0)) >= self.minimum_angle
+
+        return is_in_another_direction
 
     def _earlier_standing_position(self) -> np.ndarray | None:
         """
@@ -298,34 +304,69 @@ class SearchSurfaceAction(SequentialAction, HasCameraParameter):
     The looks tried in turn once the robot stands, empty before the action is expanded.
     """
 
-    def create_steps(self) -> list[StatechartNode]:
-        world = self.world
-        surface_geometry = (
+    @property
+    def top_box(self) -> VolumetricBoundingBox:
+        """
+        :return: The box around the top of :attr:`surface` in the frame of the world,
+            around its supporting surface if it has one, such as the seat of a sofa.
+        """
+        top = (
             self.surface.root.collision
             if self.surface.supporting_surface is None
             else self.surface.supporting_surface.area
         )
-        surface_box = surface_geometry.as_bounding_box_collection_in_frame(
-            world.root
-        ).bounding_box()
-        above_the_middle = Pose.from_xyz_rpy(
-            float(surface_box.center.x),
-            float(surface_box.center.y),
-            surface_box.max_z + self.look_height,
-            reference_frame=world.root,
+        return top.as_bounding_box_collection_in_frame(self.world.root).bounding_box()
+
+    @property
+    def target_above_the_middle(self) -> Pose:
+        """
+        :return: The place :attr:`look_height` above the middle of :attr:`top_box` that
+            the robot is to see from where it stands.
+        """
+        top = self.top_box
+        return Pose.from_xyz_rpy(
+            float(top.center.x),
+            float(top.center.y),
+            top.max_z + self.look_height,
+            reference_frame=self.world.root,
         )
-        detection_box = VolumetricBoundingBox(
-            origin=HomogeneousTransformationMatrix(reference_frame=world.root),
-            min_x=surface_box.min_x - self.detection_margin,
-            min_y=surface_box.min_y - self.detection_margin,
-            min_z=surface_box.max_z - self.detection_margin,
-            max_x=surface_box.max_x + self.detection_margin,
-            max_y=surface_box.max_y + self.detection_margin,
-            max_z=surface_box.max_z + self.detection_height,
+
+    @property
+    def detection_box(self) -> VolumetricBoundingBox:
+        """
+        :return: The region an object is detected in, from :attr:`detection_margin`
+            below the top of :attr:`top_box` up to :attr:`detection_height` above it.
+        """
+        top = self.top_box
+        return VolumetricBoundingBox(
+            origin=HomogeneousTransformationMatrix(reference_frame=self.world.root),
+            min_x=top.min_x - self.detection_margin,
+            min_y=top.min_y - self.detection_margin,
+            min_z=top.max_z - self.detection_margin,
+            max_x=top.max_x + self.detection_margin,
+            max_y=top.max_y + self.detection_margin,
+            max_z=top.max_z + self.detection_height,
         )
+
+    def create_steps(self) -> list[StatechartNode]:
         camera = self.pointed_camera(robot=self.robot)
-        look_targets = self._look_targets(surface_box=surface_box, camera=camera)
-        self.looks = [
+        self.looks = self._looks(camera=camera)
+        torso_moves = self._torso_moves(camera=camera)
+        return [
+            GetReadyToDriveAction(camera=camera),
+            self._drive_to_a_clear_view(camera=camera, torso_moves=torso_moves),
+            *torso_moves,
+            TryInOrder(nodes=list(self.looks)),
+        ]
+
+    def _looks(self, *, camera: Camera) -> list[LookAtAndDetectAction]:
+        """
+        :param camera: The camera the robot looks with.
+        :return: A look at each place of :meth:`_look_targets`, each followed by a
+            detection in :attr:`detection_box`.
+        """
+        detection_box = self.detection_box
+        return [
             LookAtAndDetectAction(
                 look_at=LookAtAction(look_target=look_target, camera=camera),
                 detect=DetectAction(
@@ -337,42 +378,56 @@ class SearchSurfaceAction(SequentialAction, HasCameraParameter):
                     trust_detected_orientation=False,
                 ),
             )
-            for look_target in look_targets
+            for look_target in self._look_targets(camera=camera)
         ]
-        torso = self.robot.get_torso_if_specified()
-        torso_moves = (
-            []
-            if torso is None
-            else [
-                MoveTorsoAction.lifting(
-                    robot=self.robot, body=camera.root, height=float(above_the_middle.z)
-                )
-            ]
-        )
-        navigate = a(PathPlanningNavigateAction)(
+
+    def _torso_moves(self, *, camera: Camera) -> list[MoveTorsoAction]:
+        """
+        :param camera: The camera the robot looks with.
+        :return: The move that raises the torso just high enough for the camera to look
+            down at :attr:`target_above_the_middle`, none if the robot has no torso.
+        """
+        if self.robot.get_torso_if_specified() is None:
+            return []
+        return [
+            MoveTorsoAction.from_body_height(
+                robot=self.robot,
+                body=camera.root,
+                height=float(self.target_above_the_middle.z),
+            )
+        ]
+
+    def _drive_to_a_clear_view(
+        self, *, camera: Camera, torso_moves: list[MoveTorsoAction]
+    ) -> StatechartNode:
+        """
+        :param camera: The camera the robot looks with.
+        :param torso_moves: The torso moves made once the robot stands.
+        :return: The drive to a pose of :meth:`_standing_poses` from which the camera,
+            after the torso moves, sees the place of each of :attr:`looks`.
+        """
+        return a(PathPlanningNavigateAction)(
             planar_goal_pose=variable(
                 Pose2D,
                 domain=ClearViewLocation(
-                    location=self._standing_poses(target=above_the_middle),
+                    location=self._standing_poses(target=self.target_above_the_middle),
                     context=self.context,
                     camera=camera,
-                    joint_state=(
-                        None
-                        if torso is None
-                        else torso.get_joint_state_by_type(torso_moves[0].torso_state)
+                    joint_state=next(
+                        (
+                            self.robot.get_torso().get_joint_state_by_type(
+                                torso_move.torso_state
+                            )
+                            for torso_move in torso_moves
+                        ),
+                        None,
                     ),
-                    targets=[look_target.position for look_target in look_targets],
-                    viewed_region=detection_box,
+                    targets=[look.look_at.look_target.position for look in self.looks],
+                    viewed_region=self.detection_box,
                 ),
             ),
             obstacle_clearance=self.obstacle_clearance,
         )
-        return [
-            GetReadyToDriveAction(camera=camera),
-            navigate,
-            *torso_moves,
-            TryInOrder(nodes=list(self.looks)),
-        ]
 
     def _standing_poses(self, *, target: Pose) -> Location:
         """
@@ -401,20 +456,19 @@ class SearchSurfaceAction(SequentialAction, HasCameraParameter):
             earlier_action=self.earlier_action,
         )
 
-    def _look_targets(
-        self, *, surface_box: VolumetricBoundingBox, camera: Camera
-    ) -> list[Pose]:
+    def _look_targets(self, *, camera: Camera) -> list[Pose]:
         """
-        :param surface_box: The box around :attr:`surface`.
         :param camera: The camera the robot looks with.
-        :return: The places above the middle line along the longer side of the box that
-            the robot looks at, as many as the camera needs to take in each corner
-            from as close as the base gets in front of the middle of that side.
+        :return: The places above the middle line along the longer side of
+            :attr:`top_box` that the robot looks at, as many as the camera needs to take
+            in each corner from as close as the base gets in front of the middle of
+            that side.
         """
+        top = self.top_box
         camera_angle = camera.field_of_view.horizontal_angle
         stand_off = float(self.robot.mobile_base.base_radius) + self.obstacle_clearance
-        lower = np.array([surface_box.min_x, surface_box.min_y])
-        upper = np.array([surface_box.max_x, surface_box.max_y])
+        lower = np.array([top.min_x, top.min_y])
+        upper = np.array([top.max_x, top.max_y])
         along = int(np.argmax(upper - lower))
         half_length, half_depth = (upper - lower)[[along, 1 - along]] / 2
         widest = np.arctan2(half_length, stand_off)
@@ -428,7 +482,7 @@ class SearchSurfaceAction(SequentialAction, HasCameraParameter):
                 Pose.from_xyz_rpy(
                     float(position[0]),
                     float(position[1]),
-                    surface_box.max_z + self.look_height,
+                    top.max_z + self.look_height,
                     reference_frame=self.world.root,
                 )
             )

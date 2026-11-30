@@ -64,7 +64,7 @@ class MoveTorsoAction(SequentialAction, HasTorsoStateParameter):
     """
 
     @classmethod
-    def lifting(
+    def from_body_height(
         cls, *, robot: AbstractRobot, body: KinematicStructureEntity, height: float
     ) -> Self:
         """

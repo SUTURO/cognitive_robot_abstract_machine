@@ -134,7 +134,7 @@ class SearchDemonstration(RobotDemonstration):
     The camera used by the search and RoboKudo.
     """
 
-    pick_up_obstacle_clearance: float = 0.1
+    pick_up_free_floor_clearance: float = 0.1
     """
     How much further than its radius the base keeps away from the furniture where it
     stands to pick the object up, in meters.
@@ -267,7 +267,7 @@ class SearchDemonstration(RobotDemonstration):
                         graspable=searched_object,
                         arm=arm,
                         context=context,
-                        obstacle_clearance=self.pick_up_obstacle_clearance,
+                        free_floor_clearance=self.pick_up_free_floor_clearance,
                     ),
                 ]
             )
