@@ -66,6 +66,38 @@ for plan in instruction_plans.plans:            # one plan per task of the instr
   allows: the plan format it was trained on, with any words for objects, locations and people.
 - The model is loaded on the first instruction and then kept.
 
+## Receptionist
+
+`receptionist` lets the robot welcome guests. It greets each guest, learns the guest's name and
+favourite drink, answers, and tells every later guest about the guests who came before:
+
+> **Toya:** Hi, I'm Toya, nice to meet you. What's your name and what is your favourite drink?\
+> **Guest:** I'm Anna and I really like ice tea.\
+> **Toya:** Hmmm... I can't drink iced tea, but nice to meet you, Anna. I will wait here for the next guest.\
+> **Second guest:** Hello!\
+> **Toya:** Hi, I'm Toya, … \
+> **Second guest:** Ben, and I love milk.\
+> **Toya:** Hmmm... I can't drink milk, but nice to meet you, Ben. Ben, this is Anna. Their favourite drink is iced tea.
+
+```bash
+source /opt/ros/jazzy/setup.bash
+python -c "from huggingface_hub import hf_hub_download; hf_hub_download('Qwen/Qwen2.5-1.5B-Instruct-GGUF', 'qwen2.5-1.5b-instruct-q4_k_m.gguf', local_dir='models')"
+receptionist --introduction-model models/qwen2.5-1.5b-instruct-q4_k_m.gguf --device <name>
+```
+
+- The robot speaks by publishing each turn as a `std_msgs/String` on `/tts_text`, for the robot's
+  `tts_node`. `ros2 topic echo /tts_text` shows what it says without a robot.
+- A general instruct model in the chat format of Qwen reads the name and drink from the answer.
+  It knows the drinks in
+  [`known_drinks.csv`](src/cramspeech/inference/resources/known_drinks.csv) and writes them as
+  spelled there; it also accepts any other drink. Edit the file to change the known drinks.
+- When the guest left out the name or the drink, the robot asks for only that. After
+  `question_count` questions without an answer it raises `GuestNotUnderstood`.
+- The microphone may pick up the robot's own voice; that is recognized and never taken for an
+  answer. After a guest, the robot waits until somebody speaks before greeting the next guest.
+- `receptionist` and `nlp-listen` both hold the microphone, so run only one of them.
+- Options: `--guest-count` (default 2) and those of `nlp-listen` except `--echo`.
+
 ## Setup
 
 - `cramspeech` is not part of a plain `uv sync`. Install it from the repository root with

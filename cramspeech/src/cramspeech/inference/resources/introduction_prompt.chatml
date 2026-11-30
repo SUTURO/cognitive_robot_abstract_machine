@@ -1,0 +1,30 @@
+<|im_start|>system
+You are {robot_name}, the receptionist robot of a party. You asked a guest a question, and speech recognition wrote down the guest's answer, so words may be misheard or misspelled.
+Write the guest's name and favourite drink as JSON.
+- Write the name the way the guest said it, with a capital first letter.
+- The drinks you know are: {known_drinks}. If the guest means one of them, write it exactly as spelled in that list. Otherwise write the drink the guest named, in lower case.
+- Write null for what the guest did not say. {robot_name} is your own name, never the guest's. Never take a drink for a name or a name for a drink.<|im_end|>
+<|im_start|>user
+Question: What's your name and what is your favourite drink?
+Answer: Hi, I'm Anna and I really like ice tea.<|im_end|>
+<|im_start|>assistant
+{{"name":"Anna","drink":"iced tea"}}<|im_end|>
+<|im_start|>user
+Question: Hi, I'm {robot_name}, nice to meet you. What's your name and what is your favourite drink?
+Answer: Hello! I like sparkling water.<|im_end|>
+<|im_start|>assistant
+{{"name":null,"drink":"sparkling water"}}<|im_end|>
+<|im_start|>user
+Question: Sorry, I did not catch your favourite drink. What do you like to drink?
+Answer: Hot chocolate, please.<|im_end|>
+<|im_start|>assistant
+{{"name":null,"drink":"hot chocolate"}}<|im_end|>
+<|im_start|>user
+Question: Sorry, I did not catch your name. Could you tell me your name, please?
+Answer: It's Ben.<|im_end|>
+<|im_start|>assistant
+{{"name":"Ben","drink":null}}<|im_end|>
+<|im_start|>user
+Question: {question}
+Answer: {answer}<|im_end|>
+<|im_start|>assistant

@@ -13,11 +13,13 @@ from enum import StrEnum
 from types import FrameType
 
 import rclpy
+from krrood.patterns.called_positionally import called_positionally
 from krrood.patterns.classproperty import classproperty
 from rclpy.context import Context
 from rclpy.node import Node
 from rclpy.publisher import Publisher
 from std_msgs.msg import String
+from typing_extensions import Any, Self
 
 from cramspeech.microphone import InputDevice, Microphone
 from cramspeech.speech_recognizer import SpeechRecognizer
@@ -115,17 +117,17 @@ class CommandLineOption(StrEnum):
 
     DEVICE = "--device"
     """
-    Sets :attr:`ListenCommandLine.device`.
+    Sets :attr:`SpeechCommandLine.device`.
     """
 
     MODEL_SIZE = "--model-size"
     """
-    Sets :attr:`ListenCommandLine.model_size`.
+    Sets :attr:`SpeechCommandLine.model_size`.
     """
 
     COMPUTE_TYPE = "--compute-type"
     """
-    Sets :attr:`ListenCommandLine.compute_type`.
+    Sets :attr:`SpeechCommandLine.compute_type`.
     """
 
     LIST_DEVICES = "--list-devices"
@@ -135,7 +137,7 @@ class CommandLineOption(StrEnum):
 
     LANGUAGE = "--language"
     """
-    Sets :attr:`ListenCommandLine.language`.
+    Sets :attr:`SpeechCommandLine.language`.
     """
 
     ECHO = "--echo"
@@ -144,10 +146,11 @@ class CommandLineOption(StrEnum):
     """
 
 
-@dataclass
-class ListenCommandLine:
+@dataclass(kw_only=True)
+class SpeechCommandLine:
     """
-    The settings of a speech listener started from the command line.
+    The settings every speech command started from the command line shares: which
+    microphone it listens to and how Whisper transcribes it.
     """
 
     device: int | str | None = None
@@ -171,17 +174,6 @@ class ListenCommandLine:
     The language the Whisper model expects the speech in.
     """
 
-    node_name: str = "nlp_listener"
-    """
-    Name of the ROS node that publishes the heard text.
-    """
-
-    echo_heard_speech: bool = False
-    """
-    Whether the robot's text-to-speech node also receives what was heard, and so says
-    it back.
-    """
-
     @classproperty
     def signal_exit_status_base(cls) -> int:
         """
@@ -191,30 +183,34 @@ class ListenCommandLine:
         return 128
 
     @classmethod
-    def run(cls) -> None:
+    def stop_on_signals(cls) -> None:
         """
-        Read the settings from the command line and publish what is heard until the
-        microphone stops or the process is stopped by Ctrl+C or SIGTERM.
-
-        Stopping releases the microphone and shuts down ROS.
+        Make Ctrl+C and SIGTERM end the command through :meth:`stop`.
         """
-        settings = cls.from_arguments(sys.argv[1:])
         for stop_signal in (signal.SIGINT, signal.SIGTERM):
             signal.signal(stop_signal, cls.stop)
-        with Context() as context:
-            settings.publisher(context).publish_heard_speech()
 
     @classmethod
-    def from_arguments(cls, arguments: list[str]) -> ListenCommandLine:
+    @called_positionally
+    def stop(cls, signal_number: int, frame: FrameType | None) -> None:
         """
-        :param arguments: The command line after the program name.
-        :return: The settings the options set, the defaults for the others.
+        Exit with the status shells give a process the signal ended, unwinding the
+        command so it releases the microphone.
+
+        :param signal_number: The signal that stops the command.
+        :param frame: The frame the signal interrupted.
         """
-        defaults = cls()
-        parser = argparse.ArgumentParser(
-            description=f"Listen to a microphone and publish every heard sentence on "
-            f"{SpeechTopic.HEARD_TEXT}."
-        )
+        sys.exit(cls.signal_exit_status_base + signal_number)
+
+    @classmethod
+    def argument_parser(cls, *, description: str) -> argparse.ArgumentParser:
+        """
+        :param description: What the command does, for its help.
+        :return: A parser that knows the options of the shared settings and
+            :attr:`CommandLineOption.LIST_DEVICES`.
+        """
+        defaults = SpeechCommandLine()
+        parser = argparse.ArgumentParser(description=description)
         parser.add_argument(
             CommandLineOption.DEVICE,
             default=defaults.device,
@@ -247,36 +243,109 @@ class ListenCommandLine:
             default=defaults.language,
             help=f"language of the speech (default: {defaults.language})",
         )
-        parser.add_argument(
-            CommandLineOption.ECHO,
-            action="store_true",
-            default=defaults.echo_heard_speech,
-            help=f"also publish every heard sentence on {SpeechTopic.TEXT_TO_SAY}, so "
-            f"the robot says it back",
-        )
-        options = parser.parse_args(arguments)
-        if options.list_devices:
+        return parser
+
+    @classmethod
+    def parse_arguments(
+        cls, *, parser: argparse.ArgumentParser, arguments: list[str]
+    ) -> argparse.Namespace:
+        """
+        Parse the command line, or print the input devices and exit when they were asked
+        for, whatever other options the command requires.
+
+        :param parser: A parser from :meth:`argument_parser`, with the command's own
+            options added.
+        :param arguments: The command line after the program name.
+        :return: The parsed options.
+        """
+        device_listing = argparse.ArgumentParser(add_help=False)
+        device_listing.add_argument(CommandLineOption.LIST_DEVICES, action="store_true")
+        listing_options, _ = device_listing.parse_known_args(arguments)
+        if listing_options.list_devices:
             print("\n".join(str(device) for device in InputDevice.list_available()))
             parser.exit()
+        return parser.parse_args(arguments)
+
+    @classmethod
+    def from_options(cls, *, options: argparse.Namespace, **settings: Any) -> Self:
+        """
+        :param options: Options parsed by :meth:`parse_arguments`.
+        :param settings: The settings of the command's own options.
+        :return: The command's settings, with a device index read as a number.
+        """
         device = options.device
         return cls(
             device=int(device) if device is not None and device.isdigit() else device,
             model_size=options.model_size,
             compute_type=options.compute_type,
             language=options.language,
-            echo_heard_speech=options.echo,
+            **settings,
         )
 
-    @classmethod
-    def stop(cls, signal_number: int, frame: FrameType | None) -> None:
+    def recognizer(self) -> SpeechRecognizer:
         """
-        Exit with the status shells give a process the signal ended, unwinding the
-        listener so it releases the microphone.
+        :return: A recognizer that hears the microphone and transcribes as these
+            settings say.
+        """
+        return SpeechRecognizer(
+            microphone=Microphone(device=self.device),
+            transcriber=WhisperTranscriber(
+                model_size=self.model_size,
+                language=self.language,
+                compute_type=self.compute_type,
+            ),
+        )
 
-        :param signal_number: The signal that stops the listener.
-        :param frame: The frame the signal interrupted.
+
+@dataclass(kw_only=True)
+class ListenCommandLine(SpeechCommandLine):
+    """
+    The settings of a speech listener started from the command line.
+    """
+
+    node_name: str = "nlp_listener"
+    """
+    Name of the ROS node that publishes the heard text.
+    """
+
+    echo_heard_speech: bool = False
+    """
+    Whether the robot's text-to-speech node also receives what was heard, and so says
+    it back.
+    """
+
+    @classmethod
+    def run(cls) -> None:
         """
-        sys.exit(cls.signal_exit_status_base + signal_number)
+        Read the settings from the command line and publish what is heard until the
+        microphone stops or the process is stopped by Ctrl+C or SIGTERM.
+
+        Stopping releases the microphone and shuts down ROS.
+        """
+        settings = cls.from_arguments(sys.argv[1:])
+        cls.stop_on_signals()
+        with Context() as context:
+            settings.publisher(context).publish_heard_speech()
+
+    @classmethod
+    def from_arguments(cls, arguments: list[str]) -> ListenCommandLine:
+        """
+        :param arguments: The command line after the program name.
+        :return: The settings the options set, the defaults for the others.
+        """
+        parser = cls.argument_parser(
+            description=f"Listen to a microphone and publish every heard sentence on "
+            f"{SpeechTopic.HEARD_TEXT}."
+        )
+        parser.add_argument(
+            CommandLineOption.ECHO,
+            action="store_true",
+            default=cls().echo_heard_speech,
+            help=f"also publish every heard sentence on {SpeechTopic.TEXT_TO_SAY}, so "
+            f"the robot says it back",
+        )
+        options = cls.parse_arguments(parser=parser, arguments=arguments)
+        return cls.from_options(options=options, echo_heard_speech=options.echo)
 
     def publisher(self, context: Context) -> TranscriptPublisher:
         """
@@ -285,13 +354,6 @@ class ListenCommandLine:
         """
         return TranscriptPublisher(
             node=rclpy.create_node(self.node_name, context=context),
-            recognizer=SpeechRecognizer(
-                microphone=Microphone(device=self.device),
-                transcriber=WhisperTranscriber(
-                    model_size=self.model_size,
-                    language=self.language,
-                    compute_type=self.compute_type,
-                ),
-            ),
+            recognizer=self.recognizer(),
             echo_heard_speech=self.echo_heard_speech,
         )

@@ -8,7 +8,7 @@ from __future__ import annotations
 from contextlib import closing
 from dataclasses import dataclass, field
 from functools import cached_property
-from math import ceil
+from math import ceil, inf
 
 import numpy as np
 from faster_whisper.vad import SileroVADModel, get_vad_model
@@ -169,7 +169,7 @@ class SpeechDetector:
 
 
 # %% Speech recognizer
-@dataclass
+@dataclass(kw_only=True)
 class SpeechRecognizer:
     """
     Hears speech from a microphone and transcribes it, either for a fixed time or one
@@ -197,7 +197,7 @@ class SpeechRecognizer:
     utterance.
     """
 
-    def hear(self, duration: float) -> Transcript:
+    def hear(self, *, duration: float) -> Transcript:
         """
         Record for a fixed time, starting now, and return what was said.
 
@@ -209,7 +209,7 @@ class SpeechRecognizer:
         )
         return self.transcriber.transcribe(recording)
 
-    def hear_next_utterance(self, timeout: float) -> Transcript:
+    def hear_next_utterance(self, *, timeout: float) -> Transcript:
         """
         Listen until somebody has spoken and paused, and return what was said.
 
@@ -219,13 +219,10 @@ class SpeechRecognizer:
         :raises NothingHeard: When no speech starts within *timeout*.
         :raises MicrophoneStopped: When the microphone stops delivering audio.
         """
-        timeout_block_count = ceil(timeout / self.block_duration)
-        with closing(self._listen()) as searches:
-            for block_count, search in enumerate(searches, start=1):
-                if search.utterance is not None:
-                    return self.transcriber.transcribe(search.utterance)
-                if block_count >= timeout_block_count and not search.holds_speech:
-                    raise NothingHeard(timeout=timeout)
+        with closing(self.hear_utterances_until_quiet(timeout=timeout)) as transcripts:
+            for transcript in transcripts:
+                return transcript
+        raise NothingHeard(timeout=timeout)
 
     def hear_utterances(self) -> Iterator[Transcript]:
         """
@@ -235,10 +232,31 @@ class SpeechRecognizer:
             has been heard.
         :raises MicrophoneStopped: When the microphone stops delivering audio.
         """
+        yield from self.hear_utterances_until_quiet(timeout=inf)
+
+    def hear_utterances_until_quiet(self, *, timeout: float) -> Iterator[Transcript]:
+        """
+        Listen on one microphone stream until nobody starts speaking within *timeout*
+        seconds of audio after the start or the last utterance, or until the caller
+        stops iterating. Audio that arrives while an utterance is transcribed is kept.
+
+        :param timeout: Seconds of audio without speech starting after which listening
+            ends; :data:`math.inf` to listen until the caller stops.
+        :return: The text of every utterance, in spoken order, each as soon as its pause
+            has been heard.
+        :raises MicrophoneStopped: When the microphone stops delivering audio.
+        """
+        timeout_block_count = timeout / self.block_duration
         with closing(self._listen()) as searches:
+            block_count = 0
             for search in searches:
+                block_count += 1
                 if search.utterance is not None:
                     yield self.transcriber.transcribe(search.utterance)
+                    block_count = 0
+                    continue
+                if block_count >= timeout_block_count and not search.holds_speech:
+                    return
 
     def _listen(self) -> Iterator[UtteranceSearch]:
         """
