@@ -25,10 +25,15 @@ import coraplex.demonstrations
 from coraplex.demonstrations import RobotDemonstration, RobotDemonstrationRosSession
 from coraplex.exceptions import PerceptionWithoutPhysicalSimulation
 from coraplex.perception import CameraFrameCapture
-from krrood_spatial_math.spatial_types import HomogeneousTransformationMatrix, Vector3
+from krrood_spatial_math.spatial_types import (
+    HomogeneousTransformationMatrix,
+    Point3,
+    Vector3,
+)
 from semantic_digital_twin.adapters.multi_sim import MujocoSim, SimulatedPerception
 from semantic_digital_twin.datastructures.prefixed_name import PrefixedName
 from semantic_digital_twin.robots.minimal_robot import MinimalRobot
+from semantic_digital_twin.semantic_annotations.semantic_annotations import Floor
 from semantic_digital_twin.specifications.robots import RobotSpecification
 from semantic_digital_twin.specifications.worlds import WorldSpecification
 from semantic_digital_twin.world import World
@@ -522,6 +527,47 @@ def test_a_free_body_stays_free_when_the_joints_of_the_scene_are_replaced(
     box = scene_with_fixed_joints.get_body_by_name(HingedSceneBody.BOX)
 
     assert type(box.parent_connection) is Connection6DoF
+
+
+# %% floors of the scene
+
+
+@dataclass(kw_only=True)
+class FlooredSceneDemonstration(RecordingDemonstration):
+    """
+    A demonstration whose scene has one floor.
+    """
+
+    def populate_scene(self, world: World) -> None:
+        """
+        Differs from :meth:`RecordingDemonstration.populate_scene` in also adding the
+        floor.
+        """
+        super().populate_scene(world)
+        with world.modify_world():
+            Floor.create_with_new_body_from_polytope_in_world(
+                name="floor",
+                world=world,
+                floor_polytope=[
+                    Point3(-3, -3, 0),
+                    Point3(3, -3, 0),
+                    Point3(3, 3, 0),
+                    Point3(-3, 3, 0),
+                ],
+            )
+
+
+def test_planning_a_drive_over_a_built_scene_leaves_its_model_unchanged() -> None:
+    """
+    Planning a drive over a floor of a built scene adds nothing to the world.
+    """
+    scene = FlooredSceneDemonstration(used_robot=MinimalRobot).build_scene()
+    [floor] = scene.get_semantic_annotations_by_type(Floor)
+    model_version = scene.get_world_model_manager().version
+
+    floor.planar_free_space()
+
+    assert scene.get_world_model_manager().version == model_version
 
 
 # %% execution environment
