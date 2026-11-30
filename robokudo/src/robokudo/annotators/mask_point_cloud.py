@@ -17,6 +17,7 @@ from robokudo.cas import CASViews
 from robokudo.types.scene import ObjectHypothesis
 from robokudo.utils.cv_helper import get_scaled_color_image_for_depth_image
 from robokudo.utils.o3d_helper import get_cloud_from_rgb_depth_and_mask
+from semantic_digital_twin.datastructures.camera_resolution import CameraResolution
 
 if TYPE_CHECKING:
     import numpy.typing as numpy_typing
@@ -90,12 +91,9 @@ class MaskPointCloudAnnotator(BaseAnnotator):
         :return: The mask of the hypothesis on the whole depth image.
         """
         color_height, color_width = self.get_cas().get(CASViews.COLOR_IMAGE).shape[:2]
-        region = hypothesis.roi.roi
-        color_mask = numpy.zeros((color_height, color_width), dtype=numpy.uint8)
-        color_mask[
-            region.pos.y : region.pos.y + region.height,
-            region.pos.x : region.pos.x + region.width,
-        ] = hypothesis.roi.mask
+        color_mask = hypothesis.roi.place_mask(
+            image_resolution=CameraResolution(width=color_width, height=color_height)
+        )
         depth_height, depth_width = depth_shape
         return cv2.resize(
             color_mask, (depth_width, depth_height), interpolation=cv2.INTER_NEAREST

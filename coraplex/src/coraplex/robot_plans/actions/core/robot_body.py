@@ -69,11 +69,11 @@ class MoveTorsoAction(SequentialAction, HasTorsoStateParameter):
     ) -> Self:
         """
         :param robot: The robot whose torso moves.
-        :param body: A body of `robot` that its torso carries, such as a camera.
-        :param height: How high above the origin of the world `body` is to be, in
+        :param body: A body carried by the torso, such as a camera.
+        :param height: How high above the origin of the world the body is to be, in
             meters.
-        :return: The move of the torso to its lowest state that lifts `body` to at least
-            `height`, or to its highest state if none does.
+        :return: A move to the lowest torso state that reaches the height, or the highest
+            state if none reaches it.
         """
         world = robot._world
         body_height = {}

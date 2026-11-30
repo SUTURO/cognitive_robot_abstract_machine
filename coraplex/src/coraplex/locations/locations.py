@@ -252,9 +252,10 @@ class CloseVisibilityLocation(VisibilityLocation):
 @dataclass(kw_only=True)
 class ClearViewLocation(LocationFilter):
     """
-    The poses of another location from which :attr:`camera`, held relative to the base
-    as in :attr:`joint_state`, has a clear line of sight to every target; neither the
-    robot nor what stands in :attr:`viewed_region` blocks it.
+    Poses from which :attr:`camera` has a clear view of every target in
+    :attr:`joint_state`.
+
+    The robot and objects in :attr:`viewed_region` do not block it.
     """
 
     context: StatechartContext
@@ -270,8 +271,9 @@ class ClearViewLocation(LocationFilter):
 
     joint_state: JointState | None = None
     """
-    The joint state the robot takes before it looks, such as its torso raised; None for
-    the state it is in.
+    The joint state the robot takes before looking.
+
+    None keeps its current state.
     """
 
     targets: list[Point3]

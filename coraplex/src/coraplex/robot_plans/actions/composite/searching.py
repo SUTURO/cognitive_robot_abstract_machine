@@ -186,9 +186,10 @@ class SearchAction(SequentialAction):
 @dataclass(kw_only=True)
 class DifferentDirectionLocation(LocationFilter):
     """
-    The poses of another location from which a target is seen from a direction at least
-    :attr:`minimum_angle` away from where the base last drove to in an earlier action;
-    all of them while it drove nowhere in it.
+    Poses at least :attr:`minimum_angle` around the target from the last standing
+    position of an earlier action.
+
+    Includes every pose if that action did not drive.
     """
 
     target: Point3
@@ -245,10 +246,9 @@ class DifferentDirectionLocation(LocationFilter):
 @dataclass(eq=False, repr=False, kw_only=True)
 class SearchSurfaceAction(SequentialAction, HasCameraParameter):
     """
-    Drives with the torso down to where the camera sees the top of a surface unhidden,
-    raises the torso just far enough for the camera to be as high as it looks, and looks
-    along the top until it detects the object, moving it to where it is seen without
-    turning it; it fails if no look detects it.
+    Searches a surface for an object and updates its position when detected.
+
+    Fails if the object is not detected.
     """
 
     object_type: type[SemanticAnnotation]
@@ -371,7 +371,7 @@ class SearchSurfaceAction(SequentialAction, HasCameraParameter):
     def _standing_poses(self, *, target: Pose) -> Location:
         """
         :param target: The place the robot looks at.
-        :return: The poses on :attr:`floors` from which `target` is seen: from another
+        :return: The poses on :attr:`floors` from which the target is seen: from another
             direction than in :attr:`earlier_action` if given, otherwise preferring to
             stand as far off as the robot's first arm grasps from.
         """
@@ -401,8 +401,8 @@ class SearchSurfaceAction(SequentialAction, HasCameraParameter):
         """
         :param surface_box: The box around :attr:`surface`.
         :param camera: The camera the robot looks with.
-        :return: The places above the middle line along the longer side of `surface_box`
-            the robot looks at, as many as `camera` needs to take in each of its corners
+        :return: The places above the middle line along the longer side of the box that
+            the robot looks at, as many as the camera needs to take in each corner
             from as close as the base gets in front of the middle of that side.
         """
         camera_angle = camera.field_of_view.horizontal_angle
@@ -435,9 +435,10 @@ class SearchSurfaceAction(SequentialAction, HasCameraParameter):
 @dataclass(eq=False, repr=False, kw_only=True)
 class SearchRoomAction(SequentialAction, HasCameraParameter):
     """
-    Searches the open surfaces of a room, the nearest first, then each again from
-    another direction, until it detects the object on one; it fails if it detects it on
-    none.
+    Searches the open surfaces of a room for an object.
+
+    Searches each surface again from another direction if the first pass fails. Fails if
+    neither pass detects it.
     """
 
     object_type: type[SemanticAnnotation]

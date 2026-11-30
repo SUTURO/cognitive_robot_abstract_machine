@@ -131,7 +131,7 @@ class SearchDemonstration(RobotDemonstration):
 
     camera_type: type[RobotCamera] = HSRBHeadRGBDCamera
     """
-    The camera of the HSR the search looks with, the one RoboKudo sees through.
+    The camera used by the search and RoboKudo.
     """
 
     pick_up_obstacle_clearance: float = 0.1
@@ -158,7 +158,7 @@ class SearchDemonstration(RobotDemonstration):
 
     scene_joints_movable: bool = False
     """
-    Whether the doors and drawers of the kitchen move; nothing opens them.
+    Whether the doors and drawers of the kitchen can move.
     """
 
     robot_start: HomogeneousTransformationMatrix = field(
@@ -231,12 +231,6 @@ class SearchDemonstration(RobotDemonstration):
 
     @called_positionally
     def build_context_extensions(self, world: World) -> list[ContextExtension]:
-        """
-        The robot, getting ready to drive before it drives to pick the object up, and
-        RoboKudo answering the detections if it perceives.
-
-        :param world: The world the plan is performed in.
-        """
         extensions = [
             RobotAccess(
                 robot=world.get_semantic_annotations_by_type(self.used_robot)[0]
@@ -250,10 +244,6 @@ class SearchDemonstration(RobotDemonstration):
 
     @called_positionally
     def build_statechart(self, context: StatechartContext) -> Statechart:
-        """
-        Park the arm, search the room and print the surface the object was found on,
-        then pick the object up; the plan fails where the object is not found.
-        """
         robot = context.require_extension(extension_type=RobotAccess).robot
         object_type = annotation_class_by_label(self.object_name)
         [searched_object] = context.world.get_semantic_annotations_by_type(object_type)

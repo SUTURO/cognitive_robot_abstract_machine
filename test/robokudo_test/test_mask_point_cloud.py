@@ -79,6 +79,24 @@ def masked_hypothesis(*, x: int, y: int, width: int, height: int) -> ObjectHypot
 # %% points from masks
 
 
+def test_the_mask_selects_the_corresponding_points(
+    annotator_on_half_resolution_depth: MaskPointCloudAnnotator,
+) -> None:
+    """
+    A color mask selects the corresponding points at half resolution.
+    """
+    annotator = annotator_on_half_resolution_depth
+    hypothesis = masked_hypothesis(x=2, y=0, width=4, height=2)
+    annotator.get_cas().annotations.append(hypothesis)
+
+    annotator.update()
+
+    numpy.testing.assert_allclose(
+        numpy.asarray(hypothesis.points.points),
+        [[-0.25, -0.5, 1.0], [0.0, -0.5, 1.0]],
+    )
+
+
 def test_a_masked_hypothesis_gets_the_depth_measurements_inside_its_mask(
     annotator_on_half_resolution_depth: MaskPointCloudAnnotator,
 ) -> None:

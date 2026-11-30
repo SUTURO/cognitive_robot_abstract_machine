@@ -17,6 +17,7 @@ from __future__ import annotations
 from dataclasses import dataclass, field
 
 import cv2
+import numpy as np
 import open3d as o3d
 from typing_extensions import TYPE_CHECKING
 
@@ -24,8 +25,9 @@ from robokudo.types.core import Type
 from robokudo.types.tf import Pose
 
 if TYPE_CHECKING:
-    import numpy as np
     import numpy.typing as npt
+
+    from semantic_digital_twin.datastructures.camera_resolution import CameraResolution
 
 
 @dataclass(kw_only=True)
@@ -173,6 +175,24 @@ class ImageROI(Type):
     """
     Rectangular region of interest
     """
+
+    def place_mask(
+        self, *, image_resolution: CameraResolution
+    ) -> npt.NDArray[np.uint8]:
+        """
+        Place the region's mask at its position in a full-size image.
+
+        The region must have a mask.
+
+        :param image_resolution: The dimensions of the original image.
+        :return: The mask in image coordinates, with zero outside the region.
+        """
+        image_mask = np.zeros(
+            (image_resolution.height, image_resolution.width), dtype=np.uint8
+        )
+        left, top, right, bottom = self.roi.get_corner_points()
+        image_mask[top:bottom, left:right] = self.mask
+        return image_mask
 
 
 @dataclass(kw_only=True)

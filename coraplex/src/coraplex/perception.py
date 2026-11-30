@@ -505,10 +505,11 @@ class RoboKudoPerception(RoboKudoQuerying, PerceptionInterface):
         designator: ObjectDesignator, query: PerceptionQuery
     ) -> bool:
         """
-        Whether a reported designator could be the queried object: always if it has no
-        label, as from a pipeline that only localizes; otherwise if the words of its
-        label, written together, begin with the name of the queried class, as
-        ``salt container box`` does for ``SaltContainer``.
+        Whether a reported designator could be the queried object.
+
+        An unlabeled designator is a candidate. Otherwise its label, without spaces,
+        must begin with the queried class name, as ``salt container box`` does for
+        :class:`~semantic_digital_twin.semantic_annotations.semantic_annotations.SaltContainer`.
 
         :param designator: The designator the pipeline reported.
         :param query: The query it was answering.

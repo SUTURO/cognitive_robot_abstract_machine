@@ -89,9 +89,8 @@ class AnalysisEngine(AnalysisEngineInterface):
     def describe_kind(*, kind: str) -> list[str]:
         """
         :param kind: The kind a query names, such as ``saltcontainer``.
-        :return: The words of the name of the semantic annotation class the kind names,
-            such as ``salt container``, or the kind itself if it names no class; first
-            alone, then followed by each :class:`PackageWord`.
+        :return: The words of the annotation class name, or the kind if no class matches.
+            Each is returned alone and followed by each :class:`PackageWord`.
         """
         named_class = next(
             (
