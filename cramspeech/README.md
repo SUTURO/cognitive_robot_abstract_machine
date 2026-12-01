@@ -227,7 +227,7 @@ for plan in instruction_plans.plans:               # one plan per task of the in
       --reinstall-package llama-cpp-python --no-cache
   ```
 
-## HumanRobotInteraction
+## Human-robot interaction
 
 `human-robot-interaction` lets the robot welcome guests. It greets each guest, learns the guest's name and
 favourite drink, answers, and tells every later guest about the guests who came before:
@@ -247,16 +247,18 @@ human-robot-interaction                       # speaks through the HSR's speech 
 human-robot-interaction --voice loudspeaker   # on a laptop: speaks with Piper
 ```
 
+- Every voice mutes the microphone with `Microphone.mute()` while it speaks, so the robot never
+  hears itself.
 - `--voice robot`, the default, speaks through the HSR's speech engine, like RoboKudo's
   `DetectedObjectsAnnouncer`: a `tmc_voice_msgs/msg/Voice` in English. Where the engine offers
-  the action `/talk_request_action`, each sentence is spoken to its end with the microphone
-  muted. Otherwise it is published on `/talk_request`, and the robot's own voice, whole or in
-  misheard pieces, is recognized in what the microphone hears and never taken for an answer.
-  The message types come from the robot's ROS workspace, so it must be sourced.
+  the action `/talk_request_action`, the microphone is muted until the sentence has been
+  spoken. Otherwise the sentence is published on `/talk_request` and the microphone stays muted
+  for the expected speaking time: `speech_delay` (1 s) plus `seconds_per_word` (0.45 s) per
+  word. The message types come from the robot's ROS workspace, so it must be sourced.
 - `--voice tts-text` publishes plain `std_msgs/String` on `/tts_text`, for a text-to-speech node
-  on a laptop.
-- `--voice loudspeaker` speaks on this computer with `cramspeech.piper.Speaker` and mutes the
-  microphone meanwhile. It needs Piper (see below).
+  on a laptop, muted for the expected speaking time like above.
+- `--voice loudspeaker` speaks on this computer with `cramspeech.piper.Speaker`, muted until the
+  sentence has been played. It needs Piper (see below).
 - The instruct model is downloaded from Hugging Face on first use
   (`Qwen/Qwen2.5-1.5B-Instruct-GGUF`, about 1 GB) into `~/.cache/huggingface/hub`, like the
   Whisper models, so it never lands in the repository. `--introduction-model <file.gguf>` uses

@@ -90,13 +90,30 @@ class RobotSpeechInterface(StrEnum):
 @dataclass(kw_only=True)
 class PublishingVoice(Voice, ABC):
     """
-    Says sentences by publishing them on a topic a text-to-speech node reads; the
-    sentence may still be spoken after :meth:`say` returns.
+    Says sentences by publishing them on a topic a text-to-speech node reads. The node
+    does not tell when it has finished, so the microphone stays muted for as long as
+    saying the sentence is expected to take.
     """
 
     node: Node
     """
     The ROS node the publisher belongs to.
+    """
+
+    microphone: Microphone
+    """
+    The microphone that is muted while a sentence is spoken.
+    """
+
+    speech_delay: float = 1.0
+    """
+    Seconds the text-to-speech node is expected to take before it starts speaking a
+    published sentence.
+    """
+
+    seconds_per_word: float = 0.45
+    """
+    Seconds the text-to-speech node is expected to take to speak one word.
     """
 
     message_queue_depth: int = 10
@@ -150,10 +167,18 @@ class PublishingVoice(Voice, ABC):
             self.message_type, self.topic, self.message_queue_depth
         )
 
+    def speaking_duration(self, *, sentence: str) -> float:
+        """
+        :param sentence: The text to say.
+        :return: Seconds from publishing *sentence* until it is expected to be spoken.
+        """
+        return self.speech_delay + self.seconds_per_word * len(sentence.split())
+
     def say(self, *, sentence: str) -> None:
         """
         Publish *sentence*, after waiting up to :attr:`speech_node_timeout` for the
-        text-to-speech node to subscribe, so the first sentence is not lost.
+        text-to-speech node to subscribe, so the first sentence is not lost; then keep
+        the microphone muted for :meth:`speaking_duration`.
         """
         deadline = time.monotonic() + self.speech_node_timeout
         while (
@@ -165,7 +190,9 @@ class PublishingVoice(Voice, ABC):
                 f"Nobody listens on {self.topic}, so nobody says: {sentence}"
             )
         self.node.get_logger().info(f"Saying: {sentence}")
-        self.publisher.publish(self.message(sentence=sentence))
+        with self.microphone.mute():
+            self.publisher.publish(self.message(sentence=sentence))
+            time.sleep(self.speaking_duration(sentence=sentence))
 
 
 @dataclass(kw_only=True)
@@ -192,12 +219,8 @@ class RobotVoice(PublishingVoice):
     """
     Says sentences in English through the HSR's speech engine. Where the engine offers
     :attr:`RobotSpeechInterface.ACTION`, each sentence is spoken to its end with the
-    microphone muted; otherwise it is published on :attr:`RobotSpeechInterface.TOPIC`.
-    """
-
-    microphone: Microphone
-    """
-    The microphone that is muted while a sentence is spoken.
+    microphone muted; otherwise it is published on :attr:`RobotSpeechInterface.TOPIC`
+    as :meth:`PublishingVoice.say` does.
     """
 
     speech_action_timeout: float = 2.0
@@ -264,7 +287,8 @@ class RobotVoice(PublishingVoice):
             f"Speaking through {RobotSpeechInterface.ACTION} with the microphone muted."
             if offered
             else f"No {RobotSpeechInterface.ACTION}; publishing on "
-            f"{RobotSpeechInterface.TOPIC} and filtering the robot's own voice."
+            f"{RobotSpeechInterface.TOPIC} with the microphone muted for the expected "
+            f"speaking time."
         )
         return offered
 
@@ -602,5 +626,5 @@ class HumanRobotInteractionCommandLine:
             return LoudspeakerVoice(microphone=microphone)
         node = rclpy.create_node(self.node_name, context=context)
         if self.voice_kind is VoiceKind.TEXT_TOPIC:
-            return TextTopicVoice(node=node)
+            return TextTopicVoice(node=node, microphone=microphone)
         return RobotVoice(node=node, microphone=microphone)

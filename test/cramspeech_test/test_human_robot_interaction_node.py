@@ -30,6 +30,7 @@ from typing_extensions import Callable
 
 from .dataset.robot_speech_stand_ins import (
     ExecutorDoingNothing,
+    SleepNotingMutes,
     SpeechEngine,
     TalkRequestAction,
     VoiceMessage,
@@ -51,11 +52,23 @@ def wait_until(condition: Callable[[], bool], timeout: float = 2.0) -> None:
 
 
 # %% Voice
-def test_voice_publishes_each_sentence_on_the_text_to_speech_topic(
-    rclpy_node: Node,
+@pytest.fixture
+def waits_while_muted(monkeypatch: pytest.MonkeyPatch) -> SleepNotingMutes:
+    """
+    Replaces waiting with a stand-in that returns at once and notes the waits made while
+    its microphone is muted, for the duration of a test.
+    """
+    waits = SleepNotingMutes(microphone=Microphone())
+    monkeypatch.setattr(time, "sleep", waits.sleep)
+    return waits
+
+
+def test_text_voice_publishes_and_stays_muted_while_the_sentence_is_spoken(
+    rclpy_node: Node, waits_while_muted: SleepNotingMutes
 ) -> None:
     """
-    The robot's text-to-speech node receives the sentence as the text of one message.
+    The text-to-speech node receives the sentence as one message, and the microphone
+    stays muted for as long as saying it is expected to take.
     """
     received: list[str] = []
     rclpy_node.create_subscription(
@@ -64,16 +77,28 @@ def test_voice_publishes_each_sentence_on_the_text_to_speech_topic(
         lambda message: received.append(message.data),
         10,
     )
-    voice = TextTopicVoice(node=rclpy_node)
+    voice = TextTopicVoice(node=rclpy_node, microphone=waits_while_muted.microphone)
     sentence = "Hmmm... I can't drink cola, but nice to meet you, Anna."
 
     voice.say(sentence=sentence)
     wait_until(lambda: received == [sentence])
 
     assert received == [sentence]
+    assert waits_while_muted.muted_waits == [voice.speaking_duration(sentence=sentence)]
 
 
-# %% Command line
+def test_speaking_takes_longer_for_more_words(rclpy_node: Node) -> None:
+    """
+    The expected speaking time is the speech node's delay and a share for every word.
+    """
+    voice = TextTopicVoice(node=rclpy_node, microphone=Microphone())
+    sentence = "Nice to meet you, Anna."
+
+    duration = voice.speaking_duration(sentence=sentence)
+
+    assert duration == voice.speech_delay + 5 * voice.seconds_per_word
+
+
 @pytest.fixture
 def robots_speech_engine(monkeypatch: pytest.MonkeyPatch) -> SpeechEngine:
     """
@@ -91,7 +116,7 @@ def robots_speech_engine(monkeypatch: pytest.MonkeyPatch) -> SpeechEngine:
 
 
 def test_robot_voice_speaks_to_the_end_with_the_microphone_muted(
-    robots_speech_engine: SpeechEngine,
+    robots_speech_engine: SpeechEngine, waits_while_muted: SleepNotingMutes
 ) -> None:
     """
     Where the speech engine offers its action, the sentence goes to it in English while
@@ -109,18 +134,19 @@ def test_robot_voice_speaks_to_the_end_with_the_microphone_muted(
     assert robots_speech_engine.muted_while_speaking == [True]
     assert microphone.begun_mute_count == microphone.ended_mute_count
     assert robots_speech_engine.published == []
+    assert waits_while_muted.muted_waits == []
 
 
 def test_robot_voice_publishes_where_the_engine_offers_no_action(
-    robots_speech_engine: SpeechEngine,
+    robots_speech_engine: SpeechEngine, waits_while_muted: SleepNotingMutes
 ) -> None:
     """
     Without the speech engine's action, the sentence is published in English on its
-    topic.
+    topic, and the microphone stays muted for as long as saying it is expected to take.
     """
     robots_speech_engine.offers_action = False
     voice = RobotVoice(
-        node=robots_speech_engine.node(), microphone=robots_speech_engine.microphone
+        node=robots_speech_engine.node(), microphone=waits_while_muted.microphone
     )
     sentence = "Hi, I'm Toya, nice to meet you."
 
@@ -130,6 +156,7 @@ def test_robot_voice_publishes_where_the_engine_offers_no_action(
         VoiceMessage(language=VoiceMessage.ENGLISH, sentence=sentence)
     ]
     assert robots_speech_engine.spoken_through_action == []
+    assert waits_while_muted.muted_waits == [voice.speaking_duration(sentence=sentence)]
 
 
 def test_robot_voice_needs_the_robots_message_package(

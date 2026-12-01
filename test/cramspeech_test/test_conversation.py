@@ -1,5 +1,5 @@
 """
-Hearing a person's answer without taking the robot's own voice for it, and listening on
+Saying sentences with the microphone muted, hearing a person's answer, and listening on
 one microphone stream until the room goes quiet.
 """
 
@@ -7,7 +7,7 @@ from __future__ import annotations
 
 import pytest
 import sounddevice
-from cramspeech.conversation import Conversation, LoudspeakerVoice, OwnSpeechFilter
+from cramspeech.conversation import Conversation, LoudspeakerVoice
 from cramspeech.microphone import Microphone, Recording
 from cramspeech.speech_recognizer import SpeechDetector, SpeechRecognizer
 from cramspeech.transcription import Transcript
@@ -28,22 +28,6 @@ from .dataset.stand_ins import (
 
 
 # %% Fixtures
-@pytest.fixture
-def question() -> str:
-    """
-    A question the robot asks a guest.
-    """
-    return "Hi, I'm Toya, nice to meet you. What's your name and what is your favourite drink?"
-
-
-@pytest.fixture
-def own_speech_filter() -> OwnSpeechFilter:
-    """
-    A filter with the default share of the robot's words that marks its own speech.
-    """
-    return OwnSpeechFilter()
-
-
 def conversation_hearing(turns: list[list[str]]) -> Conversation:
     """
     :param turns: Per listening, the text of each utterance heard.
@@ -78,104 +62,6 @@ def test_loudspeaker_voice_mutes_the_microphone_while_speaking(
     assert spoken == sentence.encode()
 
 
-# %% Own speech
-def test_own_sentence_heard_back_leaves_nothing(
-    own_speech_filter: OwnSpeechFilter, question: str
-) -> None:
-    """
-    The robot's sentence, misheard a little, is entirely the robot's own speech.
-    """
-    heard = "Hi I am Toya, nice to meet you. What's your name and what's your favorite drink?"
-
-    assert own_speech_filter.remove_own_speech(heard=heard, spoken=question) == ""
-
-
-def test_answer_after_own_sentence_is_kept(
-    own_speech_filter: OwnSpeechFilter, question: str
-) -> None:
-    """
-    When the guest answered without a pause, only the guest's words remain.
-    """
-    heard = f"{question} I'm Anna and I like iced tea."
-
-    remaining = own_speech_filter.remove_own_speech(heard=heard, spoken=question)
-
-    assert remaining == "I'm Anna and I like iced tea"
-
-
-def test_answer_repeating_words_of_the_question_is_kept(
-    own_speech_filter: OwnSpeechFilter, question: str
-) -> None:
-    """
-    An answer that shares a few words with the question is still the guest's.
-    """
-    heard = "My name is Anna and my favourite drink is cola."
-
-    assert own_speech_filter.remove_own_speech(heard=heard, spoken=question) == heard
-
-
-@pytest.mark.parametrize(
-    "heard",
-    [
-        "Hi, I am Toya, nice to meet you.",
-        "What's your name and what is your favorite drink?",
-        "Once your name, and what is your favorite drink?",
-        "favorite dream",
-    ],
-)
-def test_misheard_piece_of_own_sentence_leaves_nothing(
-    own_speech_filter: OwnSpeechFilter, question: str, heard: str
-) -> None:
-    """
-    The microphone may hear the robot's sentence split at a pause and partly misheard;
-    each piece is still the robot's own speech.
-    """
-    assert own_speech_filter.remove_own_speech(heard=heard, spoken=question) == ""
-
-
-@pytest.mark.parametrize(
-    "heard",
-    ["My name is Anna.", "Anna, cola.", "Cola.", "I'm Ben and my favourite is milk."],
-)
-def test_short_answer_is_kept(
-    own_speech_filter: OwnSpeechFilter, question: str, heard: str
-) -> None:
-    """
-    A short answer is the guest's, even when it shares a word with the question.
-    """
-    assert own_speech_filter.remove_own_speech(heard=heard, spoken=question) == heard
-
-
-def test_answer_after_misheard_own_sentence_is_kept(
-    own_speech_filter: OwnSpeechFilter, question: str
-) -> None:
-    """
-    The robot's sentence misheard is still recognized in front of the guest's answer.
-    """
-    heard = (
-        "Hi I am Toya, nice to meet you, what's your name and what is your favorite "
-        "drink? I'm Anna and I like iced tea."
-    )
-
-    remaining = own_speech_filter.remove_own_speech(heard=heard, spoken=question)
-
-    assert remaining == "I'm Anna and I like iced tea"
-
-
-def test_answer_is_heard_after_pieces_of_own_voice(question: str) -> None:
-    """
-    Pieces of the robot's voice heard first are skipped, and the guest's answer after
-    them is returned.
-    """
-    answer = "I'm Anna and I like iced tea."
-    conversation = conversation_hearing(
-        turns=[["Hi, I am Toya, nice to meet you.", "favorite dream", answer]]
-    )
-    conversation.say(sentences=[question])
-
-    assert conversation.hear_answer(timeout=5.0) == answer
-
-
 # %% Conversation
 def test_saying_several_sentences_speaks_them_as_one_text() -> None:
     """
@@ -189,23 +75,21 @@ def test_saying_several_sentences_speaks_them_as_one_text() -> None:
     assert conversation.voice.sentences == [" ".join(sentences)]
 
 
-def test_answer_skips_the_robots_own_voice(question: str) -> None:
+def test_first_sentence_with_words_is_the_answer() -> None:
     """
-    The robot's question picked up by the microphone is not taken for the answer.
+    The robot is muted while it speaks, so the first sentence heard is the guest's.
     """
     answer = "I'm Anna and I like iced tea."
-    conversation = conversation_hearing(turns=[[question, answer]])
-    conversation.say(sentences=[question])
+    conversation = conversation_hearing(turns=[[answer, "Thank you."]])
 
     assert conversation.hear_answer(timeout=5.0) == answer
 
 
-def test_no_answer_until_quiet_is_none(question: str) -> None:
+def test_no_answer_until_quiet_is_none() -> None:
     """
-    Hearing only the robot's own voice and then silence means nobody answered.
+    Silence until the timeout means nobody answered.
     """
-    conversation = conversation_hearing(turns=[[question]])
-    conversation.say(sentences=[question])
+    conversation = conversation_hearing(turns=[[]])
 
     assert conversation.hear_answer(timeout=5.0) is None
 
