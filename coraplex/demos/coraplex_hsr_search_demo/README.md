@@ -115,6 +115,10 @@ together as it needs. The robot stands there 0.1 m further from the furniture th
 (`free_floor_clearance` of `MoveAndPickUpAction.from_graspable_by_closest_grasps`), so its arm
 reaches over the edge of the counter top instead of getting stuck below it.
 
+While it searches, the robot keeps 0.25 m further from the furniture than its radius, on its
+way and where it stands (`search_obstacle_clearance`, given to `SearchRoomAction` as
+`obstacle_clearance`).
+
 To search for another object or room, call `main(object_name="cereal", room_name="living room")`:
 the HSR searches the desk, the sofa and the coffee table, the nearest first, and finds the corn
 flakes on the desk. The search looks with, and RoboKudo sees through, the Asus Xtion on top of

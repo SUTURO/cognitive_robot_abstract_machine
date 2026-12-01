@@ -1936,6 +1936,32 @@ def test_a_room_search_looks_through_the_camera_it_is_given(
     assert {look.look_at.camera for look in looks} == {xtion}
 
 
+def test_a_room_search_keeps_its_obstacle_clearance_in_every_surface_search(
+    hsr_in_the_living_room: HSRB,
+) -> None:
+    """
+    Both passes over every surface keep the room search's distance to obstacles, so the
+    base keeps it on the way to and while standing at each surface.
+    """
+    robot = hsr_in_the_living_room
+    world = robot._world
+    search = SearchRoomAction(
+        object_type=Milk,
+        room=world.get_semantic_annotation_by_name("living_room"),
+        obstacle_clearance=0.25,
+    )
+
+    expand(search, robot_extensions(robot))
+
+    surface_searches = [
+        *search.search_of_surface.values(),
+        *search.search_from_another_direction_of_surface.values(),
+    ]
+    assert {
+        surface_search.obstacle_clearance for surface_search in surface_searches
+    } == {search.obstacle_clearance}
+
+
 def test_a_surface_search_uses_its_camera_for_detection(
     hsr_in_the_living_room: HSRB,
 ) -> None:

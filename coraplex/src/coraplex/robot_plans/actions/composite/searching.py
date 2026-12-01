@@ -493,6 +493,12 @@ class SearchRoomAction(SequentialAction, HasCameraParameter):
     The room searched.
     """
 
+    obstacle_clearance: float = PathPlanningNavigateAction.obstacle_clearance
+    """
+    How much further than its radius the base keeps away from obstacles on its way to
+    and where it stands at each surface, in meters.
+    """
+
     search_of_surface: dict[HasSupportingSurface, SearchSurfaceAction] = field(
         init=False, default_factory=dict
     )
@@ -537,6 +543,7 @@ class SearchRoomAction(SequentialAction, HasCameraParameter):
                 surface=surface,
                 floors=[self.room.floor],
                 camera=self.camera,
+                obstacle_clearance=self.obstacle_clearance,
             )
             for surface in surfaces
         }
@@ -546,6 +553,7 @@ class SearchRoomAction(SequentialAction, HasCameraParameter):
                 surface=surface,
                 floors=[self.room.floor],
                 camera=self.camera,
+                obstacle_clearance=self.obstacle_clearance,
                 earlier_action=self.search_of_surface[surface],
             )
             for surface in reversed(surfaces)
