@@ -8,20 +8,21 @@ from __future__ import annotations
 from pathlib import Path
 
 import pytest
-from cramspeech.conversation import Conversation
-from cramspeech.exceptions import GuestNotUnderstood
 from cramspeech.inference.introduction_model import GuestDetail, IntroductionModel
-from cramspeech.human_robot_interaction import (
-    Guest,
-    HumanRobotInteraction,
-    InteractionSentence,
-)
 
 from .dataset.conversation_stand_ins import (
     RecognizerHearingScriptedTurns,
     VoiceWritingDownSentences,
 )
+from .dataset.demo_modules import HumanRobotInteractionDemoModule
 from .dataset.language_model_stand_ins import LanguageModelWritingTextsInTurn
+
+demo = HumanRobotInteractionDemoModule.DEMO.load()
+Conversation = demo.Conversation
+Guest = demo.Guest
+GuestNotUnderstood = demo.GuestNotUnderstood
+HumanRobotInteraction = demo.HumanRobotInteraction
+InteractionSentence = demo.InteractionSentence
 
 
 # %% Fixtures

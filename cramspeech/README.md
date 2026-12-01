@@ -227,53 +227,17 @@ for plan in instruction_plans.plans:               # one plan per task of the in
       --reinstall-package llama-cpp-python --no-cache
   ```
 
-## Human-robot interaction
+## Introductions
 
-`human-robot-interaction` lets the robot welcome guests. It greets each guest, learns the guest's name and
-favourite drink, answers, and tells every later guest about the guests who came before:
+`cramspeech.inference.introduction_model.IntroductionModel` reads a guest's name and favourite
+drink from an answer. It downloads its model from Hugging Face on first use
+(`Qwen/Qwen2.5-1.5B-Instruct-GGUF`, about 1 GB) into `~/.cache/huggingface/hub`, so it never
+lands in the repository. It knows the drinks in
+[`known_drinks.csv`](src/cramspeech/inference/resources/known_drinks.csv) and writes them as
+spelled there, and it accepts any other drink too.
 
-> **Toya:** Hi, I'm Toya, nice to meet you. What's your name and what is your favourite drink?\
-> **Guest:** I'm Anna and I really like ice tea.\
-> **Toya:** Hmmm... I can't drink iced tea, but nice to meet you, Anna. I will wait here for the next guest.\
-> **Second guest:** Hello!\
-> **Toya:** Hi, I'm Toya, … \
-> **Second guest:** Ben, and I love milk.\
-> **Toya:** Hmmm... I can't drink milk, but nice to meet you, Ben. Ben, this is Anna. Their favourite drink is iced tea.
-
-```bash
-source /opt/ros/jazzy/setup.bash
-source ~/hsr_core/install/setup.bash          # on the robot's computer: the HSR's message types
-human-robot-interaction                       # speaks through the HSR's speech engine
-human-robot-interaction --voice loudspeaker   # on a laptop: speaks with Piper
-```
-
-- Every voice mutes the microphone with `Microphone.mute()` while it speaks, so the robot never
-  hears itself.
-- `--voice robot`, the default, speaks through the HSR's speech engine, like RoboKudo's
-  `DetectedObjectsAnnouncer`: a `tmc_voice_msgs/msg/Voice` in English. Where the engine offers
-  the action `/talk_request_action`, the microphone is muted until the sentence has been
-  spoken. Otherwise the sentence is published on `/talk_request` and the microphone stays muted
-  for the expected speaking time: `speech_delay` (1 s) plus `seconds_per_word` (0.45 s) per
-  word. The message types come from the robot's ROS workspace, so it must be sourced.
-- `--voice tts-text` publishes plain `std_msgs/String` on `/tts_text`, for a text-to-speech node
-  on a laptop, muted for the expected speaking time like above.
-- `--voice loudspeaker` speaks on this computer with `cramspeech.piper.Speaker`, muted until the
-  sentence has been played. It needs Piper (see below).
-- The instruct model is downloaded from Hugging Face on first use
-  (`Qwen/Qwen2.5-1.5B-Instruct-GGUF`, about 1 GB) into `~/.cache/huggingface/hub`, like the
-  Whisper models, so it never lands in the repository. `--introduction-model <file.gguf>` uses
-  another GGUF file instead.
-- A general instruct model in the chat format of Qwen reads the name and drink from the answer.
-  It knows the drinks in
-  [`known_drinks.csv`](src/cramspeech/inference/resources/known_drinks.csv) and writes them as
-  spelled there; it also accepts any other drink, such as an espresso martini. Whisper gets no
-  hotwords, so it hears any drink freely. Edit the file to change the known drinks.
-- When the guest left out the name or the drink, the robot asks for only that. After
-  `question_count` questions without an answer it raises `GuestNotUnderstood`.
-- After a guest, the robot waits until somebody speaks before greeting the next guest.
-- Further options: `--guest-count` (default 2), `--device`, `--device-sample-rate`,
-  `--list-devices`, `--model-size`, `--compute-type` and `--language`; `human-robot-interaction --help`
-  lists them.
+The [human-robot interaction demo](demo/human_robot_interaction/README.md) uses it: Toya
+welcomes guests and introduces them to each other, speaking through the robot over ROS.
 
 ## Testing on a laptop
 
@@ -319,7 +283,5 @@ CRAM_ORM_BUILD=never python -m pytest test/cramspeech_test --confcutdir=test/cra
 | `SampleRateMismatch` | a recording reaches a model at a sample rate the model does not take |
 | `AlreadyListening` | a `BackgroundListener` that already listens is entered again |
 | `PiperNotInstalled` | `Speaker.say` finds no `piper` program on the `PATH` |
-| `RobotVoiceMessagesUnavailable` | the robot is to speak through the HSR's speech engine, but the robot's ROS workspace is not sourced |
-| `GuestNotUnderstood` | a guest has not told their name and favourite drink after every question the robot may ask |
 
 They all live in `cramspeech.exceptions`.

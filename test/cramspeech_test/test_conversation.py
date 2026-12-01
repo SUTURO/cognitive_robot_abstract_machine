@@ -7,7 +7,6 @@ from __future__ import annotations
 
 import pytest
 import sounddevice
-from cramspeech.conversation import Conversation, LoudspeakerVoice
 from cramspeech.microphone import Microphone, Recording
 from cramspeech.speech_recognizer import SpeechDetector, SpeechRecognizer
 from cramspeech.transcription import Transcript
@@ -15,9 +14,11 @@ from typing_extensions import Callable
 
 from .dataset.conversation_stand_ins import (
     LoudspeakerNotingMutes,
+    is_muted,
     RecognizerHearingScriptedTurns,
     VoiceWritingDownSentences,
 )
+from .dataset.demo_modules import HumanRobotInteractionDemoModule
 from .dataset.non_speech import NonSpeechRecording, NonSpeechSound, SoundSequence
 from .dataset.stand_ins import (
     ModelReturningSegments,
@@ -25,6 +26,11 @@ from .dataset.stand_ins import (
     ReplayingInputDevice,
     VoiceRepositoryServingTestFiles,
 )
+
+
+demo = HumanRobotInteractionDemoModule.DEMO.load()
+Conversation = demo.Conversation
+LoudspeakerVoice = demo.LoudspeakerVoice
 
 
 # %% Fixtures
@@ -58,7 +64,7 @@ def test_loudspeaker_voice_mutes_the_microphone_while_speaking(
 
     [(_, spoken)] = piper_program.calls
     assert loudspeaker.muted_while_playing == [True]
-    assert microphone.begun_mute_count == microphone.ended_mute_count
+    assert not is_muted(microphone)
     assert spoken == sentence.encode()
 
 

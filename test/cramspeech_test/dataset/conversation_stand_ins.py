@@ -9,19 +9,36 @@ from __future__ import annotations
 from dataclasses import dataclass, field
 
 import numpy as np
-from cramspeech.conversation import Voice
 from cramspeech.microphone import Microphone
 from krrood.patterns.called_positionally import called_positionally
 from cramspeech.speech_recognizer import SpeechRecognizer
 from cramspeech.transcription import Transcript, WhisperTranscriber
 from typing_extensions import Iterator
 
+from .demo_modules import HumanRobotInteractionDemoModule
+
+demo = HumanRobotInteractionDemoModule.DEMO.load()
+
+
+# %% Mute
+def is_muted(microphone: Microphone) -> bool:
+    """
+    :param microphone: The microphone to look at.
+    :return: Whether a :meth:`Microphone.mute` of *microphone* is running.
+    """
+    return microphone.begun_mute_count > microphone.ended_mute_count
+
 
 # %% Voice
 @dataclass(kw_only=True)
-class VoiceWritingDownSentences(Voice):
+class VoiceWritingDownSentences(demo.Voice):
     """
     Keeps every sentence instead of saying it.
+    """
+
+    microphone: Microphone = field(default_factory=Microphone)
+    """
+    Never muted, since nothing is said.
     """
 
     sentences: list[str] = field(default_factory=list)
@@ -95,9 +112,7 @@ class LoudspeakerNotingMutes:
         """
         Note whether :attr:`microphone` is muted instead of playing *data*.
         """
-        self.muted_while_playing.append(
-            self.microphone.begun_mute_count > self.microphone.ended_mute_count
-        )
+        self.muted_while_playing.append(is_muted(self.microphone))
 
     def wait(self) -> None:
         """

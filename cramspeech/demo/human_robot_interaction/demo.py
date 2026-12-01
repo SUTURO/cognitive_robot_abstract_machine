@@ -1,7 +1,7 @@
 """
-The ``human-robot-interaction`` command, with which the robot welcomes guests, speaking through the
-HSR's speech engine, a text-to-speech node reading plain text, or this computer's
-loudspeaker. This module needs a sourced ROS installation.
+Toya welcomes guests: it greets each guest, learns the guest's name and favourite drink,
+and introduces the guests who came before. Run this file, for example with PyCharm's Run
+button; see the README next to it for what it needs.
 """
 
 from __future__ import annotations
@@ -12,13 +12,16 @@ import signal
 import sys
 import time
 from abc import ABC, abstractmethod
+from contextlib import closing
 from dataclasses import dataclass, field
-from functools import cached_property
 from enum import StrEnum
+from functools import cached_property
+from math import inf
 from pathlib import Path
 from types import FrameType
 
 import rclpy
+from krrood.exceptions import DataclassException
 from krrood.patterns.called_positionally import called_positionally
 from krrood.patterns.classproperty import classproperty
 from rclpy.action import ActionClient
@@ -30,14 +33,14 @@ from rosidl_runtime_py.utilities import get_action, get_message
 from std_msgs.msg import String
 from typing_extensions import Any
 
-from cramspeech.conversation import Conversation, LoudspeakerVoice, Voice
-from cramspeech.exceptions import RobotVoiceMessagesUnavailable
 from cramspeech.inference.introduction_model import (
     DefaultIntroductionModel,
+    GuestDetail,
+    GuestIntroduction,
     IntroductionModel,
 )
 from cramspeech.microphone import InputDevice, Microphone
-from cramspeech.human_robot_interaction import HumanRobotInteraction
+from cramspeech.piper import Speaker
 from cramspeech.speech_recognizer import SpeechRecognizer
 from cramspeech.transcription import (
     WhisperComputeType,
@@ -45,6 +48,97 @@ from cramspeech.transcription import (
     WhisperModelSize,
     WhisperTranscriber,
 )
+
+
+# %% Voices
+@dataclass(kw_only=True)
+class Voice(ABC):
+    """
+    Says sentences out loud, keeping the microphone muted while it speaks so the robot
+    never hears itself.
+    """
+
+    microphone: Microphone
+    """
+    The microphone that is muted while a sentence is spoken.
+    """
+
+    @abstractmethod
+    def say(self, *, sentence: str) -> None:
+        """
+        Say *sentence* and return once it has been spoken, the microphone muted
+        meanwhile.
+
+        :param sentence: The text to say.
+        """
+
+
+@dataclass(kw_only=True)
+class LoudspeakerVoice(Voice):
+    """
+    Says sentences on this computer's loudspeaker with a Piper voice, the microphone
+    muted meanwhile so the robot never hears itself.
+    """
+
+    speaker: Speaker = field(default_factory=Speaker)
+    """
+    Speaks the sentences.
+    """
+
+    def say(self, *, sentence: str) -> None:
+        """
+        Say *sentence* and return once it has been played.
+
+        :raises PiperNotInstalled: When no ``piper`` program is on the ``PATH``.
+        """
+        with self.microphone.mute():
+            self.speaker.say(text=sentence)
+
+
+# %% Conversation
+@dataclass(kw_only=True)
+class Conversation:
+    """
+    A spoken exchange in turns: the robot says something, then hears the answer.
+    """
+
+    voice: Voice
+    """
+    Says the robot's sentences.
+    """
+
+    recognizer: SpeechRecognizer
+    """
+    Hears and transcribes what is said.
+    """
+
+    def say(self, *, sentences: list[str]) -> None:
+        """
+        Say *sentences* as one text, so they are spoken in order without a break.
+
+        :param sentences: The sentences to say, in order.
+        """
+        self.voice.say(sentence=" ".join(sentences))
+
+    def hear_answer(self, *, timeout: float) -> str | None:
+        """
+        Listen for what somebody says.
+
+        The robot's voice mutes the microphone while it speaks, so what is heard is
+        somebody else.
+
+        :param timeout: Seconds of audio without speech starting after which nobody
+            answered.
+        :return: The words of the first utterance that holds any, ``None`` when nobody
+            answered.
+        :raises MicrophoneStopped: When the microphone stops delivering audio.
+        """
+        transcripts = self.recognizer.hear_utterances_until_quiet(timeout=timeout)
+        with closing(transcripts):
+            for transcript in transcripts:
+                if transcript.text:
+                    return transcript.text
+        return None
 
 
 # %% Speech interfaces
@@ -86,7 +180,7 @@ class RobotSpeechInterface(StrEnum):
     """
 
 
-# %% Voices
+# %% Robot voices
 @dataclass(kw_only=True)
 class PublishingVoice(Voice, ABC):
     """
@@ -98,11 +192,6 @@ class PublishingVoice(Voice, ABC):
     node: Node
     """
     The ROS node the publisher belongs to.
-    """
-
-    microphone: Microphone
-    """
-    The microphone that is muted while a sentence is spoken.
     """
 
     speech_delay: float = 1.0
@@ -176,9 +265,19 @@ class PublishingVoice(Voice, ABC):
 
     def say(self, *, sentence: str) -> None:
         """
+        Say *sentence* with the microphone muted until it is expected to be spoken.
+        """
+        self.node.get_logger().info(f"Saying: {sentence}")
+        with self.microphone.mute():
+            self.speak(sentence=sentence)
+
+    def speak(self, *, sentence: str) -> None:
+        """
         Publish *sentence*, after waiting up to :attr:`speech_node_timeout` for the
-        text-to-speech node to subscribe, so the first sentence is not lost; then keep
-        the microphone muted for :meth:`speaking_duration`.
+        text-to-speech node to subscribe, so the first sentence is not lost; then wait
+        :meth:`speaking_duration`.
+
+        :param sentence: The text to say.
         """
         deadline = time.monotonic() + self.speech_node_timeout
         while (
@@ -189,10 +288,8 @@ class PublishingVoice(Voice, ABC):
             self.node.get_logger().warning(
                 f"Nobody listens on {self.topic}, so nobody says: {sentence}"
             )
-        self.node.get_logger().info(f"Saying: {sentence}")
-        with self.microphone.mute():
-            self.publisher.publish(self.message(sentence=sentence))
-            time.sleep(self.speaking_duration(sentence=sentence))
+        self.publisher.publish(self.message(sentence=sentence))
+        time.sleep(self.speaking_duration(sentence=sentence))
 
 
 @dataclass(kw_only=True)
@@ -298,27 +395,285 @@ class RobotVoice(PublishingVoice):
         message.sentence = sentence
         return message
 
-    def say(self, *, sentence: str) -> None:
+    def speak(self, *, sentence: str) -> None:
         """
-        Speak *sentence* to its end with the microphone muted where the speech engine
-        offers its action, otherwise as :meth:`PublishingVoice.say` does.
+        Speak *sentence* to its end where the speech engine offers its action, otherwise
+        as :meth:`PublishingVoice.speak` does.
         """
         if not self.speaks_to_the_end:
-            super().say(sentence=sentence)
+            super().speak(sentence=sentence)
             return
-        self.node.get_logger().info(f"Saying: {sentence}")
-        with self.microphone.mute():
-            sending = self.speech_action.send_goal_async(
-                self.action_type.Goal(data=self.message(sentence=sentence))
+        sending = self.speech_action.send_goal_async(
+            self.action_type.Goal(data=self.message(sentence=sentence))
+        )
+        self.executor.spin_until_future_complete(sending)
+        goal = sending.result()
+        if not goal.accepted:
+            self.node.get_logger().warning(f"The speech engine refused: {sentence}")
+            return
+        self.executor.spin_until_future_complete(goal.get_result_async())
+
+
+# %% Guests
+@dataclass(kw_only=True)
+class Guest:
+    """
+    A guest the robot has met.
+    """
+
+    name: str
+    """
+    The name the guest told the robot.
+    """
+
+    favourite_drink: str
+    """
+    The drink the guest likes most.
+    """
+
+
+# %% Sentences
+class InteractionSentence(StrEnum):
+    """
+    What the robot says, with format fields for what it fills in.
+    """
+
+    GREETING = (
+        "Hi, I'm {robot_name}, nice to meet you. What's your name and what is your "
+        "favourite drink?"
+    )
+    """
+    The first question to a new guest.
+    """
+
+    NOTHING_UNDERSTOOD = (
+        "Sorry, I did not understand you. Could you tell me your name and your "
+        "favourite drink, please?"
+    )
+    """
+    Asked when the guest has told the robot neither detail yet.
+    """
+
+    NAME_MISSING = (
+        "Sorry, I did not catch your name. Could you tell me your name, please?"
+    )
+    """
+    Asked when the guest has not told the robot their name yet.
+    """
+
+    FAVOURITE_DRINK_MISSING = (
+        "Sorry, I did not catch your favourite drink. What do you like to drink?"
+    )
+    """
+    Asked when the guest has told their name but not their favourite drink.
+    """
+
+    REPLY = "Hmmm... I can't drink {favourite_drink}, but nice to meet you, {name}."
+    """
+    The answer once the robot knows the guest's name and favourite drink.
+    """
+
+    EARLIER_GUEST_INTRODUCTION = (
+        "{new_guest_name}, this is {earlier_guest_name}. Their favourite drink is "
+        "{favourite_drink}."
+    )
+    """
+    Tells a new guest about a guest who came before.
+    """
+
+    WAITING_FOR_NEXT_GUEST = "I will wait here for the next guest."
+    """
+    Said after a guest was met while more guests are expected.
+    """
+
+
+# %% Errors
+@dataclass(kw_only=True)
+class GuestNotUnderstood(DataclassException):
+    """
+    Raised when a guest has still not told the robot all it asks for after every
+    question it may ask.
+    """
+
+    missing_details: list[GuestDetail]
+    """
+    What the guest has not told the robot.
+    """
+
+    question_count: int
+    """
+    How many questions the robot asked the guest.
+    """
+
+    def error_message(self) -> str:
+        details = ", ".join(
+            detail.name.lower().replace("_", " ") for detail in self.missing_details
+        )
+        return (
+            f"After {self.question_count} questions the guest's {details} is still "
+            f"unknown."
+        )
+
+    def suggest_correction(self) -> str:
+        return (
+            "Check that the guest speaks into the microphone, or allow more questions "
+            "or a longer answer timeout."
+        )
+
+
+@dataclass(kw_only=True)
+class RobotVoiceMessagesUnavailable(DataclassException):
+    """
+    Raised when the message package of the robot's speech engine cannot be found.
+    """
+
+    message_type: str
+    """
+    The message type the robot's speech engine reads its sentences in.
+    """
+
+    def error_message(self) -> str:
+        return (
+            f"Speaking through the robot's voice needs the message type "
+            f"{self.message_type}."
+        )
+
+    def suggest_correction(self) -> str:
+        return (
+            "Source the robot's ROS workspace, e.g. ~/hsr_core/install/setup.bash, or "
+            "choose another voice."
+        )
+
+
+# %% Human-robot interaction
+@dataclass(kw_only=True)
+class HumanRobotInteraction:
+    """
+    Greets guests one after another and remembers each guest's name and favourite
+    drink, to tell every later guest about them.
+    """
+
+    conversation: Conversation
+    """
+    How the robot talks with the guests.
+    """
+
+    introduction_model: IntroductionModel
+    """
+    Reads the name and favourite drink from a guest's answer.
+    """
+
+    robot_name: str = "Toya"
+    """
+    The name the robot introduces itself with.
+    """
+
+    guest_count: int = 2
+    """
+    How many guests the robot welcomes before it stops.
+    """
+
+    question_count: int = 4
+    """
+    The most questions the robot asks one guest, the greeting included.
+    """
+
+    answer_timeout: float = 15.0
+    """
+    Seconds the robot waits for a guest to start answering a question.
+    """
+
+    guests: list[Guest] = field(default_factory=list)
+    """
+    The guests met so far, in order of arrival.
+    """
+
+    def welcome_guests(self) -> None:
+        """
+        Meet :attr:`guest_count` guests: greet each, tell each about the guests who came
+        before, and wait for the next guest to say something before greeting them.
+
+        :raises GuestNotUnderstood: When a guest does not tell their name and favourite
+            drink within :attr:`question_count` questions.
+        :raises MicrophoneStopped: When the microphone stops delivering audio.
+        """
+        for _ in range(self.guest_count):
+            if self.guests:
+                self.conversation.hear_answer(timeout=inf)
+            guest = self.meet_guest()
+            self.conversation.say(sentences=self.welcome_sentences(new_guest=guest))
+            self.guests.append(guest)
+
+    def meet_guest(self) -> Guest:
+        """
+        Greet a guest and ask until the guest has told their name and favourite drink.
+
+        :return: The guest with the name and favourite drink they told.
+        :raises GuestNotUnderstood: When the guest has not told both within
+            :attr:`question_count` questions.
+        :raises MicrophoneStopped: When the microphone stops delivering audio.
+        """
+        introduction = GuestIntroduction(name=None, favourite_drink=None)
+        question = InteractionSentence.GREETING.format(robot_name=self.robot_name)
+        for _ in range(self.question_count):
+            self.conversation.say(sentences=[question])
+            answer = self.conversation.hear_answer(timeout=self.answer_timeout)
+            if answer is not None:
+                introduction = introduction.merge(
+                    later_introduction=self.introduction_model.read_introduction(
+                        question=question, answer=answer, robot_name=self.robot_name
+                    )
+                )
+            if not introduction.missing_details:
+                return Guest(
+                    name=introduction.name, favourite_drink=introduction.favourite_drink
+                )
+            question = self.follow_up_question(introduction=introduction)
+        raise GuestNotUnderstood(
+            missing_details=introduction.missing_details,
+            question_count=self.question_count,
+        )
+
+    def follow_up_question(
+        self, *, introduction: GuestIntroduction
+    ) -> InteractionSentence:
+        """
+        :param introduction: What the guest has told so far, with a detail missing.
+        :return: The question for what the guest has not told yet, the name first.
+        """
+        missing_details = introduction.missing_details
+        if len(missing_details) == len(GuestDetail):
+            return InteractionSentence.NOTHING_UNDERSTOOD
+        if GuestDetail.NAME in missing_details:
+            return InteractionSentence.NAME_MISSING
+        return InteractionSentence.FAVOURITE_DRINK_MISSING
+
+    def welcome_sentences(self, *, new_guest: Guest) -> list[str]:
+        """
+        :param new_guest: The guest who just told their name and favourite drink, not
+            yet in :attr:`guests`.
+        :return: The reply to *new_guest*, one introduction per guest met before in
+            order of arrival, and, while more guests are expected, that the robot waits.
+        """
+        sentences = [
+            InteractionSentence.REPLY.format(
+                favourite_drink=new_guest.favourite_drink, name=new_guest.name
             )
-            self.executor.spin_until_future_complete(sending)
-            goal = sending.result()
-            if not goal.accepted:
-                self.node.get_logger().warning(f"The speech engine refused: {sentence}")
-                return
-            self.executor.spin_until_future_complete(goal.get_result_async())
+        ]
+        sentences.extend(
+            InteractionSentence.EARLIER_GUEST_INTRODUCTION.format(
+                new_guest_name=new_guest.name,
+                earlier_guest_name=earlier_guest.name,
+                favourite_drink=earlier_guest.favourite_drink,
+            )
+            for earlier_guest in self.guests
+        )
+        if len(self.guests) + 1 < self.guest_count:
+            sentences.append(InteractionSentence.WAITING_FOR_NEXT_GUEST)
+        return sentences
 
 
+# %% Voice choice
 class VoiceKind(StrEnum):
     """
     Where the robot's sentences are spoken.
@@ -343,32 +698,32 @@ class VoiceKind(StrEnum):
 # %% Command line
 class InteractionOption(StrEnum):
     """
-    The options of ``human-robot-interaction``.
+    The options of the demo.
     """
 
     INTRODUCTION_MODEL = "--introduction-model"
     """
-    Sets :attr:`HumanRobotInteractionCommandLine.introduction_model_path`.
+    Sets :attr:`HumanRobotInteractionDemo.introduction_model_path`.
     """
 
     VOICE = "--voice"
     """
-    Sets :attr:`HumanRobotInteractionCommandLine.voice_kind`.
+    Sets :attr:`HumanRobotInteractionDemo.voice_kind`.
     """
 
     GUEST_COUNT = "--guest-count"
     """
-    Sets :attr:`HumanRobotInteractionCommandLine.guest_count`.
+    Sets :attr:`HumanRobotInteractionDemo.guest_count`.
     """
 
     DEVICE = "--device"
     """
-    Sets :attr:`HumanRobotInteractionCommandLine.device`.
+    Sets :attr:`HumanRobotInteractionDemo.device`.
     """
 
     DEVICE_SAMPLE_RATE = "--device-sample-rate"
     """
-    Sets :attr:`HumanRobotInteractionCommandLine.device_sample_rate`.
+    Sets :attr:`HumanRobotInteractionDemo.device_sample_rate`.
     """
 
     LIST_DEVICES = "--list-devices"
@@ -378,24 +733,24 @@ class InteractionOption(StrEnum):
 
     MODEL_SIZE = "--model-size"
     """
-    Sets :attr:`HumanRobotInteractionCommandLine.model_size`.
+    Sets :attr:`HumanRobotInteractionDemo.model_size`.
     """
 
     COMPUTE_TYPE = "--compute-type"
     """
-    Sets :attr:`HumanRobotInteractionCommandLine.compute_type`.
+    Sets :attr:`HumanRobotInteractionDemo.compute_type`.
     """
 
     LANGUAGE = "--language"
     """
-    Sets :attr:`HumanRobotInteractionCommandLine.language`.
+    Sets :attr:`HumanRobotInteractionDemo.language`.
     """
 
 
 @dataclass(kw_only=True)
-class HumanRobotInteractionCommandLine:
+class HumanRobotInteractionDemo:
     """
-    The settings of a human-robot interaction started from the command line.
+    The settings of the demo, from the command line or the defaults.
     """
 
     introduction_model_path: Path | None = None
@@ -454,20 +809,6 @@ class HumanRobotInteractionCommandLine:
         return 128
 
     @classmethod
-    def run(cls) -> None:
-        """
-        Read the settings from the command line and welcome the guests, until all are
-        welcomed or the process is stopped by Ctrl+C or SIGTERM.
-
-        Stopping releases the microphone and shuts down ROS.
-        """
-        settings = cls.from_arguments(arguments=sys.argv[1:])
-        for stop_signal in (signal.SIGINT, signal.SIGTERM):
-            signal.signal(stop_signal, cls.stop)
-        with Context() as context:
-            settings.human_robot_interaction(context=context).welcome_guests()
-
-    @classmethod
     @called_positionally
     def stop(cls, signal_number: int, frame: FrameType | None) -> None:
         """
@@ -480,22 +821,18 @@ class HumanRobotInteractionCommandLine:
         sys.exit(cls.signal_exit_status_base + signal_number)
 
     @classmethod
-    def from_arguments(
-        cls, *, arguments: list[str]
-    ) -> HumanRobotInteractionCommandLine:
+    def from_arguments(cls, *, arguments: list[str]) -> HumanRobotInteractionDemo:
         """
         Read the settings, or print the input devices and exit when they were asked
-        for, whatever else the command line holds.
+        for.
 
         :param arguments: The command line after the program name.
         :return: The settings the options set, the defaults for the others.
         """
-        device_listing = argparse.ArgumentParser(add_help=False)
-        device_listing.add_argument(InteractionOption.LIST_DEVICES, action="store_true")
-        if device_listing.parse_known_args(arguments)[0].list_devices:
+        options = cls.argument_parser().parse_args(arguments)
+        if options.list_devices:
             print("\n".join(str(device) for device in InputDevice.list_available()))
             sys.exit(0)
-        options = cls.argument_parser().parse_args(arguments)
         device = options.device
         return cls(
             introduction_model_path=options.introduction_model,
@@ -511,8 +848,8 @@ class HumanRobotInteractionCommandLine:
     @classmethod
     def argument_parser(cls) -> argparse.ArgumentParser:
         """
-        :return: The parser of every option of ``human-robot-interaction``, its defaults those of
-            this class.
+        :return: The parser of every option of the demo, its defaults those of this
+            class.
         """
         defaults = cls()
         parser = argparse.ArgumentParser(
@@ -628,3 +965,21 @@ class HumanRobotInteractionCommandLine:
         if self.voice_kind is VoiceKind.TEXT_TOPIC:
             return TextTopicVoice(node=node, microphone=microphone)
         return RobotVoice(node=node, microphone=microphone)
+
+
+# %% Running the demo
+def main() -> None:
+    """
+    Welcome the guests with the settings of the command line, until all are welcomed or
+    the process is stopped by Ctrl+C or SIGTERM, which releases the microphone and shuts
+    down ROS.
+    """
+    settings = HumanRobotInteractionDemo.from_arguments(arguments=sys.argv[1:])
+    for stop_signal in (signal.SIGINT, signal.SIGTERM):
+        signal.signal(stop_signal, HumanRobotInteractionDemo.stop)
+    with Context() as context:
+        settings.human_robot_interaction(context=context).welcome_guests()
+
+
+if __name__ == "__main__":
+    main()

@@ -14,6 +14,8 @@ from krrood.patterns.called_positionally import called_positionally
 from rclpy.task import Future
 from typing_extensions import Any
 
+from .conversation_stand_ins import is_muted
+
 
 # %% Message types
 @dataclass(kw_only=True)
@@ -132,10 +134,7 @@ class SpeechActionClient:
 
         :return: A completed future of an accepted goal.
         """
-        microphone = self.engine.microphone
-        self.engine.muted_while_speaking.append(
-            microphone.begun_mute_count > microphone.ended_mute_count
-        )
+        self.engine.muted_while_speaking.append(is_muted(self.engine.microphone))
         self.engine.spoken_through_action.append(goal.data)
         sending = Future()
         sending.set_result(AcceptedGoal())
@@ -265,5 +264,5 @@ class SleepNotingMutes:
         """
         Note *seconds* if :attr:`microphone` is muted, instead of waiting.
         """
-        if self.microphone.begun_mute_count > self.microphone.ended_mute_count:
+        if is_muted(self.microphone):
             self.muted_waits.append(seconds)

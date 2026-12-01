@@ -177,10 +177,8 @@ class IntroductionModel(GrammarConstrainedModel):
         introduction = GuestIntroduction.from_json(
             payload=json.loads(model_answer.text)
         )
-        if introduction.name is None or introduction.name.casefold() != (
-            robot_name.casefold()
+        if introduction.name is not None and (
+            introduction.name.casefold() == robot_name.casefold()
         ):
-            return introduction
-        return GuestIntroduction(
-            name=None, favourite_drink=introduction.favourite_drink
-        )
+            introduction.name = None
+        return introduction

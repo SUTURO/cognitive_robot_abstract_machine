@@ -1,33 +1,22 @@
 """
-What the robot says on the text-to-speech topic, and how the options of ``human-robot-
-interaction`` become its settings.
+Saying sentences through the HSR's speech engine and through a text-to-speech node
+reading plain text, with the microphone muted meanwhile.
 """
 
 from __future__ import annotations
 
+import importlib.util
 import time
-from pathlib import Path
 
 import pytest
-import importlib.util
 
-import cramspeech.human_robot_interaction_node
-from cramspeech.conversation import LoudspeakerVoice
-from cramspeech.exceptions import RobotVoiceMessagesUnavailable
-from cramspeech.microphone import InputDevice, Microphone
-from cramspeech.human_robot_interaction import HumanRobotInteraction
-from cramspeech.human_robot_interaction_node import (
-    HumanRobotInteractionCommandLine,
-    InteractionOption,
-    RobotVoice,
-    TextTopicVoice,
-    TextToSpeechTopic,
-    VoiceKind,
-)
+from cramspeech.microphone import Microphone
 from rclpy.node import Node
 from std_msgs.msg import String
 from typing_extensions import Callable
 
+from .dataset.conversation_stand_ins import is_muted
+from .dataset.demo_modules import HumanRobotInteractionDemoModule
 from .dataset.robot_speech_stand_ins import (
     ExecutorDoingNothing,
     SleepNotingMutes,
@@ -35,7 +24,13 @@ from .dataset.robot_speech_stand_ins import (
     TalkRequestAction,
     VoiceMessage,
 )
-from .dataset.stand_ins import AudioDevicesOfADesktop
+
+
+demo = HumanRobotInteractionDemoModule.DEMO.load()
+RobotVoice = demo.RobotVoice
+RobotVoiceMessagesUnavailable = demo.RobotVoiceMessagesUnavailable
+TextToSpeechTopic = demo.TextToSpeechTopic
+TextTopicVoice = demo.TextTopicVoice
 
 
 # %% Helpers
@@ -100,13 +95,16 @@ def test_speaking_takes_longer_for_more_words(rclpy_node: Node) -> None:
 
 
 @pytest.fixture
-def robots_speech_engine(monkeypatch: pytest.MonkeyPatch) -> SpeechEngine:
+def robots_speech_engine(
+    monkeypatch: pytest.MonkeyPatch, waits_while_muted: SleepNotingMutes
+) -> SpeechEngine:
     """
     Makes the robot's voice find stand-ins of the HSR's message types and talk to a
-    stand-in of its speech engine, which offers its action, for the duration of a test.
+    stand-in of its speech engine, which offers its action and notes the mutes of the
+    microphone the waits are noted for, for the duration of a test.
     """
-    engine = SpeechEngine(microphone=Microphone())
-    module = cramspeech.human_robot_interaction_node
+    engine = SpeechEngine(microphone=waits_while_muted.microphone)
+    module = demo
     monkeypatch.setattr(importlib.util, "find_spec", lambda package: object())
     monkeypatch.setattr(module, "get_message", lambda message_type: VoiceMessage)
     monkeypatch.setattr(module, "get_action", lambda action_type: TalkRequestAction)
@@ -132,7 +130,7 @@ def test_robot_voice_speaks_to_the_end_with_the_microphone_muted(
         VoiceMessage(language=VoiceMessage.ENGLISH, sentence=sentence)
     ]
     assert robots_speech_engine.muted_while_speaking == [True]
-    assert microphone.begun_mute_count == microphone.ended_mute_count
+    assert not is_muted(microphone)
     assert robots_speech_engine.published == []
     assert waits_while_muted.muted_waits == []
 
@@ -146,7 +144,7 @@ def test_robot_voice_publishes_where_the_engine_offers_no_action(
     """
     robots_speech_engine.offers_action = False
     voice = RobotVoice(
-        node=robots_speech_engine.node(), microphone=waits_while_muted.microphone
+        node=robots_speech_engine.node(), microphone=robots_speech_engine.microphone
     )
     sentence = "Hi, I'm Toya, nice to meet you."
 
@@ -170,103 +168,3 @@ def test_robot_voice_needs_the_robots_message_package(
 
     with pytest.raises(RobotVoiceMessagesUnavailable):
         RobotVoice(node=rclpy_node, microphone=Microphone())
-
-
-def test_command_line_reads_the_interaction_options() -> None:
-    """
-    The model file, the voice, the number of guests and the device reach the settings.
-    """
-    settings = HumanRobotInteractionCommandLine.from_arguments(
-        arguments=[
-            InteractionOption.INTRODUCTION_MODEL.value,
-            "qwen.gguf",
-            InteractionOption.VOICE.value,
-            VoiceKind.LOUDSPEAKER.value,
-            InteractionOption.GUEST_COUNT.value,
-            "3",
-            InteractionOption.DEVICE.value,
-            "6",
-            InteractionOption.DEVICE_SAMPLE_RATE.value,
-            "48000",
-        ]
-    )
-
-    assert settings == HumanRobotInteractionCommandLine(
-        introduction_model_path=Path("qwen.gguf"),
-        voice_kind=VoiceKind.LOUDSPEAKER,
-        guest_count=3,
-        device=6,
-        device_sample_rate=48000,
-    )
-
-
-def test_command_line_defaults_to_the_robots_voice_and_the_downloaded_model() -> None:
-    """
-    Without options, the robot's speech engine speaks, the model is downloaded rather
-    than given, and the interaction's default number of guests is welcomed.
-    """
-    settings = HumanRobotInteractionCommandLine.from_arguments(arguments=[])
-
-    assert settings == HumanRobotInteractionCommandLine()
-    assert settings.voice_kind is VoiceKind.ROBOT
-    assert settings.introduction_model_path is None
-    assert settings.guest_count == HumanRobotInteraction.guest_count
-
-
-def test_command_line_lists_the_input_devices_without_a_model(
-    audio_devices_of_a_desktop: AudioDevicesOfADesktop,
-    capsys: pytest.CaptureFixture[str],
-) -> None:
-    """
-    Listing the devices needs none of the options an interaction needs to run.
-    """
-    with pytest.raises(SystemExit) as stopped:
-        HumanRobotInteractionCommandLine.from_arguments(
-            arguments=[InteractionOption.LIST_DEVICES.value]
-        )
-
-    printed_lines = capsys.readouterr().out.splitlines()
-    assert stopped.value.code == 0
-    assert printed_lines == [str(device) for device in InputDevice.list_available()]
-
-
-def test_interaction_follows_the_command_line_settings(rclpy_node: Node) -> None:
-    """
-    The node, the model file, the microphone and the number of guests follow the
-    settings, and Whisper is given no hotwords, so it hears any drink freely.
-    """
-    settings = HumanRobotInteractionCommandLine(
-        introduction_model_path=Path("qwen.gguf"),
-        voice_kind=VoiceKind.TEXT_TOPIC,
-        guest_count=3,
-        device=6,
-        device_sample_rate=48000,
-    )
-
-    interaction = settings.human_robot_interaction(context=rclpy_node.context)
-
-    voice = interaction.conversation.voice
-    microphone = interaction.conversation.recognizer.microphone
-    transcriber = interaction.conversation.recognizer.transcriber
-    assert voice.node.get_name() == settings.node_name
-    assert interaction.introduction_model.model_path == settings.introduction_model_path
-    assert microphone.device == settings.device
-    assert microphone.device_sample_rate == settings.device_sample_rate
-    assert interaction.guest_count == settings.guest_count
-    assert transcriber.hotwords == []
-    voice.node.destroy_node()
-
-
-def test_loudspeaker_voice_mutes_the_recognizers_microphone(rclpy_node: Node) -> None:
-    """
-    Speaking on this computer mutes the very microphone the interaction listens with.
-    """
-    settings = HumanRobotInteractionCommandLine(
-        introduction_model_path=Path("qwen.gguf"), voice_kind=VoiceKind.LOUDSPEAKER
-    )
-
-    interaction = settings.human_robot_interaction(context=rclpy_node.context)
-
-    voice = interaction.conversation.voice
-    assert isinstance(voice, LoudspeakerVoice)
-    assert voice.microphone is interaction.conversation.recognizer.microphone

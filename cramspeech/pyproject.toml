@@ -28,9 +28,6 @@ keywords = ["robotics", "speech recognition", "whisper", "pycram"]
 requires-python = ">=3.11"
 
 
-[project.scripts]
-human-robot-interaction = "cramspeech.human_robot_interaction_node:HumanRobotInteractionCommandLine.run"
-
 [tool.setuptools.packages.find]
 where = ["src"]
 include = ["cramspeech*"]
