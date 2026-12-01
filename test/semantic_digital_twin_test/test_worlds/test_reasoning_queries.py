@@ -18,7 +18,7 @@ from semantic_digital_twin.reasoning.queries import (
     annotation_class_by_label,
     sort_annotations_by_volume,
     find_objects_in_room,
-    find_the_room_of_an_object,
+    find_the_room_of_an_object, closest_object_in_a_room,
 )
 from semantic_digital_twin.reasoning.reasoner import CaseReasoner
 from semantic_digital_twin.reasoning.world_reasoner import WorldReasoner
@@ -336,3 +336,22 @@ def test_find_the_room_of_an_object():
         )
 
     assert find_the_room_of_an_object(random_object) is None
+
+def test_closest_object_in_a_room():
+    """
+    Tests the `closest_object_in_a_room` function by verifying that it correctly identifies.
+    """
+    world = KitchenEnvironment().create_world()
+    toya = world.get_body_by_name("trash_can")
+    cooking_table = world.get_semantic_annotation_by_name("cooking_table")
+    dining_table = world.get_semantic_annotation_by_name("dining_table")
+    desk = world.get_semantic_annotation_by_name("desk")
+    coffee_table = world.get_semantic_annotation_by_name("coffee_table")
+
+    assert closest_object_in_a_room(toya, Table, room_type=LivingRoom).tolist() == [
+        desk,
+        coffee_table,
+    ]
+    assert closest_object_in_a_room(
+        toya, Table
+    ).tolist() == [cooking_table, dining_table, desk, coffee_table]
