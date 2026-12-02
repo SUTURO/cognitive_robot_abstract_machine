@@ -1,0 +1,54 @@
+"""
+The textured objects of the ROS package ``iai_objects`` and the meshes FoundationPose
+poses them with.
+"""
+
+from __future__ import annotations
+
+from enum import StrEnum
+from pathlib import Path
+
+from robokudo.annotators.foundation_pose import ObjectClassMesh
+from robokudo.utils.file_loader import FileLoader
+from semantic_digital_twin.world_description.geometry import Mesh
+
+# %% textured objects
+
+
+class TexturedObject(StrEnum):
+    """
+    The objects of ``iai_objects`` that have a textured mesh, by the class name the YOLO
+    model detects them as.
+
+    A member's value is also the name of the object's directory in ``iai_objects``.
+    """
+
+    CHIPS_STACKED_CAN_ORIGINAL = "chips_stacked_can_original"
+    CRACKER_CHEEZIT_BOX_ORIGINAL = "cracker_cheezit_box_original"
+    MAYONNAISE_REMIA_BOTTLE = "mayonnaise_remia_bottle"
+    MUESLI_VITALIS_BOX_NUTMIX = "muesli_vitalis_box_nutmix"
+    MUSTARD_FRENCHS_BOTTLE = "mustard_frenchs_bottle"
+    SODA_FANTA_CAN_ZERO = "soda_fanta_can_zero"
+    SUGAR_DOMINO_BOX = "sugar_domino_box"
+    TOMATOSOUP_CAMPBELLI_CAN = "tomatosoup_campbelli_can"
+
+    @property
+    def mesh_file(self) -> Path:
+        """
+        The textured mesh of the object, in meters.
+
+        :raises OSError: If ``iai_objects`` or the mesh is not installed.
+        """
+        return FileLoader.get_path_to_file_in_ros_package(
+            ros_pkg_name="iai_objects",
+            relative_path=f"objects/{self.value}/textured.obj",
+        )
+
+    @property
+    def class_mesh(self) -> ObjectClassMesh:
+        """
+        The mesh FoundationPose poses the detections of this object with.
+        """
+        return ObjectClassMesh(
+            class_name=self.value, shape=Mesh(filename=str(self.mesh_file))
+        )

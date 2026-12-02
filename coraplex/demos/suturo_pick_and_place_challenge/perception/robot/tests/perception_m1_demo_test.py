@@ -1,10 +1,10 @@
-"""Tests of the perception M1 demo: it runs in kinematic simulation with
-RoboKudo mocked, and the YOLO weights of its RoboKudo pipeline are checked
-where they are present.
+"""
+Tests of the perception M1 demo: it runs in kinematic simulation with RoboKudo mocked,
+and the YOLO weights of its RoboKudo pipeline are checked where they are present.
 
-Run it from this folder, with ROS 2 and the ROS workspace sourced::
+Run it from the ``robot`` folder, with ROS 2 and the ROS workspace sourced::
 
-    python -m pytest perception_m1_demo_test.py
+    python -m pytest tests/perception_m1_demo_test.py
 """
 
 from __future__ import annotations
@@ -36,10 +36,14 @@ class QueryRecorder:
     :attr:`seen_objects`."""
 
     seen_objects: list[ObjectDesignator]
-    """The object designators every query is answered with."""
+    """
+    The object designators every query is answered with.
+    """
 
     requests: list[ObjectDesignator] = field(default_factory=list)
-    """The object designators asked for, in the order they were asked."""
+    """
+    The object designators asked for, in the order they were asked.
+    """
 
     def answer(self, *, requested: ObjectDesignator) -> list[ObjectDesignator]:
         """
@@ -52,16 +56,24 @@ class QueryRecorder:
 
 @dataclass(kw_only=True)
 class SimulatedRun:
-    """One run of the demo in kinematic simulation, with RoboKudo mocked."""
+    """
+    One run of the demo in kinematic simulation, with RoboKudo mocked.
+    """
 
     demonstration: demo.SayWhatIsSeenDemonstration
-    """The demonstration that ran."""
+    """
+    The demonstration that ran.
+    """
 
     world: World
-    """The world the demonstration ran in."""
+    """
+    The world the demonstration ran in.
+    """
 
     query_recorder: QueryRecorder
-    """Stands in for RoboKudo and records what the demonstration asked."""
+    """
+    Stands in for RoboKudo and records what the demonstration asked.
+    """
 
 
 @pytest.fixture(scope="module")

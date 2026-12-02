@@ -20,10 +20,11 @@ class ModelFile(PathEnumeration):
     demos."""
 
     ULTIMATE_MODEL_V8 = (
-        Path(__file__).resolve().parents[3] / "models" / "ultimate_model_v8_1.26.2.pt"
+        Path(__file__).resolve().parents[4] / "models" / "ultimate_model_v8_1.26.2.pt"
     )
     """The SUTURO YOLO model with 148 classes of household objects, such as
     ``cup_small`` and ``muesli_koelln_box_honeynut``."""
+
 
 # %% the analysis engine
 

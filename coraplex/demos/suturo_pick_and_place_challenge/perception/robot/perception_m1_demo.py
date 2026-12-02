@@ -1,8 +1,9 @@
-"""The real HSR looks at what lies in front of it and says what it sees there,
-such as *I see a cup small.*
+"""
+The real HSR looks at what lies in front of it and says what it sees there, such as *I
+see a cup small.*
 
-With the YOLO weights in the ``models`` folder next to this file, start Giskard, then
-RoboKudo and the demo from this folder, with ROS 2 and the HSR workspace sourced::
+With the YOLO weights in the ``models`` folder of the perception demos, start Giskard,
+then RoboKudo and the demo from this folder, with ROS 2 and the HSR workspace sourced::
 
     python -m robokudo.scripts.main _ae say_what_is_seen _ros_pkg perception_m1_robokudo
     python perception_m1_demo.py
@@ -38,27 +39,36 @@ from semantic_digital_twin.world import World
 
 @dataclass(kw_only=True)
 class SayWhatIsSeenDemonstration(RobotDemonstration):
-    """The HSR parks its arm, looks at the spot given by
-    :attr:`look_target_distance` and :attr:`look_target_height`, and asks
-    RoboKudo what it sees there, which RoboKudo says out loud through the HSR's
-    voice; the classes it answered with are logged."""
+    """
+    The HSR parks its arm, looks at the spot given by :attr:`look_target_distance` and
+    :attr:`look_target_height`, and asks RoboKudo what it sees there, which RoboKudo
+    says out loud through the HSR's voice; the classes it answered with are logged.
+    """
 
     used_robot: type[AbstractRobot] = HSRB
-    """The robot of this demo: Toyota's HSR."""
+    """
+    The robot of this demo: Toyota's HSR.
+    """
 
     ros_node_name: str = "hsr_say_what_is_seen_demo"
-    """Name of the ROS node the demo registers."""
+    """
+    Name of the ROS node the demo registers.
+    """
 
     executor_type: type[PlanExecutor] = RealRobotPlanExecutor
-    """The executor driving the real HSR, whose head camera RoboKudo sees
-    through."""
+    """
+    The executor driving the real HSR, whose head camera RoboKudo sees through.
+    """
 
     look_target_distance: float = 1.0
-    """How far in front of the robot's base the spot it looks at lies, in
-    meters."""
+    """
+    How far in front of the robot's base the spot it looks at lies, in meters.
+    """
 
     look_target_height: float = 0.8
-    """How high above the floor the spot the robot looks at lies, in meters."""
+    """
+    How high above the floor the spot the robot looks at lies, in meters.
+    """
 
     def scene_specification(self) -> WorldSpecification:
         return WorldSpecification(world_source=KitchenEnvironment())
@@ -97,13 +107,23 @@ class SayWhatIsSeenDemonstration(RobotDemonstration):
 
     def perform_plan(self, world: World) -> None:
         """Does what :meth:`RobotDemonstration.perform_plan` does, then asks
-        RoboKudo for any object it sees and logs the classes it answered
-        with."""
+        RoboKudo for any object it sees and logs
+        :meth:`describe_seen_objects`."""
         super().perform_plan(world)
         seen_objects = RoboKudoQuerying(ros_node=self.ros_node).ask(ObjectDesignator())
         self.ros_node.get_logger().info(
-            f"RoboKudo sees: {[seen_object.type for seen_object in seen_objects]}"
+            self.describe_seen_objects(world=world, seen_objects=seen_objects)
         )
+
+    def describe_seen_objects(
+        self, *, world: World, seen_objects: list[ObjectDesignator]
+    ) -> str:
+        """
+        :param world: The world the robot looked around in.
+        :param seen_objects: What RoboKudo answered with.
+        :return: The log line naming the classes RoboKudo answered with.
+        """
+        return f"RoboKudo sees: {[seen_object.type for seen_object in seen_objects]}"
 
 
 # %% running it
@@ -112,10 +132,11 @@ class SayWhatIsSeenDemonstration(RobotDemonstration):
 def main(
     executor_type: type[PlanExecutor] = SayWhatIsSeenDemonstration.executor_type,
 ) -> World:
-    """Run the demonstration.
+    """
+    Run the demonstration.
 
-    :param executor_type: The executor running the plan, which decides
-        whether it drives the real robot or simulates it.
+    :param executor_type: The executor running the plan, which decides whether it drives
+        the real robot or simulates it.
     :return: The world the robot looked around in.
     """
     return SayWhatIsSeenDemonstration(executor_type=executor_type).run()
