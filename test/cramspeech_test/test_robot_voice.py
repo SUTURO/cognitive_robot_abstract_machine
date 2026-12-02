@@ -63,7 +63,7 @@ def test_text_voice_publishes_and_stays_muted_while_the_sentence_is_spoken(
 ) -> None:
     """
     The text-to-speech node receives the sentence as one message, and the microphone
-    stays muted for as long as saying it is expected to take.
+    stays muted for as long as saying it is expected to take, and for the echo after.
     """
     received: list[str] = []
     rclpy_node.create_subscription(
@@ -79,7 +79,10 @@ def test_text_voice_publishes_and_stays_muted_while_the_sentence_is_spoken(
     wait_until(lambda: received == [sentence])
 
     assert received == [sentence]
-    assert waits_while_muted.muted_waits == [voice.speaking_duration(sentence=sentence)]
+    assert waits_while_muted.muted_waits == [
+        voice.speaking_duration(sentence=sentence),
+        voice.echo_duration,
+    ]
 
 
 def test_speaking_takes_longer_for_more_words(rclpy_node: Node) -> None:
@@ -118,7 +121,8 @@ def test_robot_voice_speaks_to_the_end_with_the_microphone_muted(
 ) -> None:
     """
     Where the speech engine offers its action, the sentence goes to it in English while
-    the microphone is muted, and nothing is published on its topic.
+    the microphone is muted until the echo has passed, and nothing is published on its
+    topic.
     """
     microphone = robots_speech_engine.microphone
     voice = RobotVoice(node=robots_speech_engine.node(), microphone=microphone)
@@ -132,7 +136,7 @@ def test_robot_voice_speaks_to_the_end_with_the_microphone_muted(
     assert robots_speech_engine.muted_while_speaking == [True]
     assert not is_muted(microphone)
     assert robots_speech_engine.published == []
-    assert waits_while_muted.muted_waits == []
+    assert waits_while_muted.muted_waits == [voice.echo_duration]
 
 
 def test_robot_voice_publishes_where_the_engine_offers_no_action(
@@ -154,7 +158,10 @@ def test_robot_voice_publishes_where_the_engine_offers_no_action(
         VoiceMessage(language=VoiceMessage.ENGLISH, sentence=sentence)
     ]
     assert robots_speech_engine.spoken_through_action == []
-    assert waits_while_muted.muted_waits == [voice.speaking_duration(sentence=sentence)]
+    assert waits_while_muted.muted_waits == [
+        voice.speaking_duration(sentence=sentence),
+        voice.echo_duration,
+    ]
 
 
 def test_robot_voice_needs_the_robots_message_package(

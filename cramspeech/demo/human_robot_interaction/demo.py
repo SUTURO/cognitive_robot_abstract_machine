@@ -205,6 +205,12 @@ class PublishingVoice(Voice, ABC):
     Seconds the text-to-speech node is expected to take to speak one word.
     """
 
+    echo_duration: float = 0.5
+    """
+    Seconds the microphone stays muted after a sentence is spoken, so the sound still
+    playing and its echo are not heard.
+    """
+
     message_queue_depth: int = 10
     """
     Number of messages the publisher keeps for a subscriber that falls behind.
@@ -265,11 +271,13 @@ class PublishingVoice(Voice, ABC):
 
     def say(self, *, sentence: str) -> None:
         """
-        Say *sentence* with the microphone muted until it is expected to be spoken.
+        Say *sentence* with the microphone muted until it is expected to be spoken and
+        for :attr:`echo_duration` after.
         """
         self.node.get_logger().info(f"Saying: {sentence}")
         with self.microphone.mute():
             self.speak(sentence=sentence)
+            time.sleep(self.echo_duration)
 
     def speak(self, *, sentence: str) -> None:
         """
