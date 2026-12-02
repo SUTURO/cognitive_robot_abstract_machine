@@ -48,6 +48,7 @@ from coraplex.robot_plans.robot_specific_plan_transformations import (
     KeepStretchInFrontOfTheContainerItCloses,
     KeepTheTorsoUprightWhileUsingATool,
     MoveStretchToolCenterPointInAStraightLine,
+    SpeakThroughTheHSRVoice,
 )
 from coraplex.robotiq_grippers import DriveRobotiqGrippersThroughTheirActionServers
 from cramph.composites import ChildChooserAccess, StatementNode
@@ -634,6 +635,7 @@ class RealRobotPlanExecutor(PlanExecutor):
             DriveRobotiqGrippersThroughTheirActionServers(),
             CloseFingersToObjectWidth(),
             DetectWithRoboKudo(),
+            SpeakThroughTheHSRVoice(),
         ],
         kw_only=True,
     )

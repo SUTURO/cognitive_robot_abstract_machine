@@ -22,7 +22,12 @@ from coraplex.perception import (
     PerceptionSource,
     PerceptionTask,
 )
+from coraplex.robot_plans import generated_commands
 from coraplex.robot_plans.actions import core
+from coraplex.robot_plans.generated_commands import (
+    FindPersonAction,
+    ManipulationAtStandingPoseAction,
+)
 from coraplex.robot_plans.actions.composite import (
     carrying,
     facing,
@@ -63,7 +68,8 @@ from coraplex.robot_plans.actions.core.pick_up import (
     PickUpAction,
     ReachAction,
 )
-from coraplex.robot_plans.actions.core.placing import PlaceAction
+from coraplex.robot_plans.actions.core.placing import PlaceAction, YawKeepingPlaceAction
+from coraplex.robot_plans.actions.core.talking import TalkingAction
 from coraplex.robot_plans.actions.core.robot_body import (
     FollowToolCenterPointPathAction,
     MoveManipulatorAction,
@@ -79,7 +85,6 @@ from cramph.node import StatechartNode
 from semantic_digital_twin.datastructures.definitions import GripperState, TorsoState
 from semantic_digital_twin.robots.robot_parts import AbstractRobot, Arm
 from semantic_digital_twin.semantic_annotations.semantic_annotations import (
-    Human,
     CuttingKnife,
     Door,
     Elevator,
@@ -464,6 +469,15 @@ def _manipulation_cases() -> list[ActionRoundTripCase]:
             PlaceAction, lambda world: [_pick_up(world), _place(world)]
         ),
         ActionRoundTripCase(
+            YawKeepingPlaceAction,
+            lambda world: [
+                _pick_up(world),
+                YawKeepingPlaceAction(
+                    arm=_arm(world), graspable=_milk(world), goal_pose=_pose(world)
+                ),
+            ],
+        ),
+        ActionRoundTripCase(
             OpenAction,
             lambda world: [
                 OpenAction(
@@ -598,6 +612,13 @@ def cases() -> list[ActionRoundTripCase]:
 
 @pytest.fixture()
 def node_types_needing_a_case() -> set[type[StatechartNode]]:
+    """
+    :return: The action and perception node classes that compile without a ROS node;
+        :class:`TalkingAction` publishes through one and is tested on its own.
+        :class:`ManipulationAtStandingPoseAction` and :class:`FindPersonAction` always
+        drive through an underspecified node, which the sender grounds, so they are
+        left out like it.
+    """
     return set().union(
         *(
             concrete_node_types(package)
@@ -608,9 +629,10 @@ def node_types_needing_a_case() -> set[type[StatechartNode]]:
                 tool_based,
                 transporting,
                 perception,
+                generated_commands,
             )
         )
-    )
+    ) - {TalkingAction, ManipulationAtStandingPoseAction, FindPersonAction}
 
 
 @pytest.fixture()
