@@ -8,6 +8,7 @@ from __future__ import annotations
 # %% Imports
 import json
 import logging
+import sys
 import threading
 import weakref
 from dataclasses import dataclass, field
@@ -377,10 +378,12 @@ class GeneratedCommandDemonstration(RobotDemonstration):
     def tear_down(self) -> None:
         """
         Differs from :meth:`RobotDemonstration.tear_down` in first
-        :meth:`wait_until_viewer_closed` and stopping :attr:`started_perception`, if
-        any.
+        :meth:`wait_until_viewer_closed` after a run that succeeded, and stopping
+        :attr:`started_perception`, if any. A run that failed ends at once, so its error
+        shows instead of a frozen simulation.
         """
-        self.wait_until_viewer_closed()
+        if sys.exc_info()[0] is None:
+            self.wait_until_viewer_closed()
         if self.started_perception is not None:
             self.started_perception.stop()
             self.started_perception = None
