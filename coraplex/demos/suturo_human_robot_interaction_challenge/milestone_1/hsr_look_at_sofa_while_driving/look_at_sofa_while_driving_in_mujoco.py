@@ -43,7 +43,7 @@ class LookAtSofaWhileDrivingDemonstration(SofaDemonstration):
     The name of the ROS node the demonstration runs as.
     """
 
-    def build_statechart(self, context: StatechartContext) -> Statechart:
+    def build_statechart(self, *, context: StatechartContext) -> Statechart:
         """
         Do :meth:`departure_nodes`, look at the sofa, and drive to :meth:`scanning_pose`
         while looking at it.

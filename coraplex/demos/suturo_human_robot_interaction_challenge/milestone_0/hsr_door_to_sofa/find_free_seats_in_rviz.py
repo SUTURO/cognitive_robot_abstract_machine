@@ -5,10 +5,8 @@ Run it from this folder, naming the seat places a person sits on::
 
     python find_free_seats_in_rviz.py RIGHT
 
-Watch it with the fixed frame ``root`` and a ``MarkerArray`` display on
-``/semworld/viz_marker`` whose durability is transient local. The world after the run
-stays shown, its state published every second so an RViz started later finds the robot,
-until Ctrl+C.
+Watch it with the fixed frame ``root`` and a transient local ``MarkerArray`` display
+on ``/semworld/viz_marker``; the world stays shown after the run until Ctrl+C.
 """
 
 from __future__ import annotations

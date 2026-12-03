@@ -66,7 +66,7 @@ class RecordingScanningDemonstration(SofaScanningDemonstration):
         Record the kinds of nodes in the sequence of the statechart.
         """
         context = StatechartContext.with_extensions(
-            world=world, extensions=self.build_context_extensions(world)
+            world=world, extensions=self.build_context_extensions(world=world)
         )
         [sequence] = build_statechart(context).top_level_nodes
         self.performed.append([type(node) for node in sequence.nodes])
@@ -76,9 +76,12 @@ class RecordingScanningDemonstration(SofaScanningDemonstration):
 
 
 def test_plan_drives_to_the_sofa():
+    """
+    Without Pumas, the plan is one run whose path planning drives to the sofa.
+    """
     demonstration = RecordingScanningDemonstration()
 
-    demonstration.perform_plan(demonstration.build_simulated_world())
+    demonstration.perform_plan(world=demonstration.build_simulated_world())
 
     assert demonstration.performed == [
         [ParkArmsAction, PathPlanningNavigateAction, MoveTorsoAction]
@@ -86,6 +89,9 @@ def test_plan_drives_to_the_sofa():
 
 
 def test_pumas_drives_between_two_runs(monkeypatch):
+    """
+    With Pumas, the plan is two runs with Pumas driving to the sofa between them.
+    """
     demonstration = RecordingScanningDemonstration(drives_with_pumas=True)
 
     @dataclass(kw_only=True)
@@ -104,7 +110,7 @@ def test_pumas_drives_between_two_runs(monkeypatch):
         The robot that would be driven.
         """
 
-        def drive_to(self, goal: Pose) -> None:
+        def drive_to(self, *, goal: Pose) -> None:
             """
             Record the drive.
 
@@ -114,7 +120,7 @@ def test_pumas_drives_between_two_runs(monkeypatch):
 
     monkeypatch.setattr(sofa_demonstrations, "PumasNavigation", RecordingNavigation)
 
-    demonstration.perform_plan(demonstration.build_simulated_world())
+    demonstration.perform_plan(world=demonstration.build_simulated_world())
 
     assert demonstration.performed == [
         [ParkArmsAction],

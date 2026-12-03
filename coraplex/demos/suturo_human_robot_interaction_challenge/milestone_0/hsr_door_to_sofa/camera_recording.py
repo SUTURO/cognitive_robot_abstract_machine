@@ -320,7 +320,7 @@ class RecordedDoorToSofaDemonstration(OneLookDoorToSofaDemonstration):
         perception answered by RoboKudo.
         """
         return [
-            *super().build_context_extensions(world),
+            *super().build_context_extensions(world=world),
             PlanRewriting(transformations=[DetectWithRoboKudo()]),
         ]
 

@@ -3,6 +3,8 @@
 The check CI runs on the look at sofa while driving demo.
 """
 
+from __future__ import annotations
+
 import traceback
 
 

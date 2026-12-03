@@ -150,6 +150,10 @@ class LookAtWhileDrivingAction(LookAtAction):
         return Scalar.const_false()
 
     def create_steps(self) -> list[StatechartNode]:
+        """
+        Differs from :meth:`LookAtAction.create_steps` in moving the camera relative to
+        the world root and leaving the base free to drive.
+        """
         return [self._point_camera(root=self.world.root)]
 
 

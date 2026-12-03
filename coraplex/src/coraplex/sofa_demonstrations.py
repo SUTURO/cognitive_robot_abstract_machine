@@ -99,7 +99,7 @@ class SofaDemonstration(RobotDemonstration, ABC):
             odometry_T_robot_start=self.robot_start,
         )
 
-    def is_scene_populated(self, world: World) -> bool:
+    def is_scene_populated(self, *, world: World) -> bool:
         return all(
             world.is_kinematic_structure_entity_in_world_by_name(seat.value)
             for seat in SofaSeat
@@ -124,7 +124,7 @@ class SofaDemonstration(RobotDemonstration, ABC):
             )
         return world
 
-    def build_simulation(self, world: World) -> MujocoSim:
+    def build_simulation(self, *, world: World) -> MujocoSim:
         """
         As :meth:`RobotDemonstration.build_simulation`, stepped by :attr:`integrator`.
         """
@@ -132,7 +132,7 @@ class SofaDemonstration(RobotDemonstration, ABC):
             world=world, headless=self.headless, integrator=self.integrator
         )
 
-    def build_context_extensions(self, world: World) -> list[ContextExtension]:
+    def build_context_extensions(self, *, world: World) -> list[ContextExtension]:
         return [
             RobotAccess(
                 robot=world.get_semantic_annotations_by_type(self.used_robot)[0]
@@ -230,7 +230,7 @@ class SofaScanningDemonstration(SofaDemonstration, ABC):
         :return: What the robot does in front of the sofa.
         """
 
-    def build_statechart(self, context: StatechartContext) -> Statechart:
+    def build_statechart(self, *, context: StatechartContext) -> Statechart:
         """
         Do :meth:`departure_nodes`, drive to :meth:`scanning_pose` and do
         :meth:`scanning_nodes`.
@@ -244,7 +244,7 @@ class SofaScanningDemonstration(SofaDemonstration, ABC):
             ],
         )
 
-    def perform_plan(self, world: World) -> None:
+    def perform_plan(self, *, world: World) -> None:
         """
         As :meth:`RobotDemonstration.perform_plan`, unless :attr:`drives_with_pumas`:
 
@@ -252,7 +252,7 @@ class SofaScanningDemonstration(SofaDemonstration, ABC):
         driving the base to :meth:`scanning_pose` between them.
         """
         if not self.drives_with_pumas:
-            super().perform_plan(world)
+            super().perform_plan(world=world)
             return
         self.execute_statechart(
             world,
@@ -263,7 +263,7 @@ class SofaScanningDemonstration(SofaDemonstration, ABC):
         PumasNavigation(
             node=self.ros_node,
             robot=world.get_semantic_annotations_by_type(self.used_robot)[0],
-        ).drive_to(self.scanning_pose(world=world))
+        ).drive_to(goal=self.scanning_pose(world=world))
         self.execute_statechart(
             world,
             lambda context: self.build_sequence(

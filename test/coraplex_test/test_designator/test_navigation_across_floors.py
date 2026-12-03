@@ -69,6 +69,9 @@ def planned_positions(world: World) -> np.ndarray:
 
 
 def test_path_leads_from_one_floor_to_another(kitchen_lab):
+    """
+    A drive to a goal on another floor ends at that goal.
+    """
     positions = planned_positions(kitchen_lab)
 
     assert positions[-1] == pytest.approx([3.7, 3.2], abs=0.01)

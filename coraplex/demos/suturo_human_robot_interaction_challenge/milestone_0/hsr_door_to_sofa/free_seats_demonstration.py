@@ -55,7 +55,7 @@ class FreeSeatSentence(StrEnum):
     """
 
     @classmethod
-    def describe(cls, free_seats: list[SofaSeat]) -> str:
+    def describe(cls, *, free_seats: list[SofaSeat]) -> str:
         """
         :param free_seats: The free seat places, from left to right.
         :return: The sentence naming ``free_seats``, such as *The left and right seats
@@ -108,12 +108,12 @@ class DoorToSofaDemonstration(SofaScanningDemonstration):
     The color a person sitting on the sofa is drawn in.
     """
 
-    def populate_scene(self, world: World) -> None:
+    def populate_scene(self, *, world: World) -> None:
         """
         As :meth:`SofaScanningDemonstration.populate_scene`, with a person on each of
         the :attr:`occupied_seats`.
         """
-        super().populate_scene(world)
+        super().populate_scene(world=world)
         for seat in self.occupied_seats:
             name = f"person_on_{seat.value}"
             seat.place_person_in(
@@ -207,5 +207,5 @@ def main(demonstration: DoorToSofaDemonstration) -> World:
         on.
     """
     world = demonstration.run()
-    print(FreeSeatSentence.describe(SofaSeat.free_in(world)), flush=True)
+    print(FreeSeatSentence.describe(free_seats=SofaSeat.free_in(world)), flush=True)
     return world

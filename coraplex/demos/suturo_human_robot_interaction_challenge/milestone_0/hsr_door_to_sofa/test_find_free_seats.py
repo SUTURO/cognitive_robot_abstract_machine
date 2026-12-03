@@ -3,6 +3,8 @@
 The check CI runs on the door to sofa demo.
 """
 
+from __future__ import annotations
+
 import traceback
 
 
@@ -45,7 +47,7 @@ def main() -> None:
         if free_seats != list(SofaSeat):
             raise AssertionError(f"Expected every seat to be free, got {free_seats}")
         if (
-            free_seats_demonstration.FreeSeatSentence.describe([])
+            free_seats_demonstration.FreeSeatSentence.describe(free_seats=[])
             != free_seats_demonstration.FreeSeatSentence.NONE
         ):
             raise AssertionError("A full sofa is not described as full")
