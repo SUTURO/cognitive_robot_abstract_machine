@@ -639,6 +639,11 @@ class RealRobotPlanExecutor(PlanExecutor):
         ],
         kw_only=True,
     )
+    """
+    The plan transformations adapting every plan to the real robot: grippers that no
+    velocity controller Giskard commands move through their own action servers, fingers
+    close to the width of the object they grasp, and objects are detected by RoboKudo.
+    """
 
     def compile(self, *, statechart: Statechart) -> None:
         """

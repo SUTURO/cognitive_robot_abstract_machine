@@ -88,12 +88,9 @@ class HSRBGripperTrajectoryTask(
         tolerate_finger_stall: bool = False,
     ) -> StatechartNode:
         """
-        Differs from :meth:`MovesGripperToConfiguration.create_gripper_goal` in moving
-        an :class:`~semantic_digital_twin.robots.hsrb.HSRBGripper` through its
-        trajectory server, to the position `configuration` gives its hand motor.
-
-        Any other configuration is reached as :meth:`MoveFingers.create_gripper_goal`
-        reaches it.
+        Moves an :class:`~semantic_digital_twin.robots.hsrb.HSRBGripper` through its
+        trajectory server to the position `configuration` gives its hand motor, and
+        any other gripper as :meth:`MoveFingers.create_gripper_goal` does.
         """
         end_effector = configuration.end_effector
         if not isinstance(end_effector, HSRBGripper):

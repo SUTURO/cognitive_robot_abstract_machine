@@ -19,7 +19,7 @@ from semantic_digital_twin.robots.hsrb import HSRBGripper
 # %% driving the HSRB hand through its trajectory server
 
 
-@dataclass
+@dataclass(kw_only=True)
 class DriveTheHSRBHandThroughItsTrajectoryServer(
     ConfigurationTransformation[OperatesGripper]
 ):
