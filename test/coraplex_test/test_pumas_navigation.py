@@ -1,0 +1,329 @@
+"""
+Tests of driving the base with the Pumas navigation of the lab: the statechart node
+talking to Pumas, the action creating it and the plan transformation putting it in the
+place of a navigation.
+"""
+
+from __future__ import annotations
+
+import json
+import time
+from datetime import timedelta
+
+import pytest
+from geometry_msgs.msg import PoseStamped
+
+from coraplex.exceptions import NavigationGoalNotHeard, NavigationTimedOut
+from coraplex.pumas_navigation import (
+    NavigateWithPumas,
+    PumasNavigateAction,
+    PumasNavigation,
+    PumasPlanExecutor,
+    PumasTopic,
+)
+from coraplex.robot_plans.actions.core.navigation import NavigateAction
+from cramph.composites import Sequence
+from cramph.context import StatechartContext
+from cramph.data_types import LifeCycleValue
+from cramph.executor import StatechartExecutor
+from cramph.node import EndStatechart
+from cramph.statechart import Statechart
+from giskardpy.motion_control import MotionControl
+from giskardpy.motion_statechart.context import ExternalDriveControl
+
+from giskardpy.motion_statechart.ros_context import RosNodeAccess
+from krrood_spatial_math.spatial_types import Pose, Pose2D
+from semantic_digital_twin.adapters.world_entity_kwargs_tracker import (
+    WorldEntityWithIDKwargsTracker,
+)
+from semantic_digital_twin.datastructures.prefixed_name import PrefixedName
+from semantic_digital_twin.world import World
+from semantic_digital_twin.world_description.connections import OmniDrive
+from semantic_digital_twin.world_description.world_entity import Body
+from ..plan_running import statechart_of
+
+# %% a base Pumas drives
+
+
+def build_map_with_base() -> World:
+    """
+    :return: A world whose root is the map, holding a base on an omnidirectional drive.
+    """
+    world = World()
+    with world.modify_world():
+        world.add_connection(
+            OmniDrive.create_with_dofs(
+                world=world,
+                parent=Body(name=PrefixedName("map")),
+                child=Body(name=PrefixedName("base_footprint")),
+                name=PrefixedName("base_drive"),
+            )
+        )
+    return world
+
+
+def drive_of(world: World) -> OmniDrive:
+    """
+    :return: The drive of the world :func:`build_map_with_base` built.
+    """
+    [drive] = world.get_connections_by_type(OmniDrive)
+    return drive
+
+
+def goal_in(world: World) -> Pose:
+    """
+    :return: A goal for the base, away from where it starts.
+    """
+    return Pose.from_xyz_rpy(x=1.0, y=2.0, yaw=0.5, reference_frame=world.root)
+
+
+def compile_navigation(
+    *, ros_node, world: World, navigation: PumasNavigation
+) -> StatechartExecutor:
+    """
+    Compile a statechart that ends once `navigation` succeeded, in an executor with a
+    ROS node and an :class:`ExternalDriveControl`, as Giskard runs it.
+    """
+    executor = StatechartExecutor(
+        context=StatechartContext.with_extensions(
+            world=world, extensions=[ExternalDriveControl()]
+        ),
+        extensions=[RosNodeAccess(ros_node=ros_node), MotionControl()],
+    )
+    statechart = Statechart(context=executor.context)
+    statechart.add_node(node=navigation)
+    statechart.add_node(node=EndStatechart.when_true(node=navigation))
+    executor.compile(statechart=statechart)
+    return executor
+
+
+def released_drives(executor: StatechartExecutor) -> set[OmniDrive]:
+    """
+    :return: The drives Giskard leaves to another controller in `executor`.
+    """
+    return executor.context.require_extension(
+        extension_type=ExternalDriveControl
+    ).released_drives
+
+
+def wait_until_pumas_listens(navigation: PumasNavigation) -> None:
+    """
+    Wait, in real time, until a subscriber of :attr:`PumasTopic.GOAL` was discovered.
+    """
+    deadline = time.monotonic() + 5.0
+    while navigation.goal_publisher.get_subscription_count() == 0:
+        assert time.monotonic() < deadline
+        time.sleep(0.01)
+
+
+def received_goals(ros_node) -> list[PoseStamped]:
+    """
+    :return: The list every goal that reaches :attr:`PumasTopic.GOAL` is appended to.
+    """
+    goals = []
+    ros_node.create_subscription(PoseStamped, PumasTopic.GOAL, goals.append, 1)
+    return goals
+
+
+def place_base_at(world: World, pose: Pose) -> None:
+    """
+    Put the base of `world` at `pose`, as tf reports it on the real robot.
+    """
+    drive = drive_of(world)
+    world.state[drive.x.id].position = float(pose.x)
+    world.state[drive.y.id].position = float(pose.y)
+    world.state[drive.yaw.id].position = float(pose.yaw)
+    world.notify_state_change()
+
+
+# %% talking to Pumas
+
+
+def test_pumas_is_sent_the_goal_in_the_map_frame(rclpy_node):
+    """
+    Pumas receives the goal once, in the frame of the root of the world.
+    """
+    world = build_map_with_base()
+    goal = goal_in(world)
+    goals = received_goals(rclpy_node)
+    navigation = PumasNavigation(goal=goal, drive=drive_of(world))
+    executor = compile_navigation(
+        ros_node=rclpy_node, world=world, navigation=navigation
+    )
+    wait_until_pumas_listens(navigation)
+
+    executor.tick()
+    deadline = time.monotonic() + 5.0
+    while not goals and time.monotonic() < deadline:
+        time.sleep(0.01)
+
+    [sent] = goals
+    assert sent.header.frame_id == str(world.root.name.name)
+    assert (sent.pose.position.x, sent.pose.position.y) == pytest.approx(
+        (float(goal.x), float(goal.y))
+    )
+
+
+def test_giskard_leaves_the_drive_to_pumas_while_it_drives(rclpy_node):
+    """
+    A running navigation has Giskard leave the drive alone.
+    """
+    world = build_map_with_base()
+    navigation = PumasNavigation(goal=goal_in(world), drive=drive_of(world))
+
+    executor = compile_navigation(
+        ros_node=rclpy_node, world=world, navigation=navigation
+    )
+
+    assert navigation.life_cycle_state == LifeCycleValue.RUNNING
+    assert released_drives(executor) == {drive_of(world)}
+
+
+def test_the_drive_is_given_back_once_the_base_stands_at_the_goal(rclpy_node):
+    """
+    Arriving at the goal ends the navigation and gives the drive back to Giskard.
+    """
+    world = build_map_with_base()
+    goal = goal_in(world)
+    received_goals(rclpy_node)
+    navigation = PumasNavigation(goal=goal, drive=drive_of(world))
+    executor = compile_navigation(
+        ros_node=rclpy_node, world=world, navigation=navigation
+    )
+    wait_until_pumas_listens(navigation)
+    executor.tick()
+
+    place_base_at(world, goal)
+    executor.tick_until_end(timeout=10)
+
+    assert navigation.life_cycle_state == LifeCycleValue.SUCCEEDED
+    assert released_drives(executor) == set()
+
+
+def test_the_navigation_raises_when_pumas_does_not_listen(rclpy_node):
+    """
+    Without Pumas listening, the navigation raises once its timeout passed.
+    """
+    world = build_map_with_base()
+    navigation = PumasNavigation(
+        goal=goal_in(world), drive=drive_of(world), timeout=timedelta(seconds=0)
+    )
+    executor = compile_navigation(
+        ros_node=rclpy_node, world=world, navigation=navigation
+    )
+
+    with pytest.raises(NavigationGoalNotHeard):
+        executor.tick_until_end(timeout=10)
+
+
+def test_the_navigation_raises_when_the_base_does_not_arrive(rclpy_node):
+    """
+    A base that does not arrive makes the navigation raise once its timeout passed.
+    """
+    world = build_map_with_base()
+    received_goals(rclpy_node)
+    navigation = PumasNavigation(
+        goal=goal_in(world), drive=drive_of(world), timeout=timedelta(seconds=1)
+    )
+    executor = compile_navigation(
+        ros_node=rclpy_node, world=world, navigation=navigation
+    )
+    wait_until_pumas_listens(navigation)
+
+    with pytest.raises(NavigationTimedOut):
+        executor.tick_until_end(timeout=1_000)
+
+
+def test_a_navigation_reaches_giskard_unchanged():
+    """
+    The navigation keeps its goal and drive through the JSON sent to Giskard.
+    """
+    world = build_map_with_base()
+    goal = goal_in(world)
+    statechart = Statechart(context=StatechartContext(world=world))
+    statechart.add_node(node=PumasNavigation(goal=goal, drive=drive_of(world)))
+
+    copy = Statechart.from_json(
+        data=json.loads(json.dumps(statechart.to_json())),
+        context=StatechartContext(world=world),
+        **WorldEntityWithIDKwargsTracker.from_world(world).create_kwargs(),
+    )
+
+    [navigation] = copy.nodes
+    assert navigation.drive is drive_of(world)
+    assert (float(navigation.goal.x), float(navigation.goal.y)) == pytest.approx(
+        (float(goal.x), float(goal.y))
+    )
+
+
+# %% the action
+
+
+def test_the_action_has_pumas_drive_the_robot_to_its_pose(hsr_apartment_context):
+    """
+    The action expands into a navigation of the robot's drive to its pose.
+    """
+    world, robot, extensions = hsr_apartment_context
+    planar_goal_pose = Pose2D.from_xy_yaw(
+        x=1.0, y=0.5, yaw=0.3, reference_frame=world.root
+    )
+    action = PumasNavigateAction(planar_goal_pose=planar_goal_pose)
+    executor = PumasPlanExecutor(
+        context=StatechartContext.with_extensions(world=world, extensions=extensions)
+    )
+
+    executor.prepare(statechart_of(executor, action))
+
+    navigation = action.goal
+    expected_goal = robot.mobile_base.pose_facing(heading=planar_goal_pose)
+    assert navigation.drive is robot.drive
+    assert [
+        float(navigation.goal.x),
+        float(navigation.goal.y),
+        float(navigation.goal.yaw),
+    ] == pytest.approx(
+        [float(expected_goal.x), float(expected_goal.y), float(expected_goal.yaw)]
+    )
+
+
+# %% the plan transformation
+
+
+def test_a_navigation_of_a_plan_is_driven_by_pumas(hsr_apartment_context):
+    """
+    The Pumas executor puts a Pumas action in the place of a navigation.
+    """
+    world, robot, extensions = hsr_apartment_context
+    planar_goal_pose = Pose2D.from_xy_yaw(
+        x=1.0, y=0.5, yaw=0.3, reference_frame=world.root
+    )
+    plan = Sequence(nodes=[NavigateAction(planar_goal_pose=planar_goal_pose)])
+    executor = PumasPlanExecutor(
+        context=StatechartContext.with_extensions(
+            world=world,
+            extensions=extensions,
+        )
+    )
+
+    executor.prepare(statechart_of(executor, plan))
+
+    [pumas_navigation] = plan.nodes
+    assert isinstance(pumas_navigation, PumasNavigateAction)
+    assert pumas_navigation.planar_goal_pose is planar_goal_pose
+    assert executor.statechart.get_nodes_by_type(node_type=NavigateAction) == []
+
+
+def test_the_pumas_executor_rewrites_its_plans_with_pumas(hsr_apartment_context):
+    """
+    The Pumas executor rewrites its plans with the Pumas transformation.
+    """
+    world, robot, extensions = hsr_apartment_context
+
+    executor = PumasPlanExecutor(
+        context=StatechartContext.with_extensions(world=world, extensions=extensions)
+    )
+
+    assert any(
+        isinstance(transformation, NavigateWithPumas)
+        for transformation in executor.plan_adaptations
+    )
