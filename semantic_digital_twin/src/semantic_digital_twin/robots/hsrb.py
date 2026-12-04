@@ -84,6 +84,18 @@ class HSRBTopic(StrEnum):
     """
 
 
+class HSRBActionServer(StrEnum):
+    """
+    Action servers of the real HSRB that drive parts no velocity controller commands.
+    """
+
+    GRIPPER_TRAJECTORY = "/gripper_controller/follow_joint_trajectory"
+    """
+    The ``control_msgs/FollowJointTrajectory`` server of the hand, which moves
+    :attr:`HSRBJoint.HAND_MOTOR`.
+    """
+
+
 class HSRBJoint(JointName):
     """
     Names of the HSRB's commandable connections, as spelled in its URDF.
