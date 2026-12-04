@@ -7,7 +7,7 @@ side, where it faces east along the island. The plan is two ordinary `NavigateAc
 | Script | Where it runs | Who drives the base |
 |---|---|---|
 | `demo.py` | kinematic simulation of `KitchenEnvironment` | Giskard |
-| `real_demo.py` | real HSR on the laser map `apartment_master1` | the lab's Pumas navigation |
+| `real_demo.py` | real HSR on the laser map `apartment_master1`, without the kitchen | the lab's Pumas navigation |
 
 ## The goals
 
@@ -33,6 +33,8 @@ puts a `PumasNavigateAction` to the same pose in the place of every `NavigateAct
 1. sends the pose to Pumas on `/move_base_simple/goal` as soon as Pumas listens,
 2. succeeds once the base stands within 0.3 m and 0.1 rad of the pose,
 3. fails the run if Pumas does not listen, or the base does not arrive, within 3 minutes.
+4. stops Pumas on `/navigation/stop` once it ends, or once the run is canceled, so the
+   base does not drive on when the demo or its Giskard goal is stopped.
 
 While the node runs, Giskard sends the base no velocity (`ExternalDriveControl` in
 giskardpy), so it does not override Pumas. Both drives are one statechart in one Giskard
@@ -50,15 +52,18 @@ the island.
 
 ## On the real robot
 
-Not run so far.
+`real_demo.py` does not drive around the island: the kitchen does not lie correctly on the
+laser map yet, so it is not merged into the world, and the robot drives to the single
+goal `map_goal = (4.24, -0.858)` in the map frame of `apartment_master1`, facing north.
+Pumas avoids obstacles on its own laser map.
 
 1. Sync the robot clock, stop the TMC localization, start AMCL on `apartment_master1`,
    set the start pose in RViz and start Pumas (`~/start_pumas_live.sh`).
 2. In every further terminal, `source ~/ros_clean_env.sh` first, so all processes use the
    robot's RMW, then start Giskard:
-   `$PY -m giskardpy.middleware.ros2.scripts.iai_robots.hsr.hsr_velocity`
-3. Put the robot south of the kitchen island, between the counter and the island.
-4. Run `$PY real_demo.py` from this folder.
+   `$PY -m giskardpy.middleware.ros2.scripts.iai_robots.hsr.hsr_velocity`. Start it
+   fresh, so it holds no kitchen from an earlier run.
+3. Run `$PY real_demo.py` from this folder.
 
 ## Where the numbers come from
 

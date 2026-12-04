@@ -12,6 +12,7 @@ from datetime import timedelta
 
 import pytest
 from geometry_msgs.msg import PoseStamped
+from std_msgs.msg import Empty
 
 from coraplex.exceptions import NavigationGoalNotHeard, NavigationTimedOut
 from coraplex.pumas_navigation import (
@@ -125,6 +126,24 @@ def received_goals(ros_node) -> list[PoseStamped]:
     return goals
 
 
+def received_stops(ros_node) -> list[Empty]:
+    """
+    :return: The list every message that reaches :attr:`PumasTopic.STOP` is appended to.
+    """
+    stops = []
+    ros_node.create_subscription(Empty, PumasTopic.STOP, stops.append, 10)
+    return stops
+
+
+def wait_for_messages(messages: list, *, count: int) -> None:
+    """
+    Wait, in real time, until `messages` holds `count` messages, or at most 5 seconds.
+    """
+    deadline = time.monotonic() + 5.0
+    while len(messages) < count and time.monotonic() < deadline:
+        time.sleep(0.01)
+
+
 def place_base_at(world: World, pose: Pose) -> None:
     """
     Put the base of `world` at `pose`, as tf reports it on the real robot.
@@ -198,6 +217,70 @@ def test_the_drive_is_given_back_once_the_base_stands_at_the_goal(rclpy_node):
 
     assert navigation.life_cycle_state == LifeCycleValue.SUCCEEDED
     assert released_drives(executor) == set()
+
+
+def test_pumas_is_stopped_once_the_base_stands_at_the_goal(rclpy_node):
+    """
+    Arriving at the goal stops Pumas once, so it does not drive on while Giskard has the
+    drive back.
+    """
+    world = build_map_with_base()
+    goal = goal_in(world)
+    received_goals(rclpy_node)
+    stops = received_stops(rclpy_node)
+    navigation = PumasNavigation(goal=goal, drive=drive_of(world))
+    executor = compile_navigation(
+        ros_node=rclpy_node, world=world, navigation=navigation
+    )
+    wait_until_pumas_listens(navigation)
+    executor.tick()
+
+    place_base_at(world, goal)
+    executor.tick_until_end(timeout=10)
+    wait_for_messages(stops, count=2)
+
+    assert len(stops) == 1
+
+
+def test_pumas_is_stopped_when_the_statechart_is_cleaned_up_before_arriving(
+    rclpy_node,
+):
+    """
+    A statechart cleaned up while the base is still on its way, as when its goal is
+    canceled, stops Pumas.
+    """
+    world = build_map_with_base()
+    received_goals(rclpy_node)
+    stops = received_stops(rclpy_node)
+    navigation = PumasNavigation(goal=goal_in(world), drive=drive_of(world))
+    executor = compile_navigation(
+        ros_node=rclpy_node, world=world, navigation=navigation
+    )
+    wait_until_pumas_listens(navigation)
+    executor.tick()
+
+    executor.statechart.cleanup_nodes()
+    wait_for_messages(stops, count=1)
+
+    assert len(stops) == 1
+
+
+def test_pumas_is_not_stopped_when_it_was_never_sent_the_goal(rclpy_node):
+    """
+    A navigation cleaned up before Pumas listened leaves Pumas alone.
+    """
+    world = build_map_with_base()
+    stops = received_stops(rclpy_node)
+    navigation = PumasNavigation(goal=goal_in(world), drive=drive_of(world))
+    executor = compile_navigation(
+        ros_node=rclpy_node, world=world, navigation=navigation
+    )
+    executor.tick()
+
+    executor.statechart.cleanup_nodes()
+    wait_for_messages(stops, count=1)
+
+    assert stops == []
 
 
 def test_the_navigation_raises_when_pumas_does_not_listen(rclpy_node):

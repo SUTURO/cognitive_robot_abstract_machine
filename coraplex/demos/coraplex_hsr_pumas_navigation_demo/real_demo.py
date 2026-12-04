@@ -1,9 +1,9 @@
 """
-The island corner demo on the real HSR, whose base the Pumas navigation of the lab
-drives on the laser map ``apartment_master1``.
+The real HSR drives to one point on the laser map ``apartment_master1`` with the Pumas
+navigation of the lab.
 
-Start AMCL and Pumas on ``apartment_master1``, then Giskard, put the robot south of the
-kitchen island, between the counter and the island, then run it from this folder::
+Start AMCL and Pumas on ``apartment_master1``, then a fresh Giskard, so it holds no
+kitchen from an earlier run, then run it from this folder::
 
     source ~/ros_clean_env.sh
     python real_demo.py
@@ -11,10 +11,64 @@ kitchen island, between the counter and the island, then run it from this folder
 
 from __future__ import annotations
 
+from dataclasses import dataclass, field
+
+import numpy as np
+
 from coraplex.pumas_navigation import PumasPlanExecutor
+from coraplex.robot_plans.actions.core.navigation import NavigateAction
+from cramph.context import StatechartContext
+from cramph.statechart import Statechart
 from demo import IslandCornerDemonstration, main
+from krrood.patterns.called_positionally import called_positionally
+from krrood_spatial_math.spatial_types import Pose2D
+from semantic_digital_twin.world import World
+
+# %% the demonstration
+
+
+@dataclass(kw_only=True)
+class MapPointDemonstration(IslandCornerDemonstration):
+    """
+    The HSR drives to :attr:`map_goal` and stops there, in a world without the kitchen.
+    """
+
+    map_goal: Pose2D = field(
+        default_factory=lambda: Pose2D.from_xy_yaw(x=4.24, y=-0.858, yaw=np.pi / 2)
+    )
+    """
+    Where the base drives to, in the map frame of ``apartment_master1``, facing north.
+    """
+
+    @called_positionally
+    def is_scene_populated(self, world: World) -> bool:
+        """
+        Always true, so the kitchen is never merged into the fetched world: the goal is
+        given in the map frame, and Pumas avoids obstacles on its own laser map.
+        """
+        return True
+
+    @called_positionally
+    def build_statechart(self, context: StatechartContext) -> Statechart:
+        """
+        Drive to :attr:`map_goal`, given in the root of the fetched world, which is the
+        map frame.
+        """
+        statechart = Statechart(context=context)
+        statechart.add_node(
+            node=NavigateAction(
+                planar_goal_pose=Pose2D.from_xy_yaw(
+                    x=self.map_goal.x,
+                    y=self.map_goal.y,
+                    yaw=self.map_goal.yaw,
+                    reference_frame=context.world.root,
+                )
+            )
+        )
+        return statechart
+
 
 # %% running it
 
 if __name__ == "__main__":
-    main(IslandCornerDemonstration(executor_type=PumasPlanExecutor))
+    main(MapPointDemonstration(executor_type=PumasPlanExecutor))

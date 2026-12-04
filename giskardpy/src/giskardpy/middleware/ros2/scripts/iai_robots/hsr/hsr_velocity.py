@@ -2,7 +2,6 @@ from datetime import timedelta
 
 from giskardpy.middleware.ros2.giskard import Giskard
 from rclpy.node import Node
-from semantic_digital_twin.adapters.ros.ros_graph import RosGraph
 from giskardpy.middleware.ros2.scripts.iai_robots.hsr.configs import (
     HSRVelocityInterface,
 )
@@ -15,18 +14,14 @@ from semantic_digital_twin.specifications.robots import RobotSpecification
 
 def create_giskard(node: Node) -> Giskard:
     """
-    Build a Giskard that commands the HSR, described by what the robot publishes on
-    ``/robot_description``.
+    Build a Giskard that commands the HSR, described by the description file
+    :class:`~semantic_digital_twin.robots.hsrb.HSRB` declares.
 
-    :param node: The node Giskard runs on, which reads the robot description.
+    :param node: The node Giskard runs on.
     """
     return Giskard(
         world_source=WorldSpecification(
-            robots=[
-                RobotSpecification.specify_real_robot(
-                    HSRB, urdf=RosGraph(node).robot_description()
-                )
-            ]
+            robots=[RobotSpecification.specify_real_robot(HSRB)]
         ),
         robot_interface_config=HSRVelocityInterface(),
         server_config=GiskardServerConfig(),

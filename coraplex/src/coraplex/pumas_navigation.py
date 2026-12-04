@@ -3,7 +3,7 @@ Driving a real robot's base with the Pumas navigation of the lab, which plans it
 on the laser map: as a node of a motion statechart, as an action, and as the plan
 transformation that has Pumas drive wherever a plan navigates.
 
-.. note:: Importing this module needs ``geometry_msgs`` and ``rclpy``.
+.. note:: Importing this module needs ``geometry_msgs``, ``std_msgs`` and ``rclpy``.
 """
 
 from __future__ import annotations
@@ -15,6 +15,7 @@ from enum import StrEnum
 from geometry_msgs.msg import PoseStamped
 from rclpy.node import Node
 from rclpy.publisher import Publisher
+from std_msgs.msg import Empty
 
 import krrood.symbolic_math.symbolic_math as sm
 from coraplex.exceptions import NavigationGoalNotHeard, NavigationTimedOut
@@ -52,6 +53,11 @@ class PumasTopic(StrEnum):
     Where to drive to, a pose in the map frame; RViz's *2D Goal Pose* tool sends there.
     """
 
+    STOP = "/navigation/stop"
+    """
+    Stops the base and drops the goal Pumas drives to, on any message.
+    """
+
 
 # %% driving with Pumas
 
@@ -66,8 +72,10 @@ class PumasNavigation(SucceedsOnObservingTrue, MotionStatechartNode):
     outcome, so arriving is judged by :attr:`position_threshold` and
     :attr:`orientation_threshold` alone.
 
-    .. warning:: Pumas offers no way to cancel a goal, so the base keeps driving to
-        :attr:`goal` if this node ends early or pauses.
+    Pumas is stopped once this node ends, is reset or is cleaned up after it sent
+    :attr:`goal`, so the base does not drive on without the statechart.
+
+    .. warning:: The base keeps driving to :attr:`goal` while this node is paused.
     """
 
     goal: Pose
@@ -108,9 +116,15 @@ class PumasNavigation(SucceedsOnObservingTrue, MotionStatechartNode):
     Publishes :attr:`goal` on :attr:`PumasTopic.GOAL`.
     """
 
+    stop_publisher: Publisher = field(init=False)
+    """
+    Publishes on :attr:`PumasTopic.STOP`.
+    """
+
     goal_sent: bool = field(init=False, default=False)
     """
-    Whether :attr:`goal` was published since this node last started.
+    Whether :attr:`goal` was published since this node last started and Pumas has
+    not been stopped since.
     """
 
     ticks_since_start: int = field(init=False, default=0)
@@ -128,7 +142,7 @@ class PumasNavigation(SucceedsOnObservingTrue, MotionStatechartNode):
     def set_up(self) -> None:
         """
         Does what :meth:`~cramph.node.StatechartNode.set_up` does, then creates
-        :attr:`goal_publisher`.
+        :attr:`goal_publisher` and :attr:`stop_publisher`.
         """
         super().set_up()
         self.ros_node = self.context.require_extension(
@@ -137,6 +151,7 @@ class PumasNavigation(SucceedsOnObservingTrue, MotionStatechartNode):
         self.goal_publisher = self.ros_node.create_publisher(
             PoseStamped, PumasTopic.GOAL, 1
         )
+        self.stop_publisher = self.ros_node.create_publisher(Empty, PumasTopic.STOP, 1)
 
     def build_artifacts(self) -> MotionNodeArtifacts:
         """
@@ -192,20 +207,26 @@ class PumasNavigation(SucceedsOnObservingTrue, MotionStatechartNode):
 
     def on_end(self) -> None:
         """
-        Give :attr:`drive` back to Giskard, see :meth:`give_back_drive`.
+        Stop Pumas, see :meth:`stop_pumas`, and give :attr:`drive` back to Giskard,
+        see :meth:`give_back_drive`.
         """
+        self.stop_pumas()
         self.give_back_drive()
 
     def on_reset(self) -> None:
         """
-        Give :attr:`drive` back to Giskard, see :meth:`give_back_drive`.
+        Stop Pumas, see :meth:`stop_pumas`, and give :attr:`drive` back to Giskard,
+        see :meth:`give_back_drive`.
         """
+        self.stop_pumas()
         self.give_back_drive()
 
     def cleanup(self) -> None:
         """
-        Give :attr:`drive` back to Giskard, see :meth:`give_back_drive`.
+        Stop Pumas, see :meth:`stop_pumas`, and give :attr:`drive` back to Giskard,
+        see :meth:`give_back_drive`.
         """
+        self.stop_pumas()
         self.give_back_drive()
 
     def goal_in_map_frame(self) -> Pose:
@@ -224,6 +245,16 @@ class PumasNavigation(SucceedsOnObservingTrue, MotionStatechartNode):
         message.header.frame_id = str(self.world.root.name.name)
         message.header.stamp = self.ros_node.get_clock().now().to_msg()
         return message
+
+    def stop_pumas(self) -> None:
+        """
+        Stop the base and have Pumas drop :attr:`goal`, if it was sent :attr:`goal` since
+        it was last stopped.
+        """
+        if not self.goal_sent:
+            return
+        self.stop_publisher.publish(Empty())
+        self.goal_sent = False
 
     def give_back_drive(self) -> None:
         """
