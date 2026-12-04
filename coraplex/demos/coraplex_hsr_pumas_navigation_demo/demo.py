@@ -83,7 +83,8 @@ class CornerNavigationDemonstration(RobotDemonstration):
             )
         ]
 
-    def build_statechart(self, *, context: StatechartContext) -> Statechart:
+    @called_positionally
+    def build_statechart(self, context: StatechartContext) -> Statechart:
         """
         Drive to the corner, then past it, from where the robot stands when the plan is
         built.
