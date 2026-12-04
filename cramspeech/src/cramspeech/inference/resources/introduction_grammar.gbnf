@@ -1,0 +1,9 @@
+# A guest's name and favourite drink as the model writes them: each is either what the guest
+# said or null when the guest did not say it. A name is one to three words without
+# punctuation. Values may not hold a quote, a backslash, angle brackets or control
+# characters, so a value always ends at its closing quote.
+
+root ::= "{\"name\":" (name | "null") ",\"drink\":" (words | "null") "}"
+name ::= "\"" name-word (" " name-word){0,2} "\""
+name-word ::= [^ <>"\\,.;:!?()\x00-\x1F]+
+words ::= "\"" [^<>"\\\x00-\x1F]+ "\""
