@@ -1,11 +1,11 @@
 """
-The HSR drives around a corner: ahead to the corner, then, turned towards the side the
-corner bends to, further on; see the README for how to run it.
+The HSR drives around the west end of the kitchen island of the kitchen lab, from its
+south side to its north side; see the README for how to run it.
 """
 
 from __future__ import annotations
 
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 
 import numpy as np
 
@@ -18,8 +18,14 @@ from cramph.context import ContextExtension, StatechartContext
 from cramph.statechart import Statechart
 from krrood.patterns.called_positionally import called_positionally
 from krrood_spatial_math.spatial_types import HomogeneousTransformationMatrix, Pose2D
+from semantic_digital_twin.predefined_maps.kitchen_environment import (
+    KitchenEnvironment,
+)
 from semantic_digital_twin.robots.hsrb import HSRB
 from semantic_digital_twin.robots.robot_parts import AbstractRobot
+from semantic_digital_twin.semantic_annotations.semantic_annotations import (
+    KitchenIsland,
+)
 from semantic_digital_twin.specifications.robots import RobotSpecification
 from semantic_digital_twin.specifications.worlds import WorldSpecification
 from semantic_digital_twin.world import World
@@ -28,18 +34,18 @@ from semantic_digital_twin.world import World
 
 
 @dataclass(kw_only=True)
-class CornerNavigationDemonstration(RobotDemonstration):
+class IslandCornerDemonstration(RobotDemonstration):
     """
-    The HSR drives :attr:`distance_to_corner` ahead, turns by :attr:`turning_angle` and
-    drives :attr:`distance_after_corner` further, both with two navigations to poses.
+    The HSR drives from the south side of the kitchen island to its south-west corner,
+    and from there around the west end of the island to its north side, where it faces
+    east along the island.
 
-    The scene is empty: on the real robot, the navigation knows the walls from its own
-    map.
+    Both goals keep :attr:`island_clearance` from the island.
     """
 
     used_robot: type[AbstractRobot] = HSRB
     """
-    The robot that drives around the corner.
+    The robot that drives around the island.
     """
 
     ros_node_name: str = "hsr_pumas_navigation_demo"
@@ -47,33 +53,47 @@ class CornerNavigationDemonstration(RobotDemonstration):
     The name of the ROS node the demonstration runs as.
     """
 
-    distance_to_corner: float = 1.5
+    island_clearance: float = 0.8
     """
-    How far ahead of where the robot starts the corner lies, in meters.
-    """
-
-    turning_angle: float = np.pi / 2
-    """
-    How far the way turns at the corner, in radians; positive turns left.
+    How far the goals lie from the island, in meters, more than the 0.6 m the safety
+    limiter of the real HSR stops at.
     """
 
-    distance_after_corner: float = 1.5
+    robot_start: HomogeneousTransformationMatrix = field(
+        default_factory=lambda: HomogeneousTransformationMatrix.from_xyz_rpy(
+            x=2.3, y=-1.0, yaw=np.pi / 2
+        )
+    )
     """
-    How far past the corner the robot drives, in meters.
+    Where the robot starts in a simulated run: south of the island, between the counter
+    and the island, facing north.
+    """
+
+    map_T_scene: HomogeneousTransformationMatrix = field(
+        default_factory=lambda: HomogeneousTransformationMatrix.from_xyz_rpy(
+            x=0.44, y=0.14, yaw=-0.058
+        )
+    )
+    """
+    Where the kitchen lies in the map frame of the laser map ``apartment_master1``, as
+    fitted for the kitchen to sofa demo; see the README.
     """
 
     def scene_specification(self) -> WorldSpecification:
-        return WorldSpecification()
+        return WorldSpecification(world_source=KitchenEnvironment())
 
     def robot_specification(self) -> RobotSpecification:
-        return RobotSpecification(semantic_annotation_type=self.used_robot)
+        """
+        :return: The HSR at :attr:`robot_start`.
+        """
+        return RobotSpecification(
+            semantic_annotation_type=self.used_robot,
+            odometry_T_robot_start=self.robot_start,
+        )
 
     @called_positionally
     def is_scene_populated(self, world: World) -> bool:
-        """
-        :return: Always True, since the scene holds nothing to add.
-        """
-        return True
+        return bool(world.get_semantic_annotations_by_type(KitchenIsland))
 
     @called_positionally
     def build_context_extensions(self, world: World) -> list[ContextExtension]:
@@ -86,26 +106,32 @@ class CornerNavigationDemonstration(RobotDemonstration):
     @called_positionally
     def build_statechart(self, context: StatechartContext) -> Statechart:
         """
-        Drive to the corner, then past it, from where the robot stands when the plan is
-        built.
+        Drive to the south-west corner of the island, then around its west end to its
+        north side.
         """
-        robot = context.require_extension(extension_type=RobotAccess).robot
-        world_T_start = robot.root.global_pose.homogeneous_matrix
-        world_T_corner = world_T_start @ HomogeneousTransformationMatrix.from_xyz_rpy(
-            x=self.distance_to_corner, yaw=self.turning_angle
-        )
-        world_T_goal = world_T_corner @ HomogeneousTransformationMatrix.from_xyz_rpy(
-            x=self.distance_after_corner
-        )
+        [island] = context.world.get_semantic_annotations_by_type(KitchenIsland)
+        kitchen = island.root.parent_connection.parent
+        outline = island.as_bounding_box_collection_in_frame(kitchen).bounding_box()
+        west_of_island = outline.min_x - self.island_clearance
         statechart = Statechart(context=context)
         statechart.add_node(
             node=Sequence(
                 nodes=[
                     NavigateAction(
-                        planar_goal_pose=Pose2D.from_pose(world_T_corner.pose)
+                        planar_goal_pose=Pose2D.from_xy_yaw(
+                            x=west_of_island,
+                            y=outline.min_y - self.island_clearance,
+                            yaw=np.pi / 2,
+                            reference_frame=kitchen,
+                        )
                     ),
                     NavigateAction(
-                        planar_goal_pose=Pose2D.from_pose(world_T_goal.pose)
+                        planar_goal_pose=Pose2D.from_xy_yaw(
+                            x=west_of_island,
+                            y=outline.max_y + self.island_clearance,
+                            yaw=0.0,
+                            reference_frame=kitchen,
+                        )
                     ),
                 ]
             )
@@ -116,7 +142,7 @@ class CornerNavigationDemonstration(RobotDemonstration):
 # %% running it
 
 
-def main(demonstration: CornerNavigationDemonstration | None = None) -> World:
+def main(demonstration: IslandCornerDemonstration | None = None) -> World:
     """
     Run the demonstration.
 
@@ -124,7 +150,7 @@ def main(demonstration: CornerNavigationDemonstration | None = None) -> World:
         one.
     :return: The world after the run.
     """
-    demonstration = demonstration or CornerNavigationDemonstration(
+    demonstration = demonstration or IslandCornerDemonstration(
         executor_type=KinematicallySimulatedPlanExecutor
     )
     return demonstration.run()
