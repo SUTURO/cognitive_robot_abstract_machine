@@ -22,6 +22,7 @@ from krrood.entity_query_language.factories import (
 from krrood.entity_query_language.query.query import Entity
 from krrood.entity_query_language.predicate import symbolic_function, length
 from krrood.utils import recursive_subclasses
+from krrood_spatial_math.spatial_types import Vector3
 from semantic_digital_twin.predefined_maps.kitchen_environment import KitchenEnvironment
 
 from semantic_digital_twin.reasoning.predicates import (
@@ -35,7 +36,8 @@ from semantic_digital_twin.semantic_annotations.mixins import (
     IsPerceivable,
     HasRootBody,
 )
-from semantic_digital_twin.semantic_annotations.semantic_annotations import Room, Sofa
+from semantic_digital_twin.semantic_annotations.semantic_annotations import Room, Sofa, Table, Shelf, CounterTop, Wall, \
+    Bedroom, LivingRoom
 from semantic_digital_twin.world import World
 from semantic_digital_twin.world_description.geometry import Color
 
@@ -269,3 +271,39 @@ def find_the_room_of_an_object(semantic_annotation: SemanticAnnotation) -> Room 
         )
     )
     return next(query.evaluate(), None)
+
+def closest_object_in_a_room(
+    main_body: Body,
+    object_type: HasRootBody,
+    ignore_dimension: Vector3=Vector3.Z(),
+    *,
+    room_type: type[Room] | None = None,
+) -> Entity[SemanticAnnotation]:
+    """
+    Queries the annotations of a type, nearest to the main body first in a room.
+
+    :param main_body: The body the distance is measured to.
+    :param object_type: The type of the annotations to order.
+    :param ignore_dimension: The dimension left out of the distance.
+    :param room_type: The type of the room whose floor plan the annotations have to
+        stand over, or None to consider the whole world.
+    :return: A query for the annotations, ordered by their planar distance to the main
+        body.
+    """
+    world = main_body._world
+    objects = variable_from(world.get_semantic_annotations_by_type(object_type))
+
+    query = entity(objects)
+    if room_type is not None:
+        room = variable(room_type, world.semantic_annotations)
+        query = query.where(
+            OverFloorPlan(pose=objects.root.global_pose, floor=room.floor.root)
+        )
+
+    return query.ordered_by(
+        variable=compute_euclidean_planar_distance(
+            body1=objects.bodies[0],
+            body2=main_body,
+            ignore_dimension=ignore_dimension,
+        )
+    )
