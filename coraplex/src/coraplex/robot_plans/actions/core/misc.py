@@ -19,7 +19,11 @@ from coraplex.robot_plans.actions.base import Action, SequentialAction
 from coraplex.robot_plans.actions.core.exceptions import DetectionTargetMissing
 from coraplex.robot_plans.actions.core.navigation import LookAtAction, NavigateAction
 from coraplex.robot_plans.actions.core.robot_body import MoveManipulatorAction
-from coraplex.robot_plans.mixins import HasArmParameter, MovesToolCenterPoint
+from coraplex.robot_plans.mixins import (
+    HasArmParameter,
+    HasCameraParameter,
+    MovesToolCenterPoint,
+)
 from krrood_spatial_math.spatial_types import (
     HomogeneousTransformationMatrix,
     RotationMatrix,
@@ -53,7 +57,7 @@ class Perceives(Action, ABC):
 
 
 @dataclass(eq=False, repr=False, kw_only=True)
-class DetectAction(Perceives, SequentialAction):
+class DetectAction(Perceives, SequentialAction, HasCameraParameter):
     """
     Detects an object and writes the pose it is seen at into the world.
 
@@ -138,6 +142,7 @@ class DetectAction(Perceives, SequentialAction):
             self.robot,
             self.world,
             trust_detected_orientation=self.trust_detected_orientation,
+            camera=self.camera,
         )
 
     def _box_around_robot(self) -> VolumetricBoundingBox:

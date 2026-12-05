@@ -798,6 +798,27 @@ def test_the_plan_captures_frames_through_the_simulated_perception(
     assert simulated_perception.recorded_steps == [RunStep.CAPTURE_FRAME]
 
 
+def test_candidates_tried_in_a_copy_of_the_world_capture_no_frames(
+    cylinder_bot_world,
+) -> None:
+    """
+    A candidate is tried in a copy of the world, of which the cameras of the running
+    simulation see nothing, so the trials do not take the frame capture over.
+    """
+    demonstration = RecordingDemonstration(
+        world=cylinder_bot_world,
+        used_robot=MinimalRobot,
+        simulated_perception=RecordingSimulatedPerception(),
+    )
+
+    executor = demonstration.create_executor(cylinder_bot_world)
+
+    assert not any(
+        isinstance(extension, CameraFrameCapture)
+        for extension in executor.supplied_context_extensions
+    )
+
+
 # %% event segmentation
 
 

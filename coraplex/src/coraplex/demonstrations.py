@@ -473,22 +473,23 @@ class RobotDemonstration(ABC):
         executor_type = self.executor_type
         if self.simulation is not None:
             executor_type = partial(executor_type, simulation=self.simulation)
-        context_extensions = self.build_context_extensions(world)
-        if self.simulated_perception is not None:
-            context_extensions.append(
-                CameraFrameCapture(
-                    capture_frame=self.simulated_perception.capture_frame
-                )
-            )
         executor = executor_type(
             context=StatechartContext.with_extensions(
-                world=world, extensions=context_extensions
+                world=world, extensions=self.build_context_extensions(world)
             ),
             ros_node=self.ros_node,
             collision_avoidance=self.collision_avoidance,
             debug=self.debug,
             extensions=[] if self.visualization is None else [self.visualization],
         )
+        if self.simulated_perception is not None:
+            # Added after the executor took the supplied extensions, so that the copies
+            # of the world candidates are tried in do not take it over.
+            executor.context.add_extension(
+                extension=CameraFrameCapture(
+                    capture_frame=self.simulated_perception.capture_frame
+                )
+            )
         if self.simulation_time_per_action is not None and isinstance(
             executor, SimulatedPlanExecutor
         ):

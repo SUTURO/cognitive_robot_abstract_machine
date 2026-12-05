@@ -5,24 +5,38 @@ Every action performed by each of the robots the plans are written for.
 import json
 from copy import deepcopy
 from dataclasses import dataclass, field
+from itertools import islice
 
 import numpy as np
 import pytest
 from rustworkx.rustworkx import NoEdgeBetweenNodes
-from typing_extensions import Generator, Iterable
+from typing_extensions import Generator, Iterable, Iterator
 
 from coraplex.datastructures.enums import DetectionTechnique
 from coraplex.datastructures.trajectory import PoseTrajectory
-from coraplex.exceptions import NoFloorBelowRobot
+from coraplex.exceptions import MotionDidNotFinish, NoFloorBelowRobot
+from coraplex.locations.base import Location
+from coraplex.locations.locations import (
+    ClearViewLocation,
+    CloseVisibilityLocation,
+    CostmapLocation,
+    NavigableLocation,
+)
 from coraplex.plans.plan_transformation import PlanRewriting
 from coraplex.robot_plans.actions.base import Action
 from coraplex.robot_plans.actions.composite.carrying import CarryAction
 from coraplex.robot_plans.actions.composite.facing import FaceAndLookAtAction
 from coraplex.robot_plans.actions.composite.searching import (
+    DifferentDirectionLocation,
     LookAtAndDetectAction,
     SearchAction,
+    SearchRoomAction,
+    SearchSurfaceAction,
 )
-from coraplex.robot_plans.actions.composite.transporting import MoveAndPlaceAction
+from coraplex.robot_plans.actions.composite.transporting import (
+    MoveAndPickUpAction,
+    MoveAndPlaceAction,
+)
 from coraplex.robot_plans.actions.composite.transporting import TransportAction
 from coraplex.robot_plans.actions.core.container import OpenAction, CloseAction
 from coraplex.robot_plans.actions.core.exceptions import (
@@ -32,6 +46,7 @@ from coraplex.robot_plans.actions.core.exceptions import (
 from coraplex.robot_plans.actions.core.misc import DetectAction, MoveToReach
 from coraplex.robot_plans.actions.core.navigation import (
     FaceAtAction,
+    GetReadyToDriveAction,
     NavigateAction,
     LookAtAction,
     ElevatorNavigation,
@@ -54,10 +69,11 @@ from coraplex.robot_plans.actions.core.robot_body import (
     MoveManipulatorAction,
 )
 from coraplex.robot_plans.plan_transformations import (
+    GetReadyToDriveToPickUp,
     OpenDrawerBeforeMoveAndPickUp,
     ParkArmsBeforeFirstAction,
 )
-from cramph.composites import Parallel, Sequence, TryInOrder
+from cramph.composites import Parallel, Sequence, StatementNode, TryInOrder
 from cramph.context import ContextExtension, StatechartContext
 from cramph.data_types import LifeCycleValue
 from cramph.executor import StatechartExecutor
@@ -87,6 +103,7 @@ from giskardpy.motion_statechart.tasks.joint_tasks import (
 )
 from giskardpy.motion_statechart.tasks.pointing import Pointing
 from giskardpy.motion_statechart.weights import DefaultWeights
+from krrood.entity_query_language.backends import EntityQueryLanguageGenerativeBackend
 from krrood.entity_query_language.factories import a, variable
 from krrood_spatial_math.spatial_types import (
     HomogeneousTransformationMatrix,
@@ -115,9 +132,12 @@ from semantic_digital_twin.datastructures.prefixed_name import PrefixedName
 from semantic_digital_twin.exceptions import MissingMovableJointError
 from semantic_digital_twin.grasping.grasp_candidates import GraspCandidate
 from giskardpy.motion_statechart.cruise_velocities import DefaultCruiseVelocity
+from semantic_digital_twin.predefined_maps.kitchen_environment import (
+    KitchenEnvironment,
+)
 from semantic_digital_twin.reasoning.robot_predicates import get_visible_bodies
 from semantic_digital_twin.robots.garmi import Garmi
-from semantic_digital_twin.robots.hsrb import HSRB
+from semantic_digital_twin.robots.hsrb import HSRB, HSRBHeadRGBDCamera
 from semantic_digital_twin.robots.pr2 import PR2
 from semantic_digital_twin.robots.robot_part_mixins import (
     HasMobileBase,
@@ -126,10 +146,16 @@ from semantic_digital_twin.robots.robot_part_mixins import (
 from semantic_digital_twin.robots.robot_parts import AbstractRobot, Arm, EndEffector
 from semantic_digital_twin.robots.stretch import Stretch
 from semantic_digital_twin.robots.tiago import Tiago
+from semantic_digital_twin.semantic_annotations.mixins import (
+    HasRootBody,
+    HasSupportingSurface,
+)
 from semantic_digital_twin.semantic_annotations.semantic_annotations import (
+    Cereal,
     Cup,
     Milk,
     Spoon,
+    Table,
 )
 from semantic_digital_twin.semantic_annotations.semantic_annotations import (
     Door,
@@ -141,15 +167,25 @@ from semantic_digital_twin.semantic_annotations.semantic_annotations import (
     Level,
 )
 from semantic_digital_twin.specifications.connections import (
+    Connection6DoFSpecification,
     PrismaticConnectionSpecification,
 )
+from semantic_digital_twin.specifications.kinematic_structure_entities import (
+    BodySpecification,
+)
+from semantic_digital_twin.specifications.robots import RobotSpecification
+from semantic_digital_twin.specifications.worlds import WorldSpecification
 from semantic_digital_twin.world import World
 from semantic_digital_twin.world_description.connections import (
     ActiveConnection1DOF,
     DifferentialDrive,
     FixedConnection,
 )
-from semantic_digital_twin.world_description.geometry import Cylinder, Scale
+from semantic_digital_twin.world_description.geometry import (
+    Cylinder,
+    Scale,
+    VolumetricBoundingBox,
+)
 from semantic_digital_twin.world_description.shape_collection import ShapeCollection
 from semantic_digital_twin.world_description.world_entity import Body
 from ..conftest import (
@@ -1346,6 +1382,1084 @@ def test_a_search_tries_the_looks_it_is_given_in_turn(
 
     [try_in_order] = nodes_of_type(search, TryInOrder)
     assert try_in_order.nodes == [look_up]
+
+
+# %% searching the surfaces of a room
+
+
+@pytest.fixture
+def hsr_in_the_living_room() -> HSRB:
+    """
+    The HSR in a kitchen environment of its own, standing in the living room.
+    """
+    world = WorldSpecification(
+        world_source=KitchenEnvironment(),
+        robots=[
+            RobotSpecification(
+                semantic_annotation_type=HSRB,
+                odometry_T_robot_start=HomogeneousTransformationMatrix.from_xyz_rpy(
+                    x=1.6, y=2.0
+                ),
+            )
+        ],
+    ).create_world()
+    [robot] = world.get_semantic_annotations_by_type(HSRB)
+    return robot
+
+
+def surface_box(*, surface: HasSupportingSurface) -> VolumetricBoundingBox:
+    """
+    :return: The box around the surface, in the frame of the world.
+    """
+    return surface.root.collision.as_bounding_box_collection_in_frame(
+        surface._world.root
+    ).bounding_box()
+
+
+def target_above_the_middle(*, surface: HasSupportingSurface) -> Pose:
+    """
+    :return: Where a room search looks at the surface, above the middle of its top.
+    """
+    top = surface_box(surface=surface)
+    return Pose.from_xyz_rpy(
+        float(top.center.x),
+        float(top.center.y),
+        top.max_z + SearchSurfaceAction.look_height,
+        reference_frame=surface._world.root,
+    )
+
+
+def standing_pose_around(*, target: Pose, distance: float, angle: float) -> Pose2D:
+    """
+    :return: A pose `distance` from `target` along the floor, in the direction `angle`
+        from the x-axis of the world, facing `target`.
+    """
+    return Pose2D.from_xy_yaw(
+        x=float(target.x) + distance * np.cos(angle),
+        y=float(target.y) + distance * np.sin(angle),
+        yaw=angle + np.pi,
+        reference_frame=target.reference_frame,
+    )
+
+
+def spawn_box(*, world: World, name: str, scale: Scale, center: Point3) -> Body:
+    """
+    :return: A new box of the scale, fixed with its middle at `center`.
+    """
+    return BodySpecification.box(
+        name,
+        scale,
+        parent_T_self=HomogeneousTransformationMatrix.from_xyz_rpy(
+            x=float(center.x),
+            y=float(center.y),
+            z=float(center.z),
+            reference_frame=world.root,
+        ),
+    ).spawn(world)
+
+
+def place_on(
+    *, surface: HasSupportingSurface, annotation_type: type[HasRootBody], name: str
+) -> HasRootBody:
+    """
+    :return: A new box of the type, standing in the middle of the top of the surface.
+    """
+    world = surface._world
+    height = 0.2
+    top = surface_box(surface=surface)
+    placed = annotation_type.get_annotation_specification(
+        name,
+        BodySpecification.box(
+            name,
+            Scale(0.07, 0.07, height),
+            connection_specification=Connection6DoFSpecification(),
+        ),
+    ).spawn(world)
+    placed.root.parent_connection.origin = HomogeneousTransformationMatrix.from_xyz_rpy(
+        x=float(top.center.x),
+        y=float(top.center.y),
+        z=top.max_z + height / 2,
+        reference_frame=world.root,
+    )
+    return placed
+
+
+@dataclass(kw_only=True)
+class GivenPoses(Location):
+    """
+    A location offering the poses it is given, in that order.
+    """
+
+    poses: list[Pose2D]
+    """
+    The poses offered.
+    """
+
+    def candidates(self) -> Iterator[Pose2D]:
+        yield from self.poses
+
+
+def test_a_navigable_location_offers_only_the_poses_the_base_can_stand_at(
+    hsr_in_the_living_room: HSRB,
+) -> None:
+    """
+    The middle of the coffee table is no place for the base, the free floor next to it
+    is.
+    """
+    robot = hsr_in_the_living_room
+    world = robot._world
+    floor = world.get_semantic_annotation_by_name("living_room").floor
+    table = world.get_semantic_annotation_by_name("coffee_table").root.global_pose
+    free_space = floor.navigable_space(robot=robot, margin=0.0)
+    on_the_table = Pose2D.from_xy_yaw(
+        x=float(table.x), y=float(table.y), yaw=0.0, reference_frame=world.root
+    )
+    beside_the_table = Pose2D(
+        free_space.nearest_free_point(point=on_the_table.position), yaw=0.0
+    )
+
+    navigable = NavigableLocation(
+        location=GivenPoses(poses=[on_the_table, beside_the_table]),
+        context=context_of(robot_extensions(robot)),
+        floors=[floor],
+    )
+
+    offered = list(navigable)
+    assert len(offered) == 1
+    assert offered[0] is beside_the_table
+
+
+def test_a_close_visibility_location_stands_within_three_spreads_of_the_grasping_distance(
+    hsr_in_the_living_room: HSRB,
+) -> None:
+    """
+    The coffee table is seen from anywhere around it, but the poses offered first stand
+    about as far from the middle of its top as the arm grasps from.
+    """
+    robot = hsr_in_the_living_room
+    world = robot._world
+    target = target_above_the_middle(
+        surface=world.get_semantic_annotation_by_name("coffee_table")
+    )
+    [arm] = robot.all_arms
+    location = CloseVisibilityLocation(
+        target_pose=target, context=context_of(robot_extensions(robot)), arm=arm
+    )
+    farthest = (
+        float(arm.approximate_length()) * location.reach_fraction
+        + 3 * location.ring_standard_deviation * location.map_resolution
+    )
+
+    stand_offs = [
+        float(np.linalg.norm(pose.position.to_np()[:2] - target.position.to_np()[:2]))
+        for pose in islice(location, 20)
+    ]
+
+    assert max(stand_offs) <= farthest
+
+
+@dataclass(kw_only=True)
+class ViewOfTheCoffeeTable:
+    """
+    The robot in the living room, with a place to look at above the coffee table and a
+    pose to look at it from.
+    """
+
+    robot: HSRB
+    """
+    The robot that looks.
+    """
+
+    target: Pose
+    """
+    Where a room search looks at the coffee table, above the middle of its top.
+    """
+
+    west: Pose2D
+    """
+    A pose a meter west of :attr:`target`, facing it.
+    """
+
+    region: VolumetricBoundingBox
+    """
+    The region above the top of the coffee table.
+    """
+
+
+@pytest.fixture
+def view_of_the_coffee_table(hsr_in_the_living_room: HSRB) -> ViewOfTheCoffeeTable:
+    """
+    :return: The HSR in the living room, looking at the coffee table from the west.
+    """
+    robot = hsr_in_the_living_room
+    world = robot._world
+    coffee_table = world.get_semantic_annotation_by_name("coffee_table")
+    target = target_above_the_middle(surface=coffee_table)
+    box = surface_box(surface=coffee_table)
+    return ViewOfTheCoffeeTable(
+        robot=robot,
+        target=target,
+        west=standing_pose_around(target=target, distance=1.0, angle=np.pi),
+        region=VolumetricBoundingBox(
+            origin=HomogeneousTransformationMatrix(reference_frame=world.root),
+            min_x=box.min_x,
+            min_y=box.min_y,
+            min_z=box.min_z,
+            max_x=box.max_x,
+            max_y=box.max_y,
+            max_z=box.max_z + SearchSurfaceAction.detection_height,
+        ),
+    )
+
+
+def test_a_clear_view_location_offers_no_pose_a_body_hides_a_target_from(
+    view_of_the_coffee_table: ViewOfTheCoffeeTable,
+) -> None:
+    """
+    A screen halfway between the pose west of the coffee table and the place looked at
+    hides that place.
+    """
+    view = view_of_the_coffee_table
+    world = view.robot._world
+    spawn_box(
+        world=world,
+        name="screen",
+        scale=Scale(0.1, 0.3, 1.6),
+        center=Point3(
+            (float(view.west.x) + float(view.target.x)) / 2,
+            float(view.target.y),
+            0.8,
+            reference_frame=world.root,
+        ),
+    )
+
+    clear_views = ClearViewLocation(
+        location=GivenPoses(poses=[view.west]),
+        context=context_of(robot_extensions(view.robot)),
+        camera=view.robot.get_default_camera(),
+        targets=[view.target.position],
+        viewed_region=view.region,
+    )
+
+    assert list(clear_views) == []
+
+
+def test_a_clear_view_location_sees_past_what_stands_in_the_viewed_region(
+    view_of_the_coffee_table: ViewOfTheCoffeeTable,
+) -> None:
+    """
+    A box standing on the coffee table around the place looked at may be what the robot
+    looks for, so it hides nothing.
+    """
+    view = view_of_the_coffee_table
+    world = view.robot._world
+    spawn_box(
+        world=world,
+        name="box_on_the_table",
+        scale=Scale(0.1, 0.1, 0.3),
+        center=Point3(
+            float(view.target.x),
+            float(view.target.y),
+            view.region.min_z + 0.15,
+            reference_frame=world.root,
+        ),
+    )
+
+    clear_views = ClearViewLocation(
+        location=GivenPoses(poses=[view.west]),
+        context=context_of(robot_extensions(view.robot)),
+        camera=view.robot.get_default_camera(),
+        targets=[view.target.position],
+        viewed_region=view.region,
+    )
+
+    assert list(clear_views) == [view.west]
+
+
+def test_a_clear_view_location_looks_from_the_joint_state_it_is_given(
+    view_of_the_coffee_table: ViewOfTheCoffeeTable,
+) -> None:
+    """
+    A screen a meter high hides a place a meter above the floor from the camera with the
+    torso down, but not with it up.
+    """
+    view = view_of_the_coffee_table
+    world = view.robot._world
+    a_meter_up = Point3(
+        float(view.target.x), float(view.target.y), 1.0, reference_frame=world.root
+    )
+    spawn_box(
+        world=world,
+        name="screen",
+        scale=Scale(0.1, 0.3, 1.0),
+        center=Point3(
+            (float(view.west.x) + float(view.target.x)) / 2,
+            float(view.target.y),
+            0.5,
+            reference_frame=world.root,
+        ),
+    )
+
+    offered = {
+        torso_state: list(
+            ClearViewLocation(
+                location=GivenPoses(poses=[view.west]),
+                context=context_of(robot_extensions(view.robot)),
+                camera=view.robot.get_default_camera(),
+                joint_state=view.robot.get_torso().get_joint_state_by_type(torso_state),
+                targets=[a_meter_up],
+                viewed_region=view.region,
+            )
+        )
+        for torso_state in (TorsoState.LOW, TorsoState.HIGH)
+    }
+
+    assert offered == {TorsoState.LOW: [], TorsoState.HIGH: [view.west]}
+
+
+def search_looking_from(*, standing_pose: Pose2D, target: Pose) -> SearchAction:
+    """
+    :return: A search for milk, driving straight to `standing_pose` and looking at
+        `target`.
+    """
+    return SearchAction(
+        navigate=NavigateAction(planar_goal_pose=standing_pose),
+        looks=[
+            LookAtAndDetectAction(
+                look_at=LookAtAction(look_target=target),
+                detect=DetectAction(
+                    technique=DetectionTechnique.TYPES, object_sem_annotation=Milk
+                ),
+            )
+        ],
+    )
+
+
+def test_a_location_from_a_different_direction_offers_every_pose_while_the_earlier_search_stood_nowhere(
+    view_of_the_coffee_table: ViewOfTheCoffeeTable,
+) -> None:
+    """
+    An earlier search that never drove anywhere looked from no direction to keep away
+    from.
+    """
+    view = view_of_the_coffee_table
+    east = standing_pose_around(target=view.target, distance=1.0, angle=0.0)
+
+    location = DifferentDirectionLocation(
+        location=GivenPoses(poses=[view.west, east]),
+        target=view.target.position,
+        earlier_action=search_looking_from(standing_pose=view.west, target=view.target),
+    )
+
+    assert list(location) == [view.west, east]
+
+
+def test_a_location_from_a_different_direction_leaves_out_the_poses_near_the_earlier_direction(
+    view_of_the_coffee_table: ViewOfTheCoffeeTable,
+) -> None:
+    """
+    The earlier search looked at the coffee table from the west, finding no milk there.
+    """
+    view = view_of_the_coffee_table
+    earlier_search = search_looking_from(standing_pose=view.west, target=view.target)
+    with pytest.raises(MotionDidNotFinish):
+        run_plan(earlier_search, robot_extensions(view.robot))
+    sixty_degrees_away, a_hundred_degrees_away, opposite = (
+        standing_pose_around(
+            target=view.target, distance=1.0, angle=np.pi - np.radians(degrees)
+        )
+        for degrees in (60, 100, 180)
+    )
+
+    location = DifferentDirectionLocation(
+        location=GivenPoses(
+            poses=[sixty_degrees_away, a_hundred_degrees_away, opposite]
+        ),
+        target=view.target.position,
+        earlier_action=earlier_search,
+    )
+
+    assert list(location) == [a_hundred_degrees_away, opposite]
+
+
+def test_a_room_search_searches_the_open_surfaces_of_the_room_the_nearest_first(
+    hsr_in_the_living_room: HSRB,
+) -> None:
+    """
+    The desk, the sofa and the coffee table stand in the living room, in this order of
+    their distance to the robot.
+    """
+    robot = hsr_in_the_living_room
+    world = robot._world
+    search = SearchRoomAction(
+        object_type=Milk, room=world.get_semantic_annotation_by_name("living_room")
+    )
+
+    expand(search, robot_extensions(robot))
+
+    assert list(search.search_of_surface) == [
+        world.get_semantic_annotation_by_name(name)
+        for name in ("desk", "sofa", "coffee_table")
+    ]
+
+
+def test_a_room_search_says_on_which_surface_it_found_the_object(
+    hsr_in_the_living_room: HSRB,
+) -> None:
+    """
+    Cereal on the counter top, the farther of the two kitchen surfaces, is found there
+    after the sideboard was searched in vain.
+    """
+    robot = hsr_in_the_living_room
+    world = robot._world
+    counter_top = world.get_semantic_annotation_by_name("counter_top")
+    place_on(surface=counter_top, annotation_type=Cereal, name="cereal")
+    search = SearchRoomAction(
+        object_type=Cereal, room=world.get_semantic_annotation_by_name("kitchen")
+    )
+
+    run_plan(search, robot_extensions(robot))
+
+    assert search.found_surface is counter_top
+
+
+def test_a_room_search_fails_where_the_object_is_not(
+    hsr_in_the_living_room: HSRB,
+) -> None:
+    """
+    Searching the bedroom for the milk on the coffee table of the living room finds
+    nothing.
+    """
+    robot = hsr_in_the_living_room
+    world = robot._world
+    coffee_table = world.get_semantic_annotation_by_name("coffee_table")
+    place_on(surface=coffee_table, annotation_type=Milk, name="milk")
+    search = SearchRoomAction(
+        object_type=Milk, room=world.get_semantic_annotation_by_name("bed_room")
+    )
+
+    with pytest.raises(MotionDidNotFinish):
+        run_plan(search, robot_extensions(robot))
+
+    assert search.found_surface is None
+
+
+def test_a_room_search_moves_a_seen_object_without_turning_it(
+    hsr_in_the_living_room: HSRB,
+) -> None:
+    """
+    A perception that only locates objects would lay them on their side: each detection
+    of the search takes over where the object is seen, but not how it is turned.
+    """
+    robot = hsr_in_the_living_room
+    world = robot._world
+    search = SearchRoomAction(
+        object_type=Milk, room=world.get_semantic_annotation_by_name("living_room")
+    )
+
+    expand(search, robot_extensions(robot))
+
+    looks = [
+        look
+        for surface_searches in (
+            search.search_of_surface,
+            search.search_from_another_direction_of_surface,
+        )
+        for surface_search in surface_searches.values()
+        for look in surface_search.looks
+    ]
+    assert {look.detect.trust_detected_orientation for look in looks} == {False}
+
+
+def test_a_surface_search_raises_the_torso_just_high_enough_to_overlook_the_top(
+    hsr_in_the_living_room: HSRB,
+) -> None:
+    """
+    With its torso down, the head camera of the HSR is high enough to look down on the
+    coffee table, but lower than the other tops; halfway up, it is higher than all of
+    them.
+
+    Raised further, its parked hand hides half of the camera image.
+    """
+    robot = hsr_in_the_living_room
+    world = robot._world
+    torso_states = {}
+    for room_name in ("kitchen", "living_room"):
+        search = SearchRoomAction(
+            object_type=Milk, room=world.get_semantic_annotation_by_name(room_name)
+        )
+        expand(search, robot_extensions(robot))
+        for surface, surface_search in search.search_of_surface.items():
+            [raise_torso] = [
+                step
+                for step in surface_search.nodes
+                if isinstance(step, MoveTorsoAction)
+            ]
+            torso_states[surface.name.name] = raise_torso.torso_state
+
+    assert torso_states == {
+        "sideboard": TorsoState.MID,
+        "counter_top": TorsoState.MID,
+        "desk": TorsoState.MID,
+        "sofa": TorsoState.LOW,
+        "coffee_table": TorsoState.LOW,
+    }
+
+
+def test_a_room_search_looks_through_the_camera_it_is_given(
+    hsr_in_the_living_room: HSRB,
+) -> None:
+    """
+    The HSR searches with the Asus Xtion on top of its head rather than its default
+    camera.
+    """
+    robot = hsr_in_the_living_room
+    world = robot._world
+    [xtion] = world.get_semantic_annotations_by_type(HSRBHeadRGBDCamera)
+    search = SearchRoomAction(
+        object_type=Milk,
+        room=world.get_semantic_annotation_by_name("living_room"),
+        camera=xtion,
+    )
+
+    expand(search, robot_extensions(robot))
+
+    looks = [
+        look
+        for surface_searches in (
+            search.search_of_surface,
+            search.search_from_another_direction_of_surface,
+        )
+        for surface_search in surface_searches.values()
+        for look in surface_search.looks
+    ]
+    assert {look.look_at.camera for look in looks} == {xtion}
+
+
+def test_a_room_search_keeps_its_obstacle_clearance_in_every_surface_search(
+    hsr_in_the_living_room: HSRB,
+) -> None:
+    """
+    Both passes over every surface keep the room search's distance to obstacles, so the
+    base keeps it on the way to and while standing at each surface.
+    """
+    robot = hsr_in_the_living_room
+    world = robot._world
+    search = SearchRoomAction(
+        object_type=Milk,
+        room=world.get_semantic_annotation_by_name("living_room"),
+        obstacle_clearance=0.25,
+    )
+
+    expand(search, robot_extensions(robot))
+
+    surface_searches = [
+        *search.search_of_surface.values(),
+        *search.search_from_another_direction_of_surface.values(),
+    ]
+    assert {
+        surface_search.obstacle_clearance for surface_search in surface_searches
+    } == {search.obstacle_clearance}
+
+
+def test_a_surface_search_uses_its_camera_for_detection(
+    hsr_in_the_living_room: HSRB,
+) -> None:
+    """
+    Detection uses the same camera as the look.
+    """
+    robot = hsr_in_the_living_room
+    world = robot._world
+    [camera] = world.get_semantic_annotations_by_type(HSRBHeadRGBDCamera)
+    search = SearchSurfaceAction(
+        object_type=Milk,
+        surface=world.get_semantic_annotation_by_name("coffee_table"),
+        floors=[world.get_semantic_annotation_by_name("living_room").floor],
+        camera=camera,
+    )
+
+    expand(search, robot_extensions(robot))
+
+    [first_look, *_] = search.looks
+    assert first_look.detect._build_query().camera is camera
+
+
+def test_a_surface_search_looks_above_the_sofa_seat(
+    hsr_in_the_living_room: HSRB,
+) -> None:
+    """
+    The sofa's seating surface defines where to look and detect.
+    """
+    robot = hsr_in_the_living_room
+    world = robot._world
+    sofa = world.get_semantic_annotation_by_name("sofa")
+    seat = sofa.supporting_surface.area.as_bounding_box_collection_in_frame(
+        world.root
+    ).bounding_box()
+    search = SearchSurfaceAction(
+        object_type=Milk,
+        surface=sofa,
+        floors=[world.get_semantic_annotation_by_name("living_room").floor],
+    )
+
+    expand(search, robot_extensions(robot))
+
+    [first_look, *_] = search.looks
+    assert float(first_look.look_at.look_target.z) == pytest.approx(
+        seat.max_z + search.look_height
+    )
+    assert first_look.detect.detection_box.min_z == pytest.approx(
+        seat.max_z - search.detection_margin
+    )
+
+
+def test_a_surface_search_finds_an_object_on_the_sofa_seat(
+    hsr_in_the_living_room: HSRB,
+) -> None:
+    """
+    The search finds an object on the sofa's seating surface.
+    """
+    robot = hsr_in_the_living_room
+    world = robot._world
+    sofa = world.get_semantic_annotation_by_name("sofa")
+    seat = sofa.supporting_surface.area.as_bounding_box_collection_in_frame(
+        world.root
+    ).bounding_box()
+    milk = place_on(surface=sofa, annotation_type=Milk, name="milk")
+    height_above_surface = (
+        float(milk.root.global_pose.z) - surface_box(surface=sofa).max_z
+    )
+    milk.root.parent_connection.origin = HomogeneousTransformationMatrix.from_xyz_rpy(
+        x=float(seat.center.x),
+        y=float(seat.center.y),
+        z=seat.max_z + height_above_surface,
+        reference_frame=world.root,
+    )
+    search = SearchSurfaceAction(
+        object_type=Milk,
+        surface=sofa,
+        floors=[world.get_semantic_annotation_by_name("living_room").floor],
+    )
+
+    run_plan(search, robot_extensions(robot))
+
+    assert search.life_cycle_state == LifeCycleValue.SUCCEEDED
+
+
+def test_looking_through_the_xtion_the_hsr_searches_every_top_with_its_torso_down(
+    hsr_in_the_living_room: HSRB,
+) -> None:
+    """
+    With the torso down, the Asus Xtion on top of the head of the HSR is higher than the
+    places it looks at above each top of the kitchen and the living room.
+    """
+    robot = hsr_in_the_living_room
+    world = robot._world
+    [xtion] = world.get_semantic_annotations_by_type(HSRBHeadRGBDCamera)
+    torso_states = {}
+    for room_name in ("kitchen", "living_room"):
+        search = SearchRoomAction(
+            object_type=Milk,
+            room=world.get_semantic_annotation_by_name(room_name),
+            camera=xtion,
+        )
+        expand(search, robot_extensions(robot))
+        for surface, surface_search in search.search_of_surface.items():
+            [raise_torso] = [
+                step
+                for step in surface_search.nodes
+                if isinstance(step, MoveTorsoAction)
+            ]
+            torso_states[surface.name.name] = raise_torso.torso_state
+
+    assert torso_states == {
+        "sideboard": TorsoState.LOW,
+        "counter_top": TorsoState.LOW,
+        "desk": TorsoState.LOW,
+        "sofa": TorsoState.LOW,
+        "coffee_table": TorsoState.LOW,
+    }
+
+
+def test_a_surface_search_drives_with_the_torso_down_and_raises_it_only_to_look(
+    hsr_in_the_living_room: HSRB,
+) -> None:
+    """
+    Before it drives, the robot lowers its torso and looks the way it drives; it raises
+    the torso once it stands, then looks at the top.
+    """
+    robot = hsr_in_the_living_room
+    world = robot._world
+    search = SearchRoomAction(
+        object_type=Milk, room=world.get_semantic_annotation_by_name("kitchen")
+    )
+
+    expand(search, robot_extensions(robot))
+
+    assert {
+        surface.name.name: [type(step) for step in surface_search.nodes]
+        for surface, surface_search in search.search_of_surface.items()
+    } == {
+        name: [GetReadyToDriveAction, StatementNode, MoveTorsoAction, TryInOrder]
+        for name in ("sideboard", "counter_top")
+    }
+
+
+def test_getting_ready_to_drive_lowers_the_torso_and_looks_straight_ahead(
+    hsr_in_the_living_room: HSRB,
+) -> None:
+    """
+    The robot looks at a place in front of its base, wherever the base stands.
+    """
+    robot = hsr_in_the_living_room
+    getting_ready = GetReadyToDriveAction()
+
+    expand(getting_ready, robot_extensions(robot))
+
+    [lower_torso] = nodes_of_type(getting_ready, MoveTorsoAction)
+    [look] = nodes_of_type(getting_ready, LookAtAction)
+    camera_height = robot._world.compute_forward_kinematics_np(
+        robot.root, robot.get_default_camera().root
+    )[2, 3]
+    assert lower_torso.torso_state is TorsoState.LOW
+    assert look.look_target.reference_frame is robot.root
+    assert look.look_target.position.to_np()[:3].flatten() == pytest.approx(
+        [getting_ready.look_distance, 0.0, camera_height]
+    )
+
+
+def test_getting_ready_to_drive_looks_along_each_robots_forward_axis(
+    multiple_robot_apartment_context: tuple[
+        World, AbstractRobot, list[ContextExtension]
+    ],
+) -> None:
+    """
+    The look follows the base's forward direction for each robot.
+    """
+    world, robot, extensions = multiple_robot_apartment_context
+    getting_ready = GetReadyToDriveAction()
+
+    expand(getting_ready, extensions)
+
+    [look] = nodes_of_type(getting_ready, LookAtAction)
+    base_rotation = world.compute_forward_kinematics_np(
+        robot.root, robot.mobile_base.root
+    )[:3, :3]
+    forward = base_rotation @ robot.mobile_base.forward_axis.to_np()[:3].flatten()
+    look_direction = look.look_target.position.to_np()[:2].flatten()
+    assert look_direction == pytest.approx(forward[:2] * getting_ready.look_distance)
+
+
+def test_a_torso_move_to_a_height_no_state_reaches_goes_as_high_as_it_can(
+    hsr_in_the_living_room: HSRB,
+) -> None:
+    """
+    The head camera of the HSR cannot reach ten meters, so the torso goes up all the
+    way.
+    """
+    robot = hsr_in_the_living_room
+
+    torso_move = MoveTorsoAction.from_body_height(
+        robot=robot, body=robot.get_default_camera().root, height=10.0
+    )
+
+    assert torso_move.torso_state is TorsoState.HIGH
+
+
+def test_a_pick_up_only_gets_ready_to_drive_before_it_drives(
+    hsr_in_the_living_room: HSRB,
+) -> None:
+    """
+    The robot lowers its torso and looks ahead before it drives to pick something up;
+    the pick-up itself moves the torso as it needs, and nothing follows it.
+    """
+    robot = hsr_in_the_living_room
+    world = robot._world
+    milk = place_on(
+        surface=world.get_semantic_annotation_by_name("counter_top"),
+        annotation_type=Milk,
+        name="milk",
+    )
+    [arm] = robot.all_arms
+    move_and_pick_up = MoveAndPickUpAction.from_standing_position(
+        standing_position=Pose2D(reference_frame=world.root),
+        grasp=milk.grasp_candidates()[0],
+        arm=arm,
+    )
+    executor = simulated_executor(
+        [
+            *robot_extensions(robot),
+            PlanRewriting(transformations=[GetReadyToDriveToPickUp()]),
+        ]
+    )
+
+    executor.prepare(statechart_of(executor, Sequence(nodes=[move_and_pick_up])))
+
+    assert [type(step) for step in move_and_pick_up.nodes] == [
+        GetReadyToDriveAction,
+        NavigateAction,
+        FaceAndLookAtAction,
+        PickUpAction,
+    ]
+
+
+def test_a_pick_up_stands_further_from_the_counter_by_its_free_floor_clearance(
+    hsr_in_the_living_room: HSRB,
+) -> None:
+    """
+    The base keeps its radius and the clearance away from the cabinets under the counter
+    top, whose front is the front of the top.
+    """
+    robot = hsr_in_the_living_room
+    world = robot._world
+    counter_top = world.get_semantic_annotation_by_name("counter_top")
+    milk = place_on(surface=counter_top, annotation_type=Milk, name="milk")
+    [arm] = robot.all_arms
+    free_floor_clearance = 0.1
+    pick_up = MoveAndPickUpAction.from_graspable_by_closest_grasps(
+        milk,
+        arm,
+        context_of(robot_extensions(robot)),
+        free_floor_clearance=free_floor_clearance,
+    )
+    closest = (
+        surface_box(surface=counter_top).max_y
+        + float(robot.mobile_base.base_radius)
+        + free_floor_clearance
+        - CostmapLocation.map_resolution
+    )
+
+    standing_poses = [
+        candidate.navigate.planar_goal_pose
+        for candidate in islice(
+            EntityQueryLanguageGenerativeBackend().evaluate(expression=pick_up), 10
+        )
+    ]
+
+    assert {float(pose.y) >= closest for pose in standing_poses} == {True}
+
+
+def test_a_surface_search_detects_above_the_top_but_not_under_the_table(
+    hsr_world_copy: World,
+) -> None:
+    """
+    The detection region excludes the space below the tabletop.
+    """
+    world = hsr_world_copy
+    [robot] = world.get_semantic_annotations_by_type(HSRB)
+    table = Table.get_annotation_specification(
+        name="thick_table",
+        root_specification=BodySpecification.box(
+            "thick_table",
+            Scale(0.6, 0.6, 0.4),
+            parent_T_self=HomogeneousTransformationMatrix.from_xyz_rpy(
+                x=1.0, y=1.0, z=0.5
+            ),
+        ),
+    ).spawn(world)
+    search = SearchSurfaceAction(
+        object_type=Milk,
+        surface=table,
+        floors=[],
+    )
+
+    expand(search, robot_extensions(robot))
+
+    box = surface_box(surface=table)
+    on_top = Point3(
+        float(box.center.x), float(box.center.y), box.max_z, reference_frame=world.root
+    )
+    underneath = Point3(
+        float(box.center.x), float(box.center.y), box.min_z, reference_frame=world.root
+    )
+    [first_look, *_] = search.looks
+    detection_box = first_look.detect.detection_box
+    assert (detection_box.contains(on_top), detection_box.contains(underneath)) == (
+        True,
+        False,
+    )
+
+
+def test_a_surface_search_finds_an_object_on_its_surface(
+    hsr_in_the_living_room: HSRB,
+) -> None:
+    """
+    A single surface is searched without searching the room it stands in.
+    """
+    robot = hsr_in_the_living_room
+    world = robot._world
+    coffee_table = world.get_semantic_annotation_by_name("coffee_table")
+    place_on(surface=coffee_table, annotation_type=Milk, name="milk")
+    search = SearchSurfaceAction(
+        object_type=Milk,
+        surface=coffee_table,
+        floors=[world.get_semantic_annotation_by_name("living_room").floor],
+    )
+
+    run_plan(search, robot_extensions(robot))
+
+    assert search.life_cycle_state == LifeCycleValue.SUCCEEDED
+
+
+def test_a_room_search_looks_at_every_corner_of_a_top_from_close_in_front_of_it(
+    hsr_in_the_living_room: HSRB,
+) -> None:
+    """
+    Standing as close as the base gets in front of the middle of the longer side of a
+    top, the camera takes in each corner of the top in one of the looks at it.
+    """
+    robot = hsr_in_the_living_room
+    world = robot._world
+    half_camera_angle = (
+        robot.get_default_camera().camera_model.field_of_view.horizontal_angle / 2
+    )
+    covered = {}
+    for room_name in ("kitchen", "living_room"):
+        search = SearchRoomAction(
+            object_type=Milk, room=world.get_semantic_annotation_by_name(room_name)
+        )
+        expand(search, robot_extensions(robot))
+        for surface, surface_search in search.search_of_surface.items():
+            stand_off = (
+                float(robot.mobile_base.base_radius) + surface_search.obstacle_clearance
+            )
+            top = surface_search.top_box
+            lower = top.min_x, top.min_y
+            upper = top.max_x, top.max_y
+            along = 0 if upper[0] - lower[0] >= upper[1] - lower[1] else 1
+            across = 1 - along
+            camera = np.zeros(2)
+            camera[along] = (lower[along] + upper[along]) / 2
+            camera[across] = lower[across] - stand_off
+            look_angles = [
+                np.arctan2(
+                    *(look.look_at.look_target.position.to_np()[:2] - camera)[::-1]
+                )
+                for look in surface_search.looks
+            ]
+            # The outermost looks reach the near corners exactly, up to rounding.
+            covered[surface.name.name] = [
+                any(
+                    abs(np.arctan2(*(np.array(corner) - camera)[::-1]) - look_angle)
+                    <= half_camera_angle + 1e-12
+                    for look_angle in look_angles
+                )
+                for corner in (
+                    (top.min_x, top.min_y),
+                    (top.min_x, top.max_y),
+                    (top.max_x, top.min_y),
+                    (top.max_x, top.max_y),
+                )
+            ]
+
+    assert covered == {
+        name: [True] * 4
+        for name in ("sideboard", "counter_top", "desk", "sofa", "coffee_table")
+    }
+
+
+def test_a_room_search_searches_the_surfaces_again_from_other_directions_last_one_first(
+    hsr_in_the_living_room: HSRB,
+) -> None:
+    """
+    Only once every surface was searched in vain is each searched from another
+    direction, starting with the one the robot stands at.
+    """
+    robot = hsr_in_the_living_room
+    world = robot._world
+    search = SearchRoomAction(
+        object_type=Milk, room=world.get_semantic_annotation_by_name("living_room")
+    )
+
+    expand(search, robot_extensions(robot))
+
+    [searches] = search.nodes
+    assert list(search.search_from_another_direction_of_surface) == list(
+        reversed(search.search_of_surface)
+    )
+    assert searches.nodes == [
+        *search.search_of_surface.values(),
+        *search.search_from_another_direction_of_surface.values(),
+    ]
+
+
+def test_a_room_search_finds_an_object_from_within_three_spreads_of_the_grasping_distance(
+    hsr_in_the_living_room: HSRB,
+) -> None:
+    """
+    The counter top is free only along its front, where the base stands at least half
+    its depth and the base radius away from the middle of its top.
+    """
+    robot = hsr_in_the_living_room
+    world = robot._world
+    counter_top = world.get_semantic_annotation_by_name("counter_top")
+    place_on(surface=counter_top, annotation_type=Cereal, name="cereal")
+    search = SearchRoomAction(
+        object_type=Cereal, room=world.get_semantic_annotation_by_name("kitchen")
+    )
+    [arm] = robot.all_arms
+    top = surface_box(surface=counter_top)
+    closest = (top.max_y - top.min_y) / 2 + float(robot.mobile_base.base_radius)
+    farthest = max(
+        closest,
+        float(arm.approximate_length()) * CloseVisibilityLocation.reach_fraction,
+    ) + (
+        3
+        * CloseVisibilityLocation.ring_standard_deviation
+        * CloseVisibilityLocation.map_resolution
+    )
+
+    run_plan(search, robot_extensions(robot))
+
+    target = search.search_of_surface[counter_top].target_above_the_middle
+    base = robot.root.global_pose.position.to_np()[:2]
+    assert search.found_surface is counter_top
+    assert float(np.linalg.norm(base - target.position.to_np()[:2])) <= farthest
+
+
+def test_a_room_search_finds_an_object_hidden_from_where_it_first_looked_from_another_direction(
+    hsr_in_the_living_room: HSRB,
+) -> None:
+    """
+    A low barrier keeps the base off the west of the coffee table, so the robot first
+    looks from the east, where a board on the table hides the milk; the second time it
+    looks from a direction the board does not hide it from.
+    """
+    robot = hsr_in_the_living_room
+    world = robot._world
+    coffee_table = world.get_semantic_annotation_by_name("coffee_table")
+    milk = place_on(surface=coffee_table, annotation_type=Milk, name="milk")
+    top = surface_box(surface=coffee_table)
+    milk_position = milk.root.global_pose.position
+    spawn_box(
+        world=world,
+        name="board",
+        scale=Scale(0.02, 0.5, 0.4),
+        center=Point3(
+            float(milk_position.x) + 0.08,
+            float(milk_position.y),
+            top.max_z + 0.2,
+            reference_frame=world.root,
+        ),
+    )
+    spawn_box(
+        world=world,
+        name="barrier",
+        scale=Scale(0.25, 1.3, 0.2),
+        center=Point3(
+            top.min_x - 0.2, float(top.center.y), 0.1, reference_frame=world.root
+        ),
+    )
+    search = SearchRoomAction(
+        object_type=Milk, room=world.get_semantic_annotation_by_name("living_room")
+    )
+
+    run_plan(search, robot_extensions(robot))
+
+    assert search.found_surface is coffee_table
+    assert search.search_of_surface[coffee_table].life_cycle_state == (
+        LifeCycleValue.FAILED
+    )
 
 
 # %% what an action expands into
