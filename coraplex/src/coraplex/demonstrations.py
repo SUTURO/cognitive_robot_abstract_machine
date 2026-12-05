@@ -30,8 +30,12 @@ from coraplex.plans.executors import (
     PlanExecutor,
     SimulatedPlanExecutor,
 )
+from coraplex.robot_plans.plan_transformations import (
+    WriteTheOdometryInsteadOfCommandingAPose,
+)
 from cramph.visualization import RvizVisualization, WorldVisualization
 from cramph.context import ContextExtension, StatechartContext
+from cramph.executor import SimulationPacer
 from cramph.statechart import Statechart
 from krrood_spatial_math.spatial_types import HomogeneousTransformationMatrix
 from semantic_digital_twin.adapters.multi_sim import MujocoSim, SimulatedPerception
@@ -179,6 +183,18 @@ class RobotDemonstration(ABC):
     collision_avoidance: bool = False
     """
     Whether collision avoidance is added to every motion state chart of this run.
+    """
+
+    robot_teleports_instead_of_driving: bool = True
+    """
+    Whether a kinematically simulated run puts the robot's base at every pose it
+    navigates to instead of driving it there.
+    """
+
+    real_time_factor: float | None = None
+    """
+    How much faster than real time a kinematic simulation moves the robot, so the run
+    can be followed in RViz; ``None`` runs it as fast as the computer allows.
     """
 
     event_segmentation: bool = True
@@ -467,10 +483,29 @@ class RobotDemonstration(ABC):
         :param world: The world the plan is performed in.
         :return: An executor of :attr:`executor_type`, set up the way this demonstration
             performs its plan in :attr:`simulation`, if there is one, showing its runs
-            with :attr:`visualization`, and whose plan captures the frames of
-            :attr:`simulated_perception`.
+            with :attr:`visualization`, putting the robot's base at its goals in a
+            kinematic simulation if :attr:`robot_teleports_instead_of_driving`, at
+            :attr:`real_time_factor` if there is one, and whose plan captures the
+            frames of :attr:`simulated_perception`.
         """
         executor_type = self.executor_type
+        if self.robot_teleports_instead_of_driving and issubclass(
+            self.executor_type, KinematicallySimulatedPlanExecutor
+        ):
+            executor_type = partial(
+                executor_type,
+                plan_adaptations=[
+                    *self.executor_type.default_plan_adaptations,
+                    WriteTheOdometryInsteadOfCommandingAPose(),
+                ],
+            )
+        if self.real_time_factor is not None and issubclass(
+            self.executor_type, KinematicallySimulatedPlanExecutor
+        ):
+            executor_type = partial(
+                executor_type,
+                pacer=SimulationPacer(real_time_factor=self.real_time_factor),
+            )
         if self.simulation is not None:
             executor_type = partial(executor_type, simulation=self.simulation)
         context_extensions = self.build_context_extensions(world)
