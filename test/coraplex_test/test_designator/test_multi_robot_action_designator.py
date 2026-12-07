@@ -1859,7 +1859,18 @@ def test_a_room_search_moves_a_seen_object_without_turning_it(
 
     expand(search, robot_extensions(robot))
 
-    looks = [
+    assert {
+        look.detect.trust_detected_orientation for look in room_search_looks(search)
+    } == {False}
+
+
+def room_search_looks(search: SearchRoomAction) -> list[LookAtAndDetectAction]:
+    """
+    :param search: An expanded room search.
+    :return: The looks of all its surface searches, from close by and from another
+        direction.
+    """
+    return [
         look
         for surface_searches in (
             search.search_of_surface,
@@ -1868,7 +1879,43 @@ def test_a_room_search_moves_a_seen_object_without_turning_it(
         for surface_search in surface_searches.values()
         for look in surface_search.looks
     ]
-    assert {look.detect.trust_detected_orientation for look in looks} == {False}
+
+
+def test_a_room_search_asked_to_detect_only_in_its_room_hands_it_to_every_detection(
+    hsr_in_the_living_room: HSRB,
+) -> None:
+    """
+    Asked to, the search lets only what is seen in the searched room count, so an object
+    seen through a door in another room is not taken for the one searched for.
+    """
+    robot = hsr_in_the_living_room
+    world = robot._world
+    kitchen = world.get_semantic_annotation_by_name("kitchen")
+    search = SearchRoomAction(object_type=Milk, room=kitchen, detects_only_in_room=True)
+
+    expand(search, robot_extensions(robot))
+
+    assert {look.detect.detection_room for look in room_search_looks(search)} == {
+        kitchen
+    }
+
+
+def test_a_room_search_lets_what_it_detects_count_wherever_it_is_by_default(
+    hsr_in_the_living_room: HSRB,
+) -> None:
+    """
+    Unless asked to detect only in its room, the search hands no room to its detections,
+    so they answer with whatever is seen.
+    """
+    robot = hsr_in_the_living_room
+    world = robot._world
+    search = SearchRoomAction(
+        object_type=Milk, room=world.get_semantic_annotation_by_name("kitchen")
+    )
+
+    expand(search, robot_extensions(robot))
+
+    assert {look.detect.detection_room for look in room_search_looks(search)} == {None}
 
 
 def test_a_surface_search_raises_the_torso_just_high_enough_to_overlook_the_top(

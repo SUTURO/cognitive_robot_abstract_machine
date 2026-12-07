@@ -260,6 +260,7 @@ class SearchDemonstration(RobotDemonstration):
             room=context.world.get_semantic_annotation_by_name(
                 self.room_name.replace(" ", "_")
             ),
+            detects_only_in_room=True,
             camera=camera,
             obstacle_clearance=self.search_obstacle_clearance,
         )

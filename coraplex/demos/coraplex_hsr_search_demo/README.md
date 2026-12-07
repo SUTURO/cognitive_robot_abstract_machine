@@ -22,6 +22,10 @@ Put it into the statechart of your plan like any other action. Once it ran,
 `search.found_surface` is the surface it saw the object on, or `None`. It fails when it saw
 the object on no surface, so wrap it in a `TryInOrder` if the plan is to go on either way.
 
+With `detects_only_in_room=True`, only an object seen in the searched room counts: one seen
+through a door in another room is neither taken for it nor moved there. The demo searches
+this way. Without it, every detection counts, wherever the object is seen.
+
 Both searches look with the robot's default camera unless they are given another one as
 `camera`, such as the Asus Xtion on top of the HSR's head, which RoboKudo sees through:
 
