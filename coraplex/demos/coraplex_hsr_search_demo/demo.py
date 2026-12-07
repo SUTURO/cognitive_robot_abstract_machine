@@ -27,6 +27,7 @@ from coraplex.robot_plans.actions.core.robot_body import ParkArmsAction
 from coraplex.robot_plans.plan_transformations import (
     DetectWithRoboKudo,
     GetReadyToDriveToPickUp,
+    LiftHandAboveSupportBeforePickUp,
 )
 from cramph.composites import Sequence
 from cramph.context import ContextExtension, StatechartContext
@@ -242,7 +243,10 @@ class SearchDemonstration(RobotDemonstration):
                 robot=world.get_semantic_annotations_by_type(self.used_robot)[0]
             )
         ]
-        transformations = [GetReadyToDriveToPickUp()]
+        transformations = [
+            GetReadyToDriveToPickUp(),
+            LiftHandAboveSupportBeforePickUp(),
+        ]
         if self.simulated_perception is not None:
             transformations.append(DetectWithRoboKudo())
         extensions.append(PlanRewriting(transformations=transformations))

@@ -70,6 +70,7 @@ from coraplex.robot_plans.actions.core.robot_body import (
 )
 from coraplex.robot_plans.plan_transformations import (
     GetReadyToDriveToPickUp,
+    LiftHandAboveSupportBeforePickUp,
     OpenDrawerBeforeMoveAndPickUp,
     ParkArmsBeforeFirstAction,
 )
@@ -2248,6 +2249,82 @@ def test_a_pick_up_only_gets_ready_to_drive_before_it_drives(
         FaceAndLookAtAction,
         PickUpAction,
     ]
+
+
+def lifted_pick_up_from(*, robot: HSRB, surface_name: str) -> MoveAndPickUpAction:
+    """
+    :return: A pick-up of a milk in the middle of the surface by the parked arm of the
+        robot, rewritten by :class:`GetReadyToDriveToPickUp` and
+        :class:`LiftHandAboveSupportBeforePickUp`.
+    """
+    world = robot._world
+    [arm] = robot.all_arms
+    arm.get_joint_state_by_type(StaticJointState.PARK).apply_to(world)
+    milk = place_on(
+        surface=world.get_semantic_annotation_by_name(surface_name),
+        annotation_type=Milk,
+        name="milk",
+    )
+    move_and_pick_up = MoveAndPickUpAction.from_standing_position(
+        standing_position=Pose2D(reference_frame=world.root),
+        grasp=milk.grasp_candidates()[0],
+        arm=arm,
+    )
+    executor = simulated_executor(
+        [
+            *robot_extensions(robot),
+            PlanRewriting(
+                transformations=[
+                    GetReadyToDriveToPickUp(),
+                    LiftHandAboveSupportBeforePickUp(),
+                ]
+            ),
+        ]
+    )
+    executor.prepare(statechart_of(executor, Sequence(nodes=[move_and_pick_up])))
+    return move_and_pick_up
+
+
+def test_a_pick_up_moves_the_torso_once_the_robot_stands_and_faces_the_object(
+    hsr_in_the_living_room: HSRB,
+) -> None:
+    """
+    The torso stays low for the drive and moves only between facing the object and
+    reaching for it.
+    """
+    move_and_pick_up = lifted_pick_up_from(
+        robot=hsr_in_the_living_room, surface_name="counter_top"
+    )
+
+    assert [type(step) for step in move_and_pick_up.nodes] == [
+        GetReadyToDriveAction,
+        NavigateAction,
+        FaceAndLookAtAction,
+        MoveTorsoAction,
+        PickUpAction,
+    ]
+
+
+@pytest.mark.parametrize(
+    ("surface_name", "torso_state"),
+    [("counter_top", TorsoState.MID), ("coffee_table", TorsoState.LOW)],
+)
+def test_a_pick_up_lifts_the_parked_hand_above_the_surface_of_the_object(
+    hsr_in_the_living_room: HSRB, surface_name: str, torso_state: TorsoState
+) -> None:
+    """
+    The parked hand of the HSR hangs below the top of the counter with the torso low, so
+    the reach would sweep it through the edge of the counter; a coffee table is low
+    enough for the hand to stay where it is.
+    """
+    move_and_pick_up = lifted_pick_up_from(
+        robot=hsr_in_the_living_room, surface_name=surface_name
+    )
+
+    [torso_move] = [
+        step for step in move_and_pick_up.nodes if isinstance(step, MoveTorsoAction)
+    ]
+    assert torso_move.torso_state is torso_state
 
 
 def test_a_pick_up_stands_further_from_the_counter_by_its_free_floor_clearance(

@@ -114,8 +114,12 @@ Run it from this folder after `cramsetup`, which makes ROS importable:
 | `python test_demo.py` | The same without a viewer and with the world model seeing, as in CI, picking the milk up. |
 
 For the pick-up, `GetReadyToDriveToPickUp` lowers the torso and looks ahead before the robot
-drives to where it reaches the milk; the pick-up itself moves the base, the torso and the arm
-together as it needs. The robot stands there 0.1 m further from the furniture than its radius
+drives to where it reaches the milk. Once the robot stands and faces the milk,
+`LiftHandAboveSupportBeforePickUp` raises the torso to the lowest state that holds the parked
+hand 0.05 m above the bottom of the milk (`hand_clearance`). Otherwise the hand would start
+0.25 m below the top of the counter and scrape its edge, the dishwasher handle below it and
+the cabinet front on the way up. The pick-up itself then moves the torso and the arm together
+as it needs. The robot stands there 0.1 m further from the furniture than its radius
 (`free_floor_clearance` of `MoveAndPickUpAction.from_graspable_by_closest_grasps`), so its arm
 reaches over the edge of the counter top instead of getting stuck below it.
 
