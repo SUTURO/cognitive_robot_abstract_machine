@@ -9,11 +9,12 @@ import importlib.util
 import time
 
 import pytest
+import rclpy
 
 from cramspeech.microphone import Microphone
 from rclpy.node import Node
 from std_msgs.msg import String
-from typing_extensions import Callable
+from typing_extensions import Callable, Generator
 
 from .dataset.conversation_stand_ins import is_muted
 from .dataset.demo_modules import HumanRobotInteractionDemoModule
@@ -48,6 +49,17 @@ def wait_until(condition: Callable[[], bool], timeout: float = 2.0) -> None:
 
 # %% Voice
 @pytest.fixture
+def voice_node(rclpy_node: Node) -> Generator[Node]:
+    """
+    A node of its own for the voice, as the demo creates one, beside the node
+    :func:`rclpy_node` spins for the text-to-speech node.
+    """
+    node = rclpy.create_node("voice", context=rclpy_node.context)
+    yield node
+    node.destroy_node()
+
+
+@pytest.fixture
 def waits_while_muted(monkeypatch: pytest.MonkeyPatch) -> SleepNotingMutes:
     """
     Replaces waiting with a stand-in that returns at once and notes the waits made while
@@ -59,7 +71,7 @@ def waits_while_muted(monkeypatch: pytest.MonkeyPatch) -> SleepNotingMutes:
 
 
 def test_text_voice_publishes_and_stays_muted_while_the_sentence_is_spoken(
-    rclpy_node: Node, waits_while_muted: SleepNotingMutes
+    rclpy_node: Node, voice_node: Node, waits_while_muted: SleepNotingMutes
 ) -> None:
     """
     The text-to-speech node receives the sentence as one message, and the microphone
@@ -72,7 +84,7 @@ def test_text_voice_publishes_and_stays_muted_while_the_sentence_is_spoken(
         lambda message: received.append(message.data),
         10,
     )
-    voice = TextTopicVoice(node=rclpy_node, microphone=waits_while_muted.microphone)
+    voice = TextTopicVoice(node=voice_node, microphone=waits_while_muted.microphone)
     sentence = "Hmmm... I can't drink cola, but nice to meet you, Anna."
 
     voice.say(sentence=sentence)
@@ -85,11 +97,11 @@ def test_text_voice_publishes_and_stays_muted_while_the_sentence_is_spoken(
     ]
 
 
-def test_speaking_takes_longer_for_more_words(rclpy_node: Node) -> None:
+def test_speaking_takes_longer_for_more_words(voice_node: Node) -> None:
     """
     The expected speaking time is the speech node's delay and a share for every word.
     """
-    voice = TextTopicVoice(node=rclpy_node, microphone=Microphone())
+    voice = TextTopicVoice(node=voice_node, microphone=Microphone())
     sentence = "Nice to meet you, Anna."
 
     duration = voice.speaking_duration(sentence=sentence)

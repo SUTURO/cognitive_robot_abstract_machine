@@ -26,9 +26,11 @@ from krrood.patterns.called_positionally import called_positionally
 from krrood.patterns.classproperty import classproperty
 from rclpy.action import ActionClient
 from rclpy.context import Context
+from rclpy.event_handler import PublisherEventCallbacks
 from rclpy.executors import SingleThreadedExecutor
 from rclpy.node import Node
 from rclpy.publisher import Publisher
+from rclpy.task import Future
 from rosidl_runtime_py.utilities import get_action, get_message
 from std_msgs.msg import String
 from typing_extensions import Any
@@ -226,12 +228,15 @@ class PublishingVoice(Voice, ABC):
     Publishes the sentences.
     """
 
-    @classproperty
-    def subscriber_check_interval(cls) -> float:
-        """
-        :return: Seconds between two checks whether the text-to-speech node subscribed.
-        """
-        return 0.05
+    subscribed: Future = field(init=False)
+    """
+    Completed while the text-to-speech node is subscribed to :attr:`topic`.
+    """
+
+    executor: SingleThreadedExecutor = field(init=False)
+    """
+    Runs the node's callbacks while waiting for the text-to-speech node or a sentence.
+    """
 
     @property
     @abstractmethod
@@ -256,11 +261,30 @@ class PublishingVoice(Voice, ABC):
 
     def __post_init__(self) -> None:
         """
-        Advertise :attr:`topic` on :attr:`node`.
+        Advertise :attr:`topic` on :attr:`node` and note when the text-to-speech node
+        subscribes.
         """
+        self.subscribed = Future()
         self.publisher = self.node.create_publisher(
-            self.message_type, self.topic, self.message_queue_depth
+            self.message_type,
+            self.topic,
+            self.message_queue_depth,
+            event_callbacks=PublisherEventCallbacks(matched=self.note_subscribers),
         )
+        self.executor = SingleThreadedExecutor(context=self.node.context)
+        self.executor.add_node(self.node)
+
+    def note_subscribers(self, matched: Any) -> None:
+        """
+        Complete :attr:`subscribed` once a subscriber is matched, and renew it when the
+        last one has left.
+
+        :param matched: The publisher's matched status, with the current subscriber count.
+        """
+        if matched.current_count == 0:
+            self.subscribed = Future()
+        elif not self.subscribed.done():
+            self.subscribed.set_result(True)
 
     def speaking_duration(self, *, sentence: str) -> float:
         """
@@ -287,12 +311,11 @@ class PublishingVoice(Voice, ABC):
 
         :param sentence: The text to say.
         """
-        deadline = time.monotonic() + self.speech_node_timeout
-        while (
-            self.publisher.get_subscription_count() == 0 and time.monotonic() < deadline
-        ):
-            time.sleep(self.subscriber_check_interval)
-        if self.publisher.get_subscription_count() == 0:
+        if not self.subscribed.done():
+            self.executor.spin_until_future_complete(
+                self.subscribed, timeout_sec=self.speech_node_timeout
+            )
+        if not self.subscribed.done():
             self.node.get_logger().warning(
                 f"Nobody listens on {self.topic}, so nobody says: {sentence}"
             )
@@ -334,11 +357,6 @@ class RobotVoice(PublishingVoice):
     instead.
     """
 
-    executor: SingleThreadedExecutor = field(init=False)
-    """
-    Runs the action's callbacks while a sentence is spoken.
-    """
-
     speech_action: ActionClient = field(init=False)
     """
     Asks the speech engine to speak a sentence to its end.
@@ -358,8 +376,6 @@ class RobotVoice(PublishingVoice):
                 message_type=RobotSpeechInterface.MESSAGE
             )
         super().__post_init__()
-        self.executor = SingleThreadedExecutor(context=self.node.context)
-        self.executor.add_node(self.node)
         self.speech_action = ActionClient(
             self.node, self.action_type, RobotSpeechInterface.ACTION
         )

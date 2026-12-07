@@ -11,6 +11,7 @@ from dataclasses import dataclass, field
 
 from cramspeech.microphone import Microphone
 from krrood.patterns.called_positionally import called_positionally
+from rclpy.event_handler import PublisherEventCallbacks
 from rclpy.task import Future
 from typing_extensions import Any
 
@@ -178,10 +179,15 @@ class NodeOfTheSpeechEngine:
     No ROS context, since nothing reaches ROS.
     """
 
-    def create_publisher(self, *_: Any) -> PublisherToTheSpeechEngine:
+    def create_publisher(
+        self, *_: Any, event_callbacks: PublisherEventCallbacks
+    ) -> PublisherToTheSpeechEngine:
         """
+        Tell *event_callbacks* at once that the speech engine subscribed.
+
         :return: A publisher to the engine's topic.
         """
+        event_callbacks.matched(SubscribersMatched(current_count=1))
         return PublisherToTheSpeechEngine(engine=self.engine)
 
     def get_logger(self) -> logging.Logger:
@@ -189,6 +195,18 @@ class NodeOfTheSpeechEngine:
         :return: A standard logger in place of the node's.
         """
         return logging.getLogger(__name__)
+
+
+@dataclass(kw_only=True)
+class SubscribersMatched:
+    """
+    Takes the place of the matched status a publisher's event callback receives.
+    """
+
+    current_count: int
+    """
+    The number of subscribers currently matched.
+    """
 
 
 @dataclass(kw_only=True)
@@ -201,12 +219,6 @@ class PublisherToTheSpeechEngine:
     """
     The engine that keeps what is published.
     """
-
-    def get_subscription_count(self) -> int:
-        """
-        :return: One, the speech engine.
-        """
-        return 1
 
     @called_positionally
     def publish(self, message: VoiceMessage) -> None:
@@ -235,7 +247,9 @@ class ExecutorDoingNothing:
         """
 
     @called_positionally
-    def spin_until_future_complete(self, future: Future) -> None:
+    def spin_until_future_complete(
+        self, future: Future, *, timeout_sec: float | None = None
+    ) -> None:
         """
         Return at once.
         """
