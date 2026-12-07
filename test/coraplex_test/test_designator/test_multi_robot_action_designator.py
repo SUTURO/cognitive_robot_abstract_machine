@@ -2327,6 +2327,52 @@ def test_a_pick_up_lifts_the_parked_hand_above_the_surface_of_the_object(
     assert torso_move.torso_state is torso_state
 
 
+@pytest.mark.parametrize(
+    "surface_name", ["counter_top", "dining_table", "desk", "coffee_table"]
+)
+def test_a_pick_up_raises_the_torso_only_as_far_as_the_hand_needs(
+    hsr_in_the_living_room: HSRB, surface_name: str
+) -> None:
+    """
+    The pick-up moves the torso to the lowest state in which the lowest point of the
+    parked hand is at least the clearance above the bottom of the object.
+    """
+    robot = hsr_in_the_living_room
+    world = robot._world
+    move_and_pick_up = lifted_pick_up_from(robot=robot, surface_name=surface_name)
+    [torso_move] = [
+        step for step in move_and_pick_up.nodes if isinstance(step, MoveTorsoAction)
+    ]
+    hand = move_and_pick_up.pick_up.arm.end_effector
+    lowest_hand_height = {}
+    with world.reset_state_context():
+        for joint_state in robot.get_torso().joint_states:
+            joint_state.apply_to(world)
+            lowest_hand_height[joint_state.state_type] = (
+                hand.as_bounding_box_collection_in_frame(world.root)
+                .bounding_box()
+                .min_z
+            )
+    graspable = move_and_pick_up.pick_up.grasp_candidate.graspable
+    object_bottom = (
+        graspable.root.collision.as_bounding_box_collection_in_frame(world.root)
+        .bounding_box()
+        .min_z
+    )
+    lowest_hand_allowed = (
+        object_bottom + LiftHandAboveSupportBeforePickUp().hand_clearance
+    )
+
+    assert torso_move.torso_state is min(
+        (
+            state
+            for state, height in lowest_hand_height.items()
+            if height >= lowest_hand_allowed
+        ),
+        key=lowest_hand_height.get,
+    )
+
+
 def test_a_pick_up_stands_further_from_the_counter_by_its_free_floor_clearance(
     hsr_in_the_living_room: HSRB,
 ) -> None:
