@@ -726,6 +726,47 @@ class HasDrawnGraspsByDefault(IsGraspable, Mixin):
 
 
 @dataclass(eq=False, kw_only=True)
+class HasGraspFromAboveByDefault(IsGraspable, Mixin):
+    """
+    A mixin class for semantic annotations of objects lying flat, which, while no model
+    is given, are grasped from above, closing across their narrower horizontal extent.
+    """
+
+    def default_grasp_candidates(self) -> list[GraspCandidate]:
+        """
+        :return: The grasp that comes down onto the object's origin and closes across
+            it.
+        :raises NoGraspGeometry: If the root body has no collision geometry to tell
+            which way the object lies.
+        """
+        if not self.root.has_collision():
+            raise NoGraspGeometry(graspable=self)
+        bounding_box = self.root.collision.bounding_box_collection_in_frame(
+            reference_frame=self.root
+        ).bounding_box()
+        along_x = bounding_box.x_interval.upper - bounding_box.x_interval.lower
+        along_y = bounding_box.y_interval.upper - bounding_box.y_interval.lower
+        finger_axis = (
+            Vector3Dimensional.NEGATIVE_Y()
+            if along_x >= along_y
+            else Vector3Dimensional.X()
+        )
+        return [
+            GraspCandidate(
+                graspable=self,
+                grasp_pose=Pose3Dimensional(
+                    orientation=RotationMatrix.from_vectors(
+                        x=Vector3Dimensional.NEGATIVE_Z(), y=finger_axis
+                    ).quaternion,
+                    reference_frame=self.root,
+                ),
+            )
+        ]
+
+
+
+
+@dataclass(eq=False, kw_only=True)
 class HasRootRegion(HasRootKinematicStructureEntity[Region], Mixin):
     """
     A mixin class for semantic annotations that have a region.
