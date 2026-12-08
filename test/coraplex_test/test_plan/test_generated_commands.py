@@ -29,14 +29,16 @@ from coraplex.exceptions import (
     ObjectNotInRoom,
     UnmappedActionType,
 )
+from coraplex.robot_plans.actions.composite.searching import FindPersonAction
+from coraplex.robot_plans.actions.composite.transporting import (
+    ManipulationAtStandingPoseAction,
+)
 from coraplex.robot_plans.generated_commands import (
     ActionMapper,
     ActionType,
     DetectedObjectType,
-    FindPersonAction,
     GeneratedCommand,
     GeneratedPlan,
-    ManipulationAtStandingPoseAction,
     FreeSpaceFinder,
     ManipulationPlanner,
     PayloadKey,
@@ -1250,24 +1252,28 @@ def test_finding_a_person_drives_in_front_of_them_and_faces_them(
     visitor_context: StatechartContext,
 ) -> None:
     """
-    The robot drives to the viewing distance in front of the person and faces them.
+    The robot drives to the first free pose in front of the person, trying the nearest
+    viewing distance first and the farthest last, and faces them.
     """
     person = visitor_context.world.get_semantic_annotation_by_name("visitor")
     statechart = Statechart(context=visitor_context)
     finding = FindPersonAction(person=person, obstacle_clearance=0.0)
     statechart.add_node(node=finding)
     drive, facing = finding.create_steps()
-    expected_target = visitor_context.world.transform(
-        Pose.from_xyz_rpy(
-            x=finding.viewing_distance, yaw=numpy.pi, reference_frame=person.root
-        ),
-        visitor_context.world.root,
-    )
+    viewing_poses = [
+        Pose2D.from_pose(
+            visitor_context.world.transform(viewing_pose.pose, person.root)
+        )
+        for viewing_pose in drive._kwargs_["planar_goal_pose"]._domain_
+    ]
+    distances = [float(viewing_pose.x) for viewing_pose in viewing_poses]
     assert drive._type_ is PathPlanningNavigateAction
-    assert numpy.allclose(
-        drive._kwargs_["planar_goal_pose"].to_np(),
-        Pose2D.from_pose(expected_target).to_np(),
-    )
+    assert distances[0] == pytest.approx(finding.minimum_viewing_distance)
+    assert distances[-1] == pytest.approx(finding.maximum_viewing_distance)
+    assert distances == sorted(distances)
+    for viewing_pose in viewing_poses:
+        assert float(viewing_pose.y) == pytest.approx(0.0, abs=1e-9)
+        assert abs(float(viewing_pose.yaw)) == pytest.approx(numpy.pi)
     assert isinstance(facing, FaceAtAction)
 
 

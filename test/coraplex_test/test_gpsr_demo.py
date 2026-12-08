@@ -12,6 +12,7 @@ from datetime import timedelta
 from pathlib import Path
 from types import ModuleType
 
+import numpy
 import pytest
 from typing_extensions import Iterator
 
@@ -19,6 +20,7 @@ from coraplex.demonstrations import RobotDemonstration
 from coraplex.perception import CameraFrameCapture
 from coraplex.plans.context_extensions import RobotAccess
 from coraplex.plans.executors import RealRobotPlanExecutor
+from coraplex.robot_plans.actions.composite.searching import FindPersonAction
 from coraplex.robot_plans.generated_commands import PersonDetection
 from robokudo.analysis_engine_process import AnalysisEngineProcess
 from robokudo.io.simulated_camera import RoboKudoSimulatedPerception
@@ -29,21 +31,28 @@ from semantic_digital_twin.collision_checking.gripped_object_rules import (
 )
 from semantic_digital_twin.datastructures.prefixed_name import PrefixedName
 from semantic_digital_twin.robots.hsrb import HSRB
+from semantic_digital_twin.robots.robot_parts import AbstractRobot
 from semantic_digital_twin.semantic_annotations.semantic_annotations import Human
 from semantic_digital_twin.world import World
-from semantic_digital_twin.world_description.connections import Connection6DoF
+from semantic_digital_twin.world_description.connections import (
+    Connection6DoF,
+    FixedConnection,
+)
 from semantic_digital_twin.world_description.geometry import Box, Scale
 from semantic_digital_twin.world_description.shape_collection import ShapeCollection
 from semantic_digital_twin.world_description.world_entity import Body
+
+from ..plan_running import robot_extensions, run_plan
 
 
 # %% Fixtures
 
 
 @pytest.fixture(scope="module")
-def gpsr_demo() -> ModuleType:
+def gpsr_demo() -> Iterator[ModuleType]:
     """
-    The GPSR demonstration, loaded from its directory.
+    The GPSR demonstration, loaded from its directory and importable by its name while
+    the tests of this module run, so that copies of its worlds find its classes.
     """
     folder = Path(__file__).parents[2] / "coraplex" / "demos" / "coraplex_gpsr_demo"
     with pytest.MonkeyPatch.context() as patch:
@@ -54,7 +63,7 @@ def gpsr_demo() -> ModuleType:
         module = importlib.util.module_from_spec(specification)
         patch.setitem(sys.modules, specification.name, module)
         specification.loader.exec_module(module)
-    return module
+        yield module
 
 
 @pytest.fixture
@@ -302,6 +311,103 @@ def test_context_without_perception_gives_the_plan_its_robot(
     [extension] = demonstration.build_context_extensions(demonstration_world)
     assert isinstance(extension, RobotAccess)
     assert extension.robot is robot
+
+
+# %% Finding the person in the scene
+
+
+@pytest.fixture
+def fresh_demonstration_world(demonstration: RobotDemonstration) -> World:
+    """
+    A kitchen of the demonstration of its own, which a test may change.
+    """
+    return demonstration.build_simulated_world()
+
+
+@pytest.fixture
+def finding_the_person(
+    gpsr_demo: ModuleType, fresh_demonstration_world: World
+) -> FindPersonAction:
+    """
+    A search for the person of the demonstration by its HSR.
+    """
+    return FindPersonAction(
+        person=fresh_demonstration_world.get_semantic_annotation_by_name(
+            gpsr_demo.SceneName.PERSON
+        ),
+        obstacle_clearance=0.0,
+    )
+
+
+def viewing_pose_the_robot_stands_at(
+    finding: FindPersonAction, robot: AbstractRobot
+) -> int:
+    """
+    :param finding: A finding the robot has carried out.
+    :param robot: The robot.
+    :return: The index in :meth:`FindPersonAction.viewing_poses` of the pose the robot
+        stands at.
+    """
+    world = robot._world
+    robot_position = robot.root.global_pose.position.to_np()[:2]
+    distances = [
+        numpy.linalg.norm(
+            world.transform(viewing_pose.pose, world.root).position.to_np()[:2]
+            - robot_position
+        )
+        for viewing_pose in finding.viewing_poses()
+    ]
+    nearest = int(numpy.argmin(distances))
+    assert distances[nearest] < finding.viewing_distance_step / 2
+    return nearest
+
+
+def test_the_hsr_stands_at_the_minimum_viewing_distance_in_front_of_the_person(
+    fresh_demonstration_world: World, finding_the_person: FindPersonAction
+) -> None:
+    """
+    With nothing in the way, the HSR stands :attr:`minimum_viewing_distance` in front of
+    the person in the kitchen.
+    """
+    [robot] = fresh_demonstration_world.get_semantic_annotations_by_type(HSRB)
+
+    run_plan(finding_the_person, robot_extensions(robot))
+
+    assert viewing_pose_the_robot_stands_at(finding_the_person, robot) == 0
+
+
+def test_the_hsr_stands_farther_away_when_the_nearest_spot_is_blocked(
+    fresh_demonstration_world: World, finding_the_person: FindPersonAction
+) -> None:
+    """
+    A small object on the spot at the minimum viewing distance makes the HSR stand at a
+    farther one of the viewing poses in front of the person in the kitchen.
+    """
+    world = fresh_demonstration_world
+    [robot] = world.get_semantic_annotations_by_type(HSRB)
+    person_root = finding_the_person.person.root
+    obstacle = Body(
+        name=PrefixedName("obstacle"),
+        collision=ShapeCollection([Box(scale=Scale(0.1, 0.1, 0.3))]),
+    )
+    with world.modify_world():
+        world.add_connection(
+            FixedConnection(
+                parent=world.root,
+                child=obstacle,
+                parent_T_connection_expression=world.transform(
+                    HomogeneousTransformationMatrix.from_xyz_rpy(
+                        x=finding_the_person.minimum_viewing_distance,
+                        reference_frame=person_root,
+                    ),
+                    world.root,
+                ),
+            )
+        )
+
+    run_plan(finding_the_person, robot_extensions(robot))
+
+    assert viewing_pose_the_robot_stands_at(finding_the_person, robot) > 0
 
 
 # %% Perceiving on the real robot

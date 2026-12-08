@@ -35,39 +35,31 @@ from semantic_digital_twin.semantic_annotations.class_finder import (
 
 
 from coraplex.locations.locations import ReachabilityLocation
-from coraplex.perception import RoboKudoQuery, RoboKudoQueryTask
+from coraplex.perception import RoboKudoQuery
 from coraplex.plans.context_extensions import RobotAccess
 from coraplex.querying.grasp_closeness import GraspsByCloseness
-from coraplex.robot_plans.actions.base import Action, SequentialAction
+from coraplex.robot_plans.actions.base import Action
+from coraplex.robot_plans.actions.composite.searching import FindPersonAction
 from coraplex.robot_plans.actions.composite.transporting import (
+    ManipulationAtStandingPoseAction,
     MoveAndPickUpAction,
     MoveAndPlaceAction,
 )
 from coraplex.robot_plans.actions.core.navigation import (
-    FaceAtAction,
     NavigateAction,
     PathPlanningNavigateAction,
 )
-from coraplex.robot_plans.actions.core.robot_body import MoveTorsoAction, ParkArmsAction
 from coraplex.robot_plans.actions.core.placing import YawKeepingPlaceAction
 from coraplex.robot_plans.actions.core.talking import TalkingAction
 from coraplex.robot_plans.task_definitions import Command, Step
 from cramph.context import ContextExtension, StatechartContext
-from cramph.node import StatechartNode
 from krrood.entity_query_language.factories import a
 from krrood.entity_query_language.query.match import Match
 from krrood_spatial_math.spatial_types import (
-    HomogeneousTransformationMatrix,
     Point3,
     Pose,
     Pose2D,
-    Vector3,
 )
-from semantic_digital_twin.collision_checking.collision_matrix import CollisionRule
-from semantic_digital_twin.collision_checking.collision_rules import (
-    AllowCollisionBetweenGroups,
-)
-from semantic_digital_twin.datastructures.definitions import TorsoState
 from semantic_digital_twin.reasoning.predicates import OverFloorPlan
 from semantic_digital_twin.reasoning.queries import (
     find_free_space_in_room,
@@ -148,182 +140,6 @@ class PersonDetection(ContextExtension):
     """
     What the perception pipeline is asked once the robot faces a person.
     """
-
-
-# %% Actions
-
-
-@dataclass(eq=False, repr=False, kw_only=True)
-class FindPersonAction(SequentialAction):
-    """
-    Drives around the furniture and walls to stand in front of a person, facing them,
-    and, if a detection is given, asks the perception pipeline to detect them.
-    """
-
-    person: Human
-    """
-    The person to find.
-    """
-
-    viewing_distance: float = 2.0
-    """
-    How far in front of the person the robot stands, in meters.
-    """
-
-    detection: RoboKudoQuery | None = None
-    """
-    What the perception pipeline is asked once the robot faces the person; ``None`` to
-    only drive in front of them.
-    """
-
-    obstacle_clearance: float
-    """
-    How much further than its radius the base keeps away from the furniture on the way
-    to the person, in meters.
-    """
-
-    def create_steps(self) -> list[StatechartNode | Match]:
-        viewing_pose = Pose.from_xyz_rpy(
-            x=self.viewing_distance,
-            yaw=numpy.pi,
-            reference_frame=self.person.root,
-        )
-        steps: list[StatechartNode | Match] = [
-            a(PathPlanningNavigateAction)(
-                planar_goal_pose=Pose2D.from_pose(
-                    self.world.transform(viewing_pose, self.world.root)
-                ),
-                obstacle_clearance=self.obstacle_clearance,
-            ),
-            FaceAtAction(look_target=Pose(reference_frame=self.person.root)),
-        ]
-        if self.detection is not None:
-            steps.append(RoboKudoQueryTask(query=self.detection))
-        return steps
-
-
-@dataclass(eq=False, repr=False, kw_only=True)
-class ManipulationAtStandingPoseAction(SequentialAction):
-    """
-    Drives around the furniture and walls, avoiding collisions, to one base radius in
-    front of where the robot stands for a manipulation, raises the torso, performs the
-    manipulation, which drives the last stretch, backs straight out by
-    :attr:`back_out_distance`, and parks all arms and lowers the torso.
-
-    .. note:: The standing pose may lie closer to the furniture than a planned path
-        keeps the base.
-    """
-
-    standing_pose: Pose2D
-    """
-    Where the robot's base stands while it performs :attr:`manipulation`.
-    """
-
-    manipulated_location: Pose
-    """
-    Where the manipulation reaches to: the object it picks up or the place it puts the
-    object down.
-    """
-
-    manipulation: Action
-    """
-    What the robot does with its arm once it stands at :attr:`standing_pose`, starting
-    with driving there.
-    """
-
-    arm: Arm
-    """
-    The arm that performs :attr:`manipulation`.
-    """
-
-    manipulated_object: HasRootBody
-    """
-    The object :attr:`arm` picks up or puts down.
-    """
-
-    obstacle_clearance: float
-    """
-    How much further than its radius the base keeps away from the furniture on the way
-    to the approach pose, in meters.
-    """
-
-    back_out_distance: float = 0.5
-    """
-    How far, in meters, the robot backs straight out after the manipulation, so that
-    driving on does not sweep its base or arm into what it just manipulated.
-    """
-
-    def create_temporary_collision_rules(self) -> list[CollisionRule]:
-        """
-        Differs from :meth:`Action.create_temporary_collision_rules` in allowing
-        :attr:`arm`, whose wrist comes close to what its gripper grasps, to touch
-        :attr:`manipulated_object`.
-        """
-        return [
-            AllowCollisionBetweenGroups(
-                body_group_a=self.arm.bodies_with_collision,
-                body_group_b=[self.manipulated_object.root],
-            )
-        ]
-
-    def create_steps(self) -> list[StatechartNode | Match]:
-        return [
-            a(PathPlanningNavigateAction)(
-                planar_goal_pose=self.approach_pose(),
-                obstacle_clearance=self.obstacle_clearance,
-            ),
-            MoveTorsoAction(torso_state=TorsoState.HIGH),
-            self.manipulation,
-            NavigateAction(planar_goal_pose=self.back_out_heading()),
-            ParkArmsAction(arms=self.robot.all_arms),
-            MoveTorsoAction(torso_state=TorsoState.LOW),
-        ]
-
-    def approach_pose(self) -> Pose2D:
-        """
-        :return: The pose one base radius behind :attr:`standing_pose`, seen from
-            :attr:`manipulated_location`, facing as the standing pose does.
-        """
-        # A standing pose right at the manipulated location leaves no direction to
-        # step back in; the step back then has no length and the robot drives there.
-        root = self.world.root
-        world_T_standing = self.world.transform(self.standing_pose.pose, root)
-        world_P_standing = world_T_standing.position
-        world_P_manipulated = self.world.transform(
-            self.manipulated_location, root
-        ).position
-        world_V_step_back = Vector3(
-            x=world_P_standing.x - world_P_manipulated.x,
-            y=world_P_standing.y - world_P_manipulated.y,
-            z=0,
-            reference_frame=root,
-        )
-        world_V_step_back.scale(self.robot.mobile_base.base_radius)
-        return Pose2D.from_pose(
-            Pose(
-                position=world_P_standing + world_V_step_back,
-                orientation=world_T_standing.orientation,
-                reference_frame=root,
-            )
-        )
-
-    def back_out_heading(self) -> Pose2D:
-        """
-        :return: The heading :attr:`back_out_distance` straight behind the robot,
-            relative to wherever the manipulation left it, with its front kept facing
-            the way it faces, so the arm moves away from what it manipulated.
-        """
-        mobile_base = self.robot.mobile_base
-        base_P_back_out = Point3(reference_frame=self.robot.root) + (
-            -mobile_base.forward_axis * self.back_out_distance
-        )
-        return Pose2D.from_pose(
-            HomogeneousTransformationMatrix.from_point_rotation_matrix(
-                point=base_P_back_out,
-                rotation_matrix=mobile_base.base_R_front,
-                reference_frame=self.robot.root,
-            ).pose
-        )
 
 
 # %% Resolving what a step names

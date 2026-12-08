@@ -11,6 +11,7 @@ from typing_extensions import Callable, Self
 
 from coraplex.datastructures.enums import DetectionTechnique
 from coraplex.locations.base import Location
+from coraplex.perception import RoboKudoQuery, RoboKudoQueryTask
 from coraplex.locations.locations import (
     ClearViewLocation,
     CloseVisibilityLocation,
@@ -22,6 +23,7 @@ from coraplex.robot_plans.actions.base import SequentialAction
 from coraplex.robot_plans.actions.core.misc import DetectAction
 from coraplex.robot_plans.actions.core.navigation import (
     DrivesBase,
+    FaceAtAction,
     GetReadyToDriveAction,
     LookAtAction,
     NavigateAction,
@@ -34,6 +36,7 @@ from cramph.context import StatechartContext
 from cramph.data_types import LifeCycleValue
 from cramph.node import StatechartNode
 from krrood.entity_query_language.factories import a, entity, variable
+from krrood.entity_query_language.query.match import Match
 from krrood_spatial_math.spatial_types import (
     HomogeneousTransformationMatrix,
     Point3,
@@ -53,6 +56,7 @@ from semantic_digital_twin.semantic_annotations.mixins import (
 from semantic_digital_twin.semantic_annotations.semantic_annotations import (
     Floor,
     Furniture,
+    Human,
     Room,
 )
 from semantic_digital_twin.world_description.geometry import VolumetricBoundingBox
@@ -594,4 +598,91 @@ class SearchRoomAction(SequentialAction, HasCameraParameter):
             for candidate in in_room.evaluate()
             if isinstance(candidate, HasSupportingSurface)
             and not isinstance(candidate, HasCaseAsRootBody)
+        ]
+
+
+# %% finding a person
+
+
+@dataclass(eq=False, repr=False, kw_only=True)
+class FindPersonAction(SequentialAction):
+    """
+    Drives around the furniture and walls to the nearest free place in front of a person
+    between :attr:`minimum_viewing_distance` and :attr:`maximum_viewing_distance`, faces
+    them and, if a detection is given, asks the perception pipeline to detect them.
+    """
+
+    person: Human
+    """
+    The person to find.
+    """
+
+    minimum_viewing_distance: float = 1.5
+    """
+    The distance in front of the person the robot stands at if that place is free, in
+    meters.
+    """
+
+    maximum_viewing_distance: float = 2.0
+    """
+    The farthest distance in front of the person the robot stands at when nearer places
+    are occupied, in meters.
+    """
+
+    viewing_distance_step: float = 0.1
+    """
+    How much farther from the person each next place the robot tries lies, in meters.
+    """
+
+    detection: RoboKudoQuery | None = None
+    """
+    What the perception pipeline is asked once the robot faces the person; ``None`` to
+    only drive in front of them.
+    """
+
+    obstacle_clearance: float
+    """
+    How much further than its radius the base keeps away from the furniture on the way
+    to the person, in meters.
+    """
+
+    def create_steps(self) -> list[StatechartNode | Match]:
+        steps: list[StatechartNode | Match] = [
+            a(PathPlanningNavigateAction)(
+                planar_goal_pose=variable(Pose2D, domain=self.viewing_poses()),
+                obstacle_clearance=self.obstacle_clearance,
+            ),
+            FaceAtAction(look_target=Pose(reference_frame=self.person.root)),
+        ]
+        if self.detection is not None:
+            steps.append(RoboKudoQueryTask(query=self.detection))
+        return steps
+
+    def viewing_poses(self) -> list[Pose2D]:
+        """
+        :return: The poses in front of the person, facing them, from
+            :attr:`minimum_viewing_distance` to :attr:`maximum_viewing_distance` in steps
+            of :attr:`viewing_distance_step`, nearest first.
+        """
+        number_of_distances = (
+            round(
+                (self.maximum_viewing_distance - self.minimum_viewing_distance)
+                / self.viewing_distance_step
+            )
+            + 1
+        )
+        return [
+            Pose2D.from_pose(
+                self.world.transform(
+                    Pose.from_xyz_rpy(
+                        x=distance, yaw=np.pi, reference_frame=self.person.root
+                    ),
+                    self.world.root,
+                )
+            )
+            for distance in np.linspace(
+                self.minimum_viewing_distance,
+                self.maximum_viewing_distance,
+                number_of_distances,
+            )
         ]
