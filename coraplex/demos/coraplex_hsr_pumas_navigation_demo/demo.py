@@ -75,8 +75,8 @@ class IslandCornerDemonstration(RobotDemonstration):
         )
     )
     """
-    Where the kitchen lies in the map frame of the laser map ``apartment_master1``, as
-    fitted for the kitchen to sofa demo; see the README.
+    Where the kitchen lies in the map frame of the laser map ``apartment_master1``,
+    fitted to three room corners of the laser map.
     """
 
     def scene_specification(self) -> WorldSpecification:
