@@ -49,6 +49,7 @@ from coraplex.robot_plans.robot_specific_plan_transformations import (
     KeepTheTorsoUprightWhileUsingATool,
     MoveStretchToolCenterPointInAStraightLine,
 )
+from coraplex.hsr_gripper import DriveTheHSRBHandThroughItsTrajectoryServer
 from coraplex.robotiq_grippers import DriveRobotiqGrippersThroughTheirActionServers
 from cramph.composites import ChildChooserAccess, StatementNode
 from cramph.context import ContextExtension
@@ -632,11 +633,17 @@ class RealRobotPlanExecutor(PlanExecutor):
     plan_adaptations: list[PlanTransformation] = field(
         default_factory=lambda: [
             DriveRobotiqGrippersThroughTheirActionServers(),
+            DriveTheHSRBHandThroughItsTrajectoryServer(),
             CloseFingersToObjectWidth(),
             DetectWithRoboKudo(),
         ],
         kw_only=True,
     )
+    """
+    The plan transformations adapting every plan to the real robot: grippers that no
+    velocity controller Giskard commands move through their own action servers, fingers
+    close to the width of the object they grasp, and objects are detected by RoboKudo.
+    """
 
     def compile(self, *, statechart: Statechart) -> None:
         """

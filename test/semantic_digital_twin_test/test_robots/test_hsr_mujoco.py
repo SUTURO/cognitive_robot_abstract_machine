@@ -14,7 +14,7 @@ from scipy.spatial.transform import Rotation
 
 from ...pytest_environment import runs_in_continuous_integration
 
-from semantic_digital_twin.adapters.multi_sim import MujocoSim
+from semantic_digital_twin.adapters.multi_sim import MujocoCamera, MujocoSim
 from semantic_digital_twin.datastructures.definitions import (
     GripperState,
     StaticJointState,
@@ -23,7 +23,16 @@ from semantic_digital_twin.datastructures.definitions import (
 from semantic_digital_twin.datastructures.prefixed_name import PrefixedName
 from semantic_digital_twin.world_description.contact import ContactParameters
 from semantic_digital_twin.world_description.geometry import Box, Scale
-from semantic_digital_twin.robots.hsrb import HSRB, HSRBJoint
+from semantic_digital_twin.robots.hsrb import (
+    HSRB,
+    HSRBHandCamera,
+    HSRBHeadCenterCamera,
+    HSRBHeadLeftCamera,
+    HSRBHeadRGBDCamera,
+    HSRBHeadRightCamera,
+    HSRBJoint,
+)
+from semantic_digital_twin.robots.robot_parts import RobotCamera
 from semantic_digital_twin.semantic_annotations.semantic_annotations import Floor
 from krrood_spatial_math.spatial_types import HomogeneousTransformationMatrix, Point3
 from semantic_digital_twin.specifications.robots import RobotSpecification
@@ -550,3 +559,36 @@ def test_the_base_stands_still_while_the_arm_is_held_out_sideways(hsrb):
         simulation.stop_simulation()
 
     assert after == pytest.approx(standing, abs=0.001)
+
+
+# %% the cameras
+
+
+@pytest.mark.parametrize(
+    "camera_type, resolution, horizontal_angle",
+    [
+        (HSRBHeadRGBDCamera, [640.0, 480.0], 1.01229),
+        (HSRBHeadLeftCamera, [1280.0, 960.0], 1.16763),
+        (HSRBHeadRightCamera, [1280.0, 960.0], 1.16763),
+        (HSRBHeadCenterCamera, [640.0, 480.0], 2.0),
+        (HSRBHandCamera, [640.0, 480.0], 2.0),
+    ],
+)
+def test_a_simulated_camera_of_the_hsrb_renders_square_pixels_as_hsr_description_says(
+    hsrb: HSRB,
+    camera_type: type[RobotCamera],
+    resolution: list[float],
+    horizontal_angle: float,
+) -> None:
+    """
+    The resolution and the horizontal angle of each camera are those of its sensor in
+    hsr_description; with pixels taller than wide, objects would look stretched.
+    """
+    [camera] = hsrb._world.get_semantic_annotations_by_type(camera_type)
+
+    mujoco_camera = MujocoCamera.mount(camera=camera)
+
+    focal_length_x, focal_length_y = mujoco_camera.focal_pixel
+    assert mujoco_camera.resolution == resolution
+    assert camera.field_of_view.horizontal_angle == pytest.approx(horizontal_angle)
+    assert focal_length_x == pytest.approx(focal_length_y, rel=1e-4)
