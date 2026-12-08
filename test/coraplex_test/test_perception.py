@@ -14,6 +14,7 @@ import json
 import threading
 from copy import deepcopy
 from dataclasses import dataclass, field
+from unittest.mock import Mock
 
 import numpy as np
 import pytest
@@ -66,6 +67,7 @@ from krrood.adapters.json_serializer import from_json, to_json
 from semantic_digital_twin.adapters.world_entity_kwargs_tracker import (
     WorldEntityWithIDKwargsTracker,
 )
+from semantic_digital_twin.robots.hsrb import HSRB, HSRBHeadRGBDCamera
 from semantic_digital_twin.semantic_annotations.semantic_annotations import (
     Bowl,
     Chair,
@@ -79,7 +81,10 @@ from semantic_digital_twin.specifications.kinematic_structure_entities import (
     RegionSpecification,
 )
 from semantic_digital_twin.world import World
-from semantic_digital_twin.world_description.geometry import Scale
+from semantic_digital_twin.world_description.geometry import (
+    Scale,
+    VolumetricBoundingBox,
+)
 from semantic_digital_twin.world_description.kinematic_chain import KinematicChain
 from semantic_digital_twin.world_description.world_entity import Region
 from .conftest import motion_nodes_in_physics_of, motion_nodes_of
@@ -307,6 +312,62 @@ def test_trusting_orientation_is_the_default():
 
 
 # %% reading detections out of the world
+
+
+def test_world_perception_uses_the_camera_in_the_query(
+    hsr_world_copy: World, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """
+    Visibility is checked through the camera selected for the query.
+    """
+    world = hsr_world_copy
+    [robot] = world.get_semantic_annotations_by_type(HSRB)
+    [camera] = world.get_semantic_annotations_by_type(HSRBHeadRGBDCamera)
+    milk = Milk.get_annotation_specification(
+        name="milk",
+        root_specification=BodySpecification.box("milk", Scale(0.1, 0.1, 0.1)),
+    ).spawn(world)
+    region = VolumetricBoundingBox(
+        origin=HomogeneousTransformationMatrix(reference_frame=world.root),
+        min_x=-1,
+        min_y=-1,
+        min_z=-1,
+        max_x=1,
+        max_y=1,
+        max_z=1,
+    )
+    visibility = Mock(return_value=Mock(return_value=True))
+    monkeypatch.setattr(perception_module, "VisibleTo", visibility)
+    query = PerceptionQuery(Milk, region, robot, world, camera=camera)
+
+    assert query.from_world() == [milk.root]
+    assert visibility.call_args.kwargs["camera"] is camera
+
+
+def test_a_query_restores_its_camera_in_the_receiving_world(
+    hsr_world_copy: World,
+) -> None:
+    """
+    A serialized query resolves the camera against the receiving world.
+    """
+    world = hsr_world_copy
+    [robot] = world.get_semantic_annotations_by_type(HSRB)
+    [camera] = world.get_semantic_annotations_by_type(HSRBHeadRGBDCamera)
+    region = VolumetricBoundingBox(
+        origin=HomogeneousTransformationMatrix(reference_frame=world.root),
+        min_x=-1,
+        min_y=-1,
+        min_z=-1,
+        max_x=1,
+        max_y=1,
+        max_z=1,
+    )
+    receiving_world = deepcopy(world)
+    query = PerceptionQuery(Milk, region, robot, world, camera=camera)
+
+    restored = from_json(to_json(query), **receiving_world_kwargs(receiving_world))
+
+    assert restored.camera is receiving_world.get_world_entity_with_id_by_id(camera.id)
 
 
 def test_world_perception_reports_the_pose_the_world_holds(
@@ -1193,6 +1254,34 @@ def test_query_requests_one_frame_before_sending(
     """
     world, view, extensions = pr2_apartment_context
     task = RoboKudoQueryTask(query=query_for_a_waving_human)
+    chart = build_perception_task(task, world, rclpy_node)
+    observed_queries = []
+
+    def capture_frame() -> None:
+        """
+        Record how many queries arrived before the frame was requested.
+        """
+        observed_queries.append(len(robokudo_query_server.received_designators))
+
+    chart.context.add_extension(
+        extension=CameraFrameCapture(capture_frame=capture_frame)
+    )
+    run_perception_task(task)
+    task.on_tick()
+
+    assert observed_queries == [0]
+    assert len(robokudo_query_server.received_designators) == 1
+
+
+def test_perception_task_requests_one_frame_before_asking(
+    pr2_apartment_context, whole_scene_region, rclpy_node, robokudo_query_server
+) -> None:
+    """
+    A detection asks about a frame of the camera taken for it, not an older one.
+    """
+    world, view, extensions = pr2_apartment_context
+    query = PerceptionQuery(Milk, whole_scene_region, view, world)
+    task = PerceptionTask(query=query, answered_by=PerceptionSource.ROBOKUDO)
     chart = build_perception_task(task, world, rclpy_node)
     observed_queries = []
 

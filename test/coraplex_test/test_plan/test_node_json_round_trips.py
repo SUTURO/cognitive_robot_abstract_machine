@@ -56,6 +56,7 @@ from coraplex.robot_plans.actions.core.misc import (
 from coraplex.robot_plans.actions.core.navigation import (
     ElevatorNavigation,
     FaceAtAction,
+    GetReadyToDriveAction,
     LookAtAction,
     LookAtWhileDrivingAction,
     NavigateAction,
@@ -395,6 +396,9 @@ def _navigation_and_perception_cases() -> list[ActionRoundTripCase]:
         ),
         ActionRoundTripCase(
             LookAtAction, lambda world: [LookAtAction(look_target=_pose(world))]
+        ),
+        ActionRoundTripCase(
+            GetReadyToDriveAction, lambda world: [GetReadyToDriveAction()]
         ),
         ActionRoundTripCase(
             FaceAtAction, lambda world: [FaceAtAction(look_target=_pose(world))]

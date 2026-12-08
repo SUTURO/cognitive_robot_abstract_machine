@@ -32,6 +32,11 @@ class AnalysisEngineModule(StrEnum):
     Detects humans and tells their posture.
     """
 
+    OBJECT_DETECTION = "object_detection"
+    """
+    Detects the objects of the kind a query names.
+    """
+
     GPSR = "gpsr.gpsr_implementation"
     """
     Answers the queries of the General Purpose Service Robot task.

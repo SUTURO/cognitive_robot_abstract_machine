@@ -40,6 +40,7 @@ from semantic_digital_twin.adapters.ros.world_fetcher import (
     join_shared_world,
 )
 from semantic_digital_twin.robots.robot_parts import AbstractRobot
+from semantic_digital_twin.semantic_annotations.semantic_annotations import Floor
 from semantic_digital_twin.specifications.robots import RobotSpecification
 from semantic_digital_twin.specifications.worlds import WorldSpecification
 from semantic_digital_twin.world import World
@@ -339,7 +340,7 @@ class RobotDemonstration(ABC):
         Build the scene: the map of :meth:`scene_specification`, populated by
         :meth:`populate_scene`, with its joints replaced by
         :meth:`replace_joints_with_fixed_connections` unless
-        :attr:`scene_joints_movable`.
+        :attr:`scene_joints_movable`, and every floor given its supporting surface.
 
         :return: A world holding the scene and no robot.
         """
@@ -347,6 +348,12 @@ class RobotDemonstration(ABC):
         self.populate_scene(world=scene)
         if not self.scene_joints_movable:
             self.replace_joints_with_fixed_connections(scene)
+        # Without this the first drive over a floor adds its surface to the world. The
+        # simulation then reloads and Giskard stops the real robot.
+        with scene.modify_world():
+            for floor in scene.get_semantic_annotations_by_type(Floor):
+                if floor.supporting_surface is None:
+                    floor.calculate_supporting_surface()
         return scene
 
     def replace_joints_with_fixed_connections(self, world: World) -> None:
@@ -473,22 +480,23 @@ class RobotDemonstration(ABC):
         executor_type = self.executor_type
         if self.simulation is not None:
             executor_type = partial(executor_type, simulation=self.simulation)
-        context_extensions = self.build_context_extensions(world=world)
-        if self.simulated_perception is not None:
-            context_extensions.append(
-                CameraFrameCapture(
-                    capture_frame=self.simulated_perception.capture_frame
-                )
-            )
         executor = executor_type(
             context=StatechartContext.with_extensions(
-                world=world, extensions=context_extensions
+                world=world, extensions=self.build_context_extensions(world=world)
             ),
             ros_node=self.ros_node,
             collision_avoidance=self.collision_avoidance,
             debug=self.debug,
             extensions=[] if self.visualization is None else [self.visualization],
         )
+        if self.simulated_perception is not None:
+            # Added after the executor took the supplied extensions, so that the copies
+            # of the world candidates are tried in do not take it over.
+            executor.context.add_extension(
+                extension=CameraFrameCapture(
+                    capture_frame=self.simulated_perception.capture_frame
+                )
+            )
         if self.simulation_time_per_action is not None and isinstance(
             executor, SimulatedPlanExecutor
         ):
