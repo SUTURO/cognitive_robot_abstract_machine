@@ -183,7 +183,10 @@ class MoveAndPlaceAction(SequentialAction):
         :param graspable: The object to put down.
         :param goal_pose: Where to put the object down.
         :param arm: The arm that holds the object.
-        :param place_type: The kind of place that puts the object down.
+        :param place_type: The :class:`PlaceAction` class to build the place step
+            from, such as
+            :class:`~coraplex.robot_plans.actions.core.placing.YawKeepingPlaceAction`
+            to keep the held object's yaw instead of taking the yaw of the goal pose.
         :return: The step placing the object from `standing_position`.
         """
         return cls(
