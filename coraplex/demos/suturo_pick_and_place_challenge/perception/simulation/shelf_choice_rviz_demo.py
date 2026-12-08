@@ -1,14 +1,10 @@
 """
-The HSR takes the milk off the dining table of the kitchen environment and puts it into
-the cupboard, onto the shelf layer whose objects are closest to the milk in the
-ontology, as :class:`perception.robot.shelf_ontology.ShelfMatch` chooses it, and logs
-why. The run is a kinematic simulation that can be followed in RViz2 on
-``/semworld/viz_marker``.
+The HSR looks at the shelf layers of the cupboard from the top down and logs what stands
+on each, then puts the milk from the dining table onto the layer that fits it best, in a
+kinematic simulation followed in RViz2 on ``/semworld/viz_marker``. Run it from the
+``suturo_pick_and_place_challenge`` folder, with ROS 2 sourced::
 
-Run it from the ``suturo_pick_and_place_challenge`` folder, with ROS 2 and the ROS
-workspace sourced::
-
-    python -m perception.simulation.shelf_ontology_demo
+    python -m perception.simulation.shelf_choice_rviz_demo
 """
 
 from __future__ import annotations
@@ -87,6 +83,13 @@ from perception.robot.shelf_ontology import (
     ShelfNeighbour,
     Soda,
 )
+from perception.robot.surfaces import (
+    CupboardShelfLayer,
+    HorizontalRegion,
+    LocatedObject,
+    ShelfContents,
+    SurfaceView,
+)
 
 # %% the scene
 
@@ -163,10 +166,11 @@ class ObjectPlacement:
 
 
 @dataclass(kw_only=True)
-class ShelfOntologyDemonstration(RobotDemonstration):
-    """The HSR takes the milk off the dining table and puts it into the
-    cupboard, onto the shelf layer :meth:`choose_shelf` finds in the
-    ontology. The plan, step by step::
+class ShelfChoiceRvizDemonstration(RobotDemonstration):
+    """
+    The HSR looks at each shelf layer, see :meth:`perform_plan`, then takes the milk off
+    the dining table and puts it onto the shelf layer :meth:`choose_shelf` finds. The
+    plan of :meth:`build_statechart`, step by step::
 
         park the arm
         turn to and look at the milk, then detect it
@@ -184,7 +188,7 @@ class ShelfOntologyDemonstration(RobotDemonstration):
     The robot of this demo: Toyota's HSR.
     """
 
-    ros_node_name: str = "hsr_shelf_ontology_demo"
+    ros_node_name: str = "hsr_shelf_choice_rviz_demo"
     """
     Name of the ROS node the demo registers.
     """
@@ -267,12 +271,29 @@ class ShelfOntologyDemonstration(RobotDemonstration):
     The objects standing on each shelf layer of the cupboard, from the lowest layer up.
     """
 
-    shelf_layer_heights: list[float] = field(
-        default_factory=lambda: [0.10, 0.54, 1.06, 1.47]
+    shelf_layer_views: list[SurfaceView] = field(
+        default_factory=lambda: [layer.value for layer in CupboardShelfLayer]
     )
     """
-    How high above the floor the top of each shelf layer of the cupboard lies, from the
-    lowest up, in meters, as in the IKEA cupboard of the RoboCup lab.
+    The shelf layers of the cupboard, as in the IKEA cupboard of the RoboCup lab.
+    """
+
+    cupboard_viewing_distance: float = 1.0
+    """
+    How far before the front edge of the shelf layers the robot's base stands to look at
+    them, in meters.
+    """
+
+    look_height_above_surface: float = 0.1
+    """
+    How high above a shelf layer the robot looks, where the objects on it are, in
+    meters.
+    """
+
+    objects_said_per_shelf: int = 3
+    """
+    How many of the objects on a shelf layer the robot names at most; it only counts the
+    others.
     """
 
     place_depth: float = 0.15
@@ -319,9 +340,9 @@ class ShelfOntologyDemonstration(RobotDemonstration):
     def populate_scene(self, world: World) -> None:
         """
         Unlike :meth:`RobotDemonstration.populate_scene`, opens the cupboard's doors,
-        puts its shelf layers at :attr:`shelf_layer_heights`, adding the missing ones,
-        and stands :attr:`table_objects` on the dining table and :attr:`shelf_objects`
-        on the shelf layers.
+        puts its shelf layers at the heights of :attr:`shelf_layer_views`, adding the
+        missing ones, and stands :attr:`table_objects` on the dining table and
+        :attr:`shelf_objects` on the shelf layers.
         """
         cupboard = self.cupboard(world=world)
         for door in cupboard.doors:
@@ -331,7 +352,7 @@ class ShelfOntologyDemonstration(RobotDemonstration):
             )
         shelf_layers = self.shelf_layers(cupboard=cupboard)
         with world.modify_world():
-            for layer_index in range(len(shelf_layers), len(self.shelf_layer_heights)):
+            for layer_index in range(len(shelf_layers), len(self.shelf_layer_views)):
                 added_layer = ShelfLayer.create_with_new_body_in_world(
                     world=world,
                     name=f"{SceneBody.CUPBOARD_SHELF_LAYER}_{layer_index}",
@@ -342,7 +363,13 @@ class ShelfOntologyDemonstration(RobotDemonstration):
                 shelf_layers.append(added_layer)
         cupboard_center_height = float(cupboard.root.global_pose.z)
         with world.modify_world():
-            for shelf_layer, height in zip(shelf_layers, self.shelf_layer_heights):
+            for shelf_layer, height in zip(
+                shelf_layers,
+                sorted(
+                    shelf_layer_view.height
+                    for shelf_layer_view in self.shelf_layer_views
+                ),
+            ):
                 world.remove_connection(shelf_layer.root.parent_connection)
                 world.add_connection(
                     FixedConnection(
@@ -468,6 +495,170 @@ class ShelfOntologyDemonstration(RobotDemonstration):
             )
         return ShelfMatch.select_best(matches=matches)
 
+    def perform_plan(self, world: World) -> None:
+        """
+        Unlike :meth:`RobotDemonstration.perform_plan`, first drives before the
+        cupboard, looks at each shelf layer from the top down and says what stands on
+        it, then drives back to :attr:`robot_start` and performs the plan of
+        :meth:`build_statechart`.
+        """
+        [hsrb] = world.get_semantic_annotations_by_type(self.used_robot)
+        FloorToTrashCanDemonstration._let_robot_touch_the_floor(hsrb)
+        self.execute_statechart(world, self.build_cupboard_approach_statechart)
+        cupboard = self.cupboard(world=world)
+        for shelf_number, (shelf_layer, shelf_layer_view) in enumerate(
+            zip(
+                self.shelf_layers(cupboard=cupboard)[::-1],
+                sorted(
+                    self.shelf_layer_views,
+                    key=lambda viewed: viewed.height,
+                    reverse=True,
+                ),
+            ),
+            start=1,
+        ):
+            self.execute_statechart(
+                world,
+                lambda context, layer=shelf_layer, view=shelf_layer_view: (
+                    self.build_shelf_look_statechart(
+                        context=context, shelf_layer=layer, shelf_layer_view=view
+                    )
+                ),
+            )
+            self.say(
+                sentence=ShelfContents(
+                    shelf_number=shelf_number,
+                    objects=self.locate_shelf_objects(shelf_layer=shelf_layer),
+                ).describe(objects_said=self.objects_said_per_shelf)
+            )
+        self.execute_statechart(world, self.build_return_to_start_statechart)
+        super().perform_plan(world)
+
+    def build_return_to_start_statechart(
+        self, context: StatechartContext
+    ) -> Statechart:
+        """
+        :param context: The context the statechart runs in.
+        :return: The statechart driving the robot back to :attr:`robot_start`, where
+            the plan of :meth:`build_statechart` begins.
+        """
+        statechart = Statechart(context=context)
+        statechart.add_node(
+            node=NavigateAction(
+                planar_goal_pose=Pose2D.from_xy_yaw(
+                    x=self.robot_start.x,
+                    y=self.robot_start.y,
+                    yaw=self.robot_start.yaw,
+                    reference_frame=context.world.root,
+                )
+            )
+        )
+        return statechart
+
+    def build_cupboard_approach_statechart(
+        self, context: StatechartContext
+    ) -> Statechart:
+        """
+        :param context: The context the statechart runs in.
+        :return: The statechart parking the arm and driving the robot
+            :attr:`cupboard_viewing_distance` before the middle of the cupboard's shelf
+            layers, facing them.
+        """
+        world = context.world
+        hsrb = context.require_extension(extension_type=RobotAccess).robot
+        [lowest_layer, *_] = self.shelf_layers(cupboard=self.cupboard(world=world))
+        layer_box = lowest_layer.root.collision.as_bounding_box_collection_in_frame(
+            lowest_layer.root
+        ).bounding_box()
+        viewing_pose = world.transform(
+            Pose.from_xyz_rpy(
+                x=layer_box.min_x - self.cupboard_viewing_distance,
+                y=(layer_box.min_y + layer_box.max_y) / 2,
+                reference_frame=lowest_layer.root,
+            ),
+            world.root,
+        )
+        statechart = Statechart(context=context)
+        statechart.add_node(
+            node=Sequence(
+                nodes=[
+                    ParkArmsAction(arms=hsrb.all_arms),
+                    NavigateAction(planar_goal_pose=Pose2D.from_pose(viewing_pose)),
+                ]
+            )
+        )
+        return statechart
+
+    def build_shelf_look_statechart(
+        self,
+        *,
+        context: StatechartContext,
+        shelf_layer: ShelfLayer,
+        shelf_layer_view: SurfaceView,
+    ) -> Statechart:
+        """
+        :param context: The context the statechart runs in.
+        :param shelf_layer: The shelf layer the robot looks at.
+        :param shelf_layer_view: How the robot raises its torso to look at it.
+        :return: The statechart moving the torso and looking at the middle of
+            ``shelf_layer``, :attr:`look_height_above_surface` above it.
+        """
+        layer_box = shelf_layer.root.collision.as_bounding_box_collection_in_frame(
+            shelf_layer.root
+        ).bounding_box()
+        statechart = Statechart(context=context)
+        statechart.add_node(
+            node=shelf_layer_view.create_look_action(
+                look_target=Pose.from_xyz_rpy(
+                    x=(layer_box.min_x + layer_box.max_x) / 2,
+                    y=(layer_box.min_y + layer_box.max_y) / 2,
+                    z=layer_box.max_z + self.look_height_above_surface,
+                    reference_frame=shelf_layer.root,
+                )
+            )
+        )
+        return statechart
+
+    def locate_shelf_objects(self, *, shelf_layer: ShelfLayer) -> list[LocatedObject]:
+        """
+        :param shelf_layer: The shelf layer the robot stands before.
+        :return: The objects on ``shelf_layer``, from left to right as the robot sees
+            them, each with the third of the shelf layer it stands in.
+        """
+        world = shelf_layer._world
+        [hsrb] = world.get_semantic_annotations_by_type(self.used_robot)
+        with world.modify_world():
+            shelf_layer.infer_objects_on_surface()
+        layer_box = shelf_layer.root.collision.as_bounding_box_collection_in_frame(
+            shelf_layer.root
+        ).bounding_box()
+        leftward_offsets = {
+            shelf_object.name.name: float(
+                world.transform(shelf_object.root.global_pose, hsrb.root).y
+            )
+            for shelf_object in shelf_layer.get_objects_of_type(IsGraspable)
+        }
+        return [
+            LocatedObject(
+                class_name=object_name,
+                region=HorizontalRegion.from_leftward_offset(
+                    leftward_offset=leftward_offset,
+                    width=layer_box.max_y - layer_box.min_y,
+                ),
+            )
+            for object_name, leftward_offset in sorted(
+                leftward_offsets.items(), key=lambda item: item[1], reverse=True
+            )
+        ]
+
+    def say(self, *, sentence: str) -> None:
+        """
+        Logs what the robot would say, as the simulated robot has no voice.
+
+        :param sentence: What the robot says.
+        """
+        self.ros_node.get_logger().info(sentence)
+
     def build_context_extensions(self, world: World) -> list[ContextExtension]:
         return [
             RobotAccess(
@@ -481,8 +672,8 @@ class ShelfOntologyDemonstration(RobotDemonstration):
         [arm] = hsrb.all_arms
         stored_object = self.stored_object(world=world)
         choice = self.choose_shelf(world=world)
-        self.ros_node.get_logger().info(
-            choice.explain_choice(stored_spoken_name=stored_object.name.name)
+        self.say(
+            sentence=choice.explain_choice(stored_spoken_name=stored_object.name.name)
         )
         place_poses = self.compute_place_poses(
             shelf_layer=self.shelf_layers(cupboard=self.cupboard(world=world))[
@@ -493,7 +684,6 @@ class ShelfOntologyDemonstration(RobotDemonstration):
         FloorToTrashCanDemonstration._let_wrist_touch_the_object(
             arm, stored_object.root
         )
-        FloorToTrashCanDemonstration._let_robot_touch_the_floor(hsrb)
 
         stored_object_pose = Pose(reference_frame=stored_object.root)
         statechart = Statechart(context=context)
@@ -619,7 +809,7 @@ def main(
         the real robot or simulates it.
     :return: The world the milk was carried in.
     """
-    return ShelfOntologyDemonstration(executor_type=executor_type).run()
+    return ShelfChoiceRvizDemonstration(executor_type=executor_type).run()
 
 
 if __name__ == "__main__":

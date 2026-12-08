@@ -173,7 +173,7 @@ class ShelfMatch:
         :return: A sentence saying why the object to put away goes onto this shelf
             layer.
         """
-        shelf = f"shelf {self.shelf_number} from the top"
+        shelf = f"shelf {self.shelf_number}"
         if self.closest_neighbour is None:
             return (
                 f"I would put the {stored_spoken_name} on {shelf}, since nothing on "
