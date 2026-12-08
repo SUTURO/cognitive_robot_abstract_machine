@@ -11,6 +11,7 @@ from typing_extensions import Callable, Self
 
 from coraplex.datastructures.enums import DetectionTechnique
 from coraplex.locations.base import Location
+from coraplex.robot_plans.actions.composite.exceptions import NoFreeSpotInFrontOfPerson
 from coraplex.perception import RoboKudoQuery, RoboKudoQueryTask
 from coraplex.locations.locations import (
     ClearViewLocation,
@@ -647,9 +648,12 @@ class FindPersonAction(SequentialAction):
     """
 
     def create_steps(self) -> list[StatechartNode | Match]:
+        free_viewing_poses = self.free_viewing_poses()
+        if not free_viewing_poses:
+            raise NoFreeSpotInFrontOfPerson(finding=self)
         steps: list[StatechartNode | Match] = [
             a(PathPlanningNavigateAction)(
-                planar_goal_pose=variable(Pose2D, domain=self.viewing_poses()),
+                planar_goal_pose=variable(Pose2D, domain=free_viewing_poses),
                 obstacle_clearance=self.obstacle_clearance,
             ),
             FaceAtAction(look_target=Pose(reference_frame=self.person.root)),
@@ -684,5 +688,28 @@ class FindPersonAction(SequentialAction):
                 self.minimum_viewing_distance,
                 self.maximum_viewing_distance,
                 number_of_distances,
+            )
+        ]
+
+    def free_viewing_poses(self) -> list[Pose2D]:
+        """
+        :return: The :meth:`viewing_poses` at which the robot's base, kept
+            :attr:`obstacle_clearance` from obstacles, fits on a floor, nearest first.
+        """
+        navigable_spaces = [
+            floor.navigable_space(robot=self.robot, margin=self.obstacle_clearance)
+            for floor in self.world.get_semantic_annotations_by_type(Floor)
+        ]
+        return [
+            viewing_pose
+            for viewing_pose in self.viewing_poses()
+            if any(
+                navigable_space.is_free(
+                    point=self.world.transform(
+                        viewing_pose.position,
+                        navigable_space.search_space.reference_frame,
+                    )
+                )
+                for navigable_space in navigable_spaces
             )
         ]

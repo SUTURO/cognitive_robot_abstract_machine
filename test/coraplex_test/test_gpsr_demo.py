@@ -20,6 +20,7 @@ from coraplex.demonstrations import RobotDemonstration
 from coraplex.perception import CameraFrameCapture
 from coraplex.plans.context_extensions import RobotAccess
 from coraplex.plans.executors import RealRobotPlanExecutor
+from coraplex.robot_plans.actions.composite.exceptions import NoFreeSpotInFrontOfPerson
 from coraplex.robot_plans.actions.composite.searching import FindPersonAction
 from coraplex.robot_plans.generated_commands import PersonDetection
 from robokudo.analysis_engine_process import AnalysisEngineProcess
@@ -376,19 +377,21 @@ def test_the_hsr_stands_at_the_minimum_viewing_distance_in_front_of_the_person(
     assert viewing_pose_the_robot_stands_at(finding_the_person, robot) == 0
 
 
-def test_the_hsr_stands_farther_away_when_the_nearest_spot_is_blocked(
-    fresh_demonstration_world: World, finding_the_person: FindPersonAction
+def place_obstacle_in_front_of(
+    *, person: Human, distance: float, depth: float, world: World
 ) -> None:
     """
-    A small object on the spot at the minimum viewing distance makes the HSR stand at a
-    farther one of the viewing poses in front of the person in the kitchen.
+    Put a box 10 cm wide and 30 cm high into `world`, centred `distance` in front of
+    `person`.
+
+    :param person: The person the box stands in front of.
+    :param distance: How far in front of the person the centre of the box stands, in m.
+    :param depth: How far the box reaches along the person's line of sight, in m.
+    :param world: The world to put the box into.
     """
-    world = fresh_demonstration_world
-    [robot] = world.get_semantic_annotations_by_type(HSRB)
-    person_root = finding_the_person.person.root
     obstacle = Body(
         name=PrefixedName("obstacle"),
-        collision=ShapeCollection([Box(scale=Scale(0.1, 0.1, 0.3))]),
+        collision=ShapeCollection([Box(scale=Scale(depth, 0.1, 0.3))]),
     )
     with world.modify_world():
         world.add_connection(
@@ -397,17 +400,58 @@ def test_the_hsr_stands_farther_away_when_the_nearest_spot_is_blocked(
                 child=obstacle,
                 parent_T_connection_expression=world.transform(
                     HomogeneousTransformationMatrix.from_xyz_rpy(
-                        x=finding_the_person.minimum_viewing_distance,
-                        reference_frame=person_root,
+                        x=distance, reference_frame=person.root
                     ),
                     world.root,
                 ),
             )
         )
 
+
+def test_the_hsr_stands_farther_away_when_the_nearest_spot_is_blocked(
+    fresh_demonstration_world: World, finding_the_person: FindPersonAction
+) -> None:
+    """
+    A small object on the spot at the minimum viewing distance makes the HSR stand at a
+    farther one of the viewing poses in front of the person in the kitchen.
+    """
+    [robot] = fresh_demonstration_world.get_semantic_annotations_by_type(HSRB)
+    place_obstacle_in_front_of(
+        person=finding_the_person.person,
+        distance=finding_the_person.minimum_viewing_distance,
+        depth=0.1,
+        world=fresh_demonstration_world,
+    )
+
     run_plan(finding_the_person, robot_extensions(robot))
 
     assert viewing_pose_the_robot_stands_at(finding_the_person, robot) > 0
+
+
+def test_finding_the_person_fails_when_every_spot_in_front_of_them_is_blocked(
+    fresh_demonstration_world: World, finding_the_person: FindPersonAction
+) -> None:
+    """
+    An object covering every viewing distance in front of the person makes finding them
+    fail, naming the finding that found no spot.
+    """
+    [robot] = fresh_demonstration_world.get_semantic_annotations_by_type(HSRB)
+    place_obstacle_in_front_of(
+        person=finding_the_person.person,
+        distance=(
+            finding_the_person.minimum_viewing_distance
+            + finding_the_person.maximum_viewing_distance
+        )
+        / 2,
+        depth=finding_the_person.maximum_viewing_distance
+        - finding_the_person.minimum_viewing_distance,
+        world=fresh_demonstration_world,
+    )
+
+    with pytest.raises(NoFreeSpotInFrontOfPerson) as raised:
+        run_plan(finding_the_person, robot_extensions(robot))
+
+    assert raised.value.finding is finding_the_person
 
 
 # %% Perceiving on the real robot

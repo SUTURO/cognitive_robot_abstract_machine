@@ -1237,13 +1237,16 @@ def visitor_context(
     pr2_context: StatechartContext,
 ) -> StatechartContext:
     """
-    The context of the PR2 in the apartment with a person standing in it.
+    The context of the PR2 in the apartment with a person standing in it, facing open
+    floor.
     """
     with pr2_context.world.modify_world():
         Human.create_with_new_body_in_world(
             name="visitor",
             world=pr2_context.world,
-            world_root_T_self=HomogeneousTransformationMatrix.from_xyz_rpy(x=1, y=2),
+            world_root_T_self=HomogeneousTransformationMatrix.from_xyz_rpy(
+                x=10.5, y=2.5
+            ),
         )
     return pr2_context
 
