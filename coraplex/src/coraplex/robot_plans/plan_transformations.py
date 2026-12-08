@@ -36,6 +36,7 @@ from coraplex.robot_plans.actions.composite.transporting import (
 from coraplex.robot_plans.actions.core.misc import DetectAction, Perceives
 from coraplex.robot_plans.actions.core.navigation import (
     DrivesBase,
+    GetReadyToDriveAction,
     LookAtAction,
     NavigateAction,
 )
@@ -51,6 +52,7 @@ from coraplex.robot_plans.actions.core.robot_body import (
 from coraplex.robot_plans.mixins import ReattachesBranches
 from cramph.composites import Sequence, StatementNode
 from cramph.node import StatechartNode
+from krrood.patterns.called_positionally import called_positionally
 from giskardpy.motion_statechart.tasks.drive_tasks import HolonomicBaseGoal
 from giskardpy.motion_statechart.monitors.overwrite_state_monitors import SetOdometry
 from giskardpy.motion_statechart.tasks.gripper import MoveFingers
@@ -384,6 +386,27 @@ class ParkArmsAroundPickAndPlaceSteps(PlanTransformation[PickAndPlaceAction]):
         plan_node.insert_after(
             reference=plan_node.nodes[-1],
             node=ParkArmsAction(arms=plan_node.robot.all_arms),
+        )
+
+
+# %% getting ready to drive to pick something up
+
+
+@dataclass(kw_only=True)
+class GetReadyToDriveToPickUp(PlanTransformation[MoveAndPickUpAction]):
+    """
+    Lets a move-and-pick-up lower the torso and look ahead before it drives to where it
+    picks the object up.
+    """
+
+    @called_positionally
+    def is_applicable(self, plan_node: MoveAndPickUpAction) -> bool:
+        return True
+
+    @called_positionally
+    def apply(self, plan_node: MoveAndPickUpAction) -> None:
+        plan_node.insert_before(
+            reference=plan_node.navigate, node=GetReadyToDriveAction()
         )
 
 

@@ -73,7 +73,7 @@ from semantic_digital_twin.reasoning.queries import (
     find_free_space_in_room,
     find_free_space_next_to,
     find_objects_in_room,
-    find_objects_room,
+    find_the_room_of_an_object,
 )
 from semantic_digital_twin.semantic_annotations.mixins import (
     IsGraspable,
@@ -370,7 +370,9 @@ class WorldReferenceResolver:
         if not isinstance(location, Room) or action_type == ActionType.PLACE:
             return self.world.get_semantic_annotation_by_name(object_name)
         object_type = SemanticAnnotationClassFinder().find(object_name)
-        objects_in_room = find_objects_in_room(object_type, type(location), self.world)
+        objects_in_room = find_objects_in_room(
+            object_type=object_type, room_type=type(location), world=self.world
+        )
         if not objects_in_room:
             raise ObjectNotInRoom(object_type=object_type, room=location)
         return objects_in_room[0]
@@ -390,7 +392,9 @@ class WorldReferenceResolver:
         people = (
             self.world.get_semantic_annotations_by_type(Human)
             if room is None
-            else find_objects_in_room(Human, type(room), self.world)
+            else find_objects_in_room(
+                object_type=Human, room_type=type(room), world=self.world
+            )
         )
         if not people:
             raise NoPersonFound(description=description, room=room)
@@ -489,7 +493,9 @@ class FreeSpaceFinder:
         :raises NoFreeTableInRoom: If no table in the room has space for the object.
         """
         free_pose = self.pose_on_first_free_surface(
-            surfaces=find_objects_in_room(Table, room_type, self.world),
+            surfaces=find_objects_in_room(
+                object_type=Table, room_type=room_type, world=self.world
+            ),
             placed_object=placed_object,
             robot_position=robot_position,
         )
@@ -898,7 +904,7 @@ class PlannedAction:
         for located in (self.location, self.object_annotation):
             if not isinstance(located, HasRootBody):
                 continue
-            room = find_objects_room(located)
+            room = find_the_room_of_an_object(located)
             return None if room is None else type(room)
         return None
 

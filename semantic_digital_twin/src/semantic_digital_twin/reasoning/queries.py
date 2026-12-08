@@ -1,6 +1,14 @@
+"""
+Queries over the semantic annotations of a world.
+"""
+
 from __future__ import annotations
 
-from krrood.inheritance_path_length import inheritance_distance
+from krrood.inheritance_path_length import (
+    nearest_common_ancestor,
+    inheritance_path_length,
+    inheritance_distance,
+)
 
 from krrood.entity_query_language.factories import not_, set_of, type_
 import math
@@ -14,6 +22,8 @@ from krrood.entity_query_language.factories import (
 from krrood.entity_query_language.query.query import Entity
 from krrood.entity_query_language.predicate import symbolic_function, length
 from krrood.utils import recursive_subclasses
+from krrood_spatial_math.spatial_types import Vector3
+from semantic_digital_twin.predefined_maps.kitchen_environment import KitchenEnvironment
 
 from semantic_digital_twin.reasoning.predicates import (
     SupportedBy,
@@ -322,7 +332,7 @@ def find_free_space_next_to(
             maximum_radius=maximum_radius,
             preferred_point=preferred_point,
         ),
-        find_objects_room(semantic_annotation),
+        find_the_room_of_an_object(semantic_annotation),
         world,
         robot_diameter,
         robot_height,
@@ -391,7 +401,7 @@ def _nearest_free_robot_center(
 
 
 def find_objects_in_room(
-    object_type: type[HasRootBody], room_type: type[Room], world: World
+    *, object_type: type[HasRootBody], room_type: type[Room], world: World
 ) -> list[HasRootBody]:
     """
     Finds every semantic annotation of a type whose root body stands over the floor plan
@@ -410,7 +420,7 @@ def find_objects_in_room(
     return list(query.evaluate())
 
 
-def find_objects_room(semantic_annotation: HasRootBody) -> Room | None:
+def find_the_room_of_an_object(semantic_annotation: SemanticAnnotation) -> Room | None:
     """
     Finds the room whose floor plan the root body of a semantic annotation stands over.
 
@@ -426,3 +436,40 @@ def find_objects_room(semantic_annotation: HasRootBody) -> Room | None:
         )
     )
     return next(query.evaluate(), None)
+
+
+def closest_object_in_a_room(
+    main_body: Body,
+    object_type: HasRootBody,
+    ignore_dimension: Vector3 = Vector3.Z(),
+    *,
+    room_type: type[Room] | None = None,
+) -> Entity[SemanticAnnotation]:
+    """
+    Queries the annotations of a type, nearest to the main body first in a room.
+
+    :param main_body: The body the distance is measured to.
+    :param object_type: The type of the annotations to order.
+    :param ignore_dimension: The dimension left out of the distance.
+    :param room_type: The type of the room whose floor plan the annotations have to
+        stand over, or None to consider the whole world.
+    :return: A query for the annotations, ordered by their planar distance to the main
+        body.
+    """
+    world = main_body._world
+    objects = variable_from(world.get_semantic_annotations_by_type(object_type))
+
+    query = entity(objects)
+    if room_type is not None:
+        room = variable(room_type, world.semantic_annotations)
+        query = query.where(
+            OverFloorPlan(pose=objects.root.global_pose, floor=room.floor.root)
+        )
+
+    return query.ordered_by(
+        variable=compute_euclidean_planar_distance(
+            body1=objects.bodies[0],
+            body2=main_body,
+            ignore_dimension=ignore_dimension,
+        )
+    )

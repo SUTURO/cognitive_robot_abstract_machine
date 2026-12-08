@@ -1230,11 +1230,15 @@ class MobileBase(
     @property
     def base_radius(self) -> float:
         """
-        Approximates the radius of the mobile base, as the average between the radius in the x and y axis.
+        Approximates the radius of the mobile base, as the average between the radius
+        along its own x and y axes, so it stays the same however the base is turned.
 
         :return: The approximate radius of the mobile base, in meters.
         """
-        return (self.bounding_box.depth / 2 + self.bounding_box.width / 2) / 2
+        footprint = self.root.collision.as_bounding_box_collection_in_frame(
+            self.root
+        ).bounding_box()
+        return (footprint.depth / 2 + footprint.width / 2) / 2
 
 
 @dataclass(eq=False)

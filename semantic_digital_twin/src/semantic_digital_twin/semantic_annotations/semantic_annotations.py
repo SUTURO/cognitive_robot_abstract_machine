@@ -802,6 +802,13 @@ class Bedroom(Room): ...
 class Bathroom(Room): ...
 
 
+@dataclass(eq=False, kw_only=True)
+class Laundryroom(Room):
+    """
+    A room for washing, drying and ironing laundry.
+    """
+
+
 @dataclass(eq=False)
 class LivingRoom(Room): ...
 

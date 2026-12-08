@@ -1036,7 +1036,9 @@ def test_free_pose_on_a_table_lies_on_the_side_facing_the_robot(
     """
     world = context.world
     apple = world.get_semantic_annotation_by_name("apple")
-    [table, *_] = find_objects_in_room(Table, Kitchen, world)
+    [table, *_] = find_objects_in_room(
+        object_type=Table, room_type=Kitchen, world=world
+    )
     table_position = table.root.global_pose.position
     free_x_coordinates = []
     for offset in (5.0, -5.0):
@@ -1062,7 +1064,9 @@ def test_free_pose_on_a_table_keeps_the_object_clear_of_the_edge(
     """
     world = context.world
     apple = world.get_semantic_annotation_by_name("apple")
-    [table, *_] = find_objects_in_room(Table, Kitchen, world)
+    [table, *_] = find_objects_in_room(
+        object_type=Table, room_type=Kitchen, world=world
+    )
     table_position = table.root.global_pose.position
     robot_position = Point3(
         x=float(table_position.x) + 5.0,
@@ -1099,7 +1103,9 @@ def test_free_pose_on_a_table_lies_near_the_middle_of_the_edge_facing_the_robot(
     """
     world = context.world
     apple = world.get_semantic_annotation_by_name("apple")
-    [table, *_] = find_objects_in_room(Table, Kitchen, world)
+    [table, *_] = find_objects_in_room(
+        object_type=Table, room_type=Kitchen, world=world
+    )
     table_box = table.root.collision.as_bounding_box_collection_in_frame(
         world.root
     ).bounding_box()

@@ -1,3 +1,9 @@
+"""
+Worlds parsed from the JSON house descriptions of ProcTHOR.
+"""
+
+from __future__ import annotations
+
 import json
 import logging
 import math
@@ -38,6 +44,7 @@ from semantic_digital_twin.semantic_annotations.semantic_annotations import (
     Bathroom,
     LivingRoom,
     Office,
+    Laundryroom,
 )
 from krrood_spatial_math.spatial_types import (
     HomogeneousTransformationMatrix,
@@ -510,6 +517,8 @@ class ProcthorRoom:
             room = Bathroom(name=room_name, floor=floor)
         elif "Office" in self.name:
             room = Office(name=room_name, floor=floor)
+        elif "Laundryroom" in self.name:
+            room = Laundryroom(name=room_name, floor=floor)
         else:
             assert_never(self.name)
 

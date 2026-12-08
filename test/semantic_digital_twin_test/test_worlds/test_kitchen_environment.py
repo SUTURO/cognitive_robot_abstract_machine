@@ -10,13 +10,13 @@ from semantic_digital_twin.predefined_maps.kitchen_environment import (
     KitchenEnvironment,
 )
 from semantic_digital_twin.semantic_annotations.semantic_annotations import (
+    Bathroom,
     Bedroom,
     Cooktop,
     CounterTop,
     Kitchen,
     KitchenIsland,
     LivingRoom,
-    Office,
     Room,
 )
 from semantic_digital_twin.world import World
@@ -147,7 +147,7 @@ def test_the_island_worktop_still_carries_its_cooktop() -> None:
         ("kitchen", Kitchen),
         ("living_room", LivingRoom),
         ("bed_room", Bedroom),
-        ("office", Office),
+        ("bathroom", Bathroom),
     ],
 )
 def test_each_room_is_annotated_as_its_kind_of_room(
