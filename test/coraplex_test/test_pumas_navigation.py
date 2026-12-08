@@ -9,6 +9,7 @@ from __future__ import annotations
 import json
 import math
 import time
+from dataclasses import dataclass
 from datetime import timedelta
 
 import pytest
@@ -23,12 +24,13 @@ from coraplex.pumas_navigation import (
     PumasPlanExecutor,
     PumasTopic,
 )
+from coraplex.robot_plans.actions.base import SequentialAction
 from coraplex.robot_plans.actions.core.navigation import NavigateAction
 from cramph.composites import Sequence
 from cramph.context import StatechartContext
 from cramph.data_types import LifeCycleValue
 from cramph.executor import StatechartExecutor
-from cramph.node import EndStatechart
+from cramph.node import EndStatechart, StatechartNode
 from cramph.statechart import Statechart
 from giskardpy.motion_control import MotionControl
 from giskardpy.motion_statechart.context import ExternalDriveControl
@@ -44,6 +46,33 @@ from semantic_digital_twin.world import World
 from semantic_digital_twin.world_description.connections import OmniDrive
 from semantic_digital_twin.world_description.world_entity import Body
 from ..plan_running import run_plan, statechart_of
+
+# %% an action navigating as one of its steps
+
+
+@dataclass(eq=False, repr=False, kw_only=True)
+class NavigatesToTwoPoses(SequentialAction):
+    """
+    Navigates to :attr:`first_pose` and then to :attr:`second_pose`, with navigations it
+    creates only when it expands.
+    """
+
+    first_pose: Pose2D
+    """
+    Where the base navigates to first.
+    """
+
+    second_pose: Pose2D
+    """
+    Where the base navigates to afterwards.
+    """
+
+    def create_steps(self) -> list[StatechartNode]:
+        return [
+            NavigateAction(planar_goal_pose=self.first_pose),
+            NavigateAction(planar_goal_pose=self.second_pose),
+        ]
+
 
 # %% a base Pumas drives
 
@@ -503,6 +532,32 @@ def test_a_navigation_of_a_plan_is_driven_by_pumas(hsr_apartment_context):
     [pumas_navigation] = plan.nodes
     assert isinstance(pumas_navigation, PumasNavigateAction)
     assert pumas_navigation.planar_goal_pose is planar_goal_pose
+    assert executor.statechart.get_nodes_by_type(node_type=NavigateAction) == []
+
+
+def test_the_navigations_an_action_creates_are_driven_by_pumas(hsr_apartment_context):
+    """
+    The Pumas executor also puts a Pumas action in the place of the navigations an
+    action creates when it expands.
+    """
+    world, robot, extensions = hsr_apartment_context
+    first_pose = Pose2D.from_xy_yaw(x=1.0, y=0.5, yaw=0.3, reference_frame=world.root)
+    second_pose = Pose2D.from_xy_yaw(x=1.5, y=0.0, yaw=0.0, reference_frame=world.root)
+    action = NavigatesToTwoPoses(first_pose=first_pose, second_pose=second_pose)
+    executor = PumasPlanExecutor(
+        context=StatechartContext.with_extensions(world=world, extensions=extensions)
+    )
+
+    executor.prepare(statechart_of(executor, action))
+
+    assert [type(step) for step in action.nodes] == [
+        PumasNavigateAction,
+        PumasNavigateAction,
+    ]
+    assert [step.planar_goal_pose for step in action.nodes] == [
+        first_pose,
+        second_pose,
+    ]
     assert executor.statechart.get_nodes_by_type(node_type=NavigateAction) == []
 
 
