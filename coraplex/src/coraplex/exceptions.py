@@ -18,7 +18,7 @@ if TYPE_CHECKING:
     from coraplex.robot_plans.actions.base import Action
     from coraplex.robot_plans.task_definitions import Command
     from cramph.node import StatechartNode
-    from krrood_spatial_math.spatial_types import Pose
+    from krrood_spatial_math.spatial_types import Point3
     from semantic_digital_twin.robots.robot_parts import AbstractRobot, Arm
     from semantic_digital_twin.semantic_annotations.semantic_annotations import Room
     from semantic_digital_twin.world_description.world_entity import (
@@ -497,7 +497,7 @@ class NavigationTimedOut(DataclassException):
     The base did not reach the goal it was sent to in time.
     """
 
-    goal: Pose
+    goal_position: Point3
     """
     Where the base was sent to, in the map frame.
     """
@@ -509,7 +509,8 @@ class NavigationTimedOut(DataclassException):
 
     def error_message(self) -> str:
         return (
-            f"The base did not reach ({float(self.goal.x):.2f}, {float(self.goal.y):.2f}) within "
+            f"The base did not reach ({float(self.goal_position.x):.2f}, "
+            f"{float(self.goal_position.y):.2f}) within "
             f"{self.timeout.total_seconds()} s."
         )
 

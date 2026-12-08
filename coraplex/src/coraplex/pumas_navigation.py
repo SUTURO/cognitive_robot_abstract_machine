@@ -1,13 +1,14 @@
 """
 Driving a real robot's base with the Pumas navigation of the lab, which plans its path
-on the laser map: as a node of a motion statechart, as an action, and as the plan
-transformation that has Pumas drive wherever a plan navigates.
+on the laser map: as a statechart node, as an action that turns the base once Pumas
+arrived, and as the plan transformation that has Pumas drive wherever a plan navigates.
 
 .. note:: Importing this module needs ``geometry_msgs``, ``std_msgs`` and ``rclpy``.
 """
 
 from __future__ import annotations
 
+import math
 from dataclasses import dataclass, field
 from datetime import timedelta
 from enum import StrEnum
@@ -21,7 +22,7 @@ import krrood.symbolic_math.symbolic_math as sm
 from coraplex.exceptions import NavigationGoalNotHeard, NavigationTimedOut
 from coraplex.plans.executors import RealRobotPlanExecutor
 from coraplex.plans.plan_transformation import PlanTransformation
-from coraplex.robot_plans.actions.base import GoalAction
+from coraplex.robot_plans.actions.base import SequentialAction
 from coraplex.robot_plans.actions.core.navigation import NavigateAction
 from coraplex.robot_plans.mixins import HasPlanarGoalPoseParameter
 from cramph.context import ContextExtension
@@ -33,12 +34,14 @@ from giskardpy.motion_statechart.graph_node import (
     MotionStatechartNode,
 )
 from giskardpy.motion_statechart.ros_context import RosContextExtension
+from giskardpy.motion_statechart.tasks.cartesian_tasks import CartesianOrientation
 from krrood.patterns.classproperty import classproperty
-from krrood_spatial_math.spatial_types import Pose
+from krrood_spatial_math.spatial_types import Point3, Pose
 from semantic_digital_twin.adapters.ros.semdt_to_ros2_converters import (
     PoseToRos2StampedConverter,
 )
 from semantic_digital_twin.world_description.connections import WheeledDrive
+from semantic_digital_twin.world_description.kinematic_chain import KinematicChain
 
 # %% the Pumas interface
 
@@ -65,20 +68,21 @@ class PumasTopic(StrEnum):
 @dataclass(eq=False, repr=False, kw_only=True)
 class PumasNavigation(SucceedsOnObservingTrue, MotionStatechartNode):
     """
-    Has the running Pumas navigation drive the base of :attr:`drive` to :attr:`goal`,
-    and succeeds once the base stands there.
+    Has the running Pumas navigation drive the base of :attr:`drive` to
+    :attr:`goal_position`, facing the way it travels, and succeeds once the base stands
+    there, however it is turned.
 
     Giskard leaves :attr:`drive` to Pumas while this node runs. Pumas reports no
-    outcome, so arriving is judged by :attr:`position_threshold` and
-    :attr:`orientation_threshold` alone.
+    outcome, so arriving is judged by :attr:`position_threshold` alone.
 
-    Pumas is stopped once this node ends, is reset or is cleaned up after it sent
-    :attr:`goal`, so the base does not drive on without the statechart.
+    Pumas is stopped once this node ends, is reset or is cleaned up after it sent its
+    goal, so the base does not drive on without the statechart.
 
-    .. warning:: The base keeps driving to :attr:`goal` while this node is paused.
+    .. warning:: The base keeps driving to :attr:`goal_position` while this node is
+        paused.
     """
 
-    goal: Pose
+    goal_position: Point3
     """
     Where the base should stand. The root of the world is the map frame Pumas plans in.
     """
@@ -90,14 +94,8 @@ class PumasNavigation(SucceedsOnObservingTrue, MotionStatechartNode):
 
     position_threshold: float = 0.3
     """
-    How far the base may stand from :attr:`goal` on the floor, in meters, to count as
-    arrived.
-    """
-
-    orientation_threshold: float = 0.1
-    """
-    How far the base may be turned away from :attr:`goal`, in radians, to count as
-    arrived.
+    How far the base may stand from :attr:`goal_position` on the floor, in meters, to
+    count as arrived.
     """
 
     timeout: timedelta = timedelta(minutes=3)
@@ -113,7 +111,7 @@ class PumasNavigation(SucceedsOnObservingTrue, MotionStatechartNode):
 
     goal_publisher: Publisher = field(init=False)
     """
-    Publishes :attr:`goal` on :attr:`PumasTopic.GOAL`.
+    Publishes the goal of Pumas on :attr:`PumasTopic.GOAL`.
     """
 
     stop_publisher: Publisher = field(init=False)
@@ -123,7 +121,7 @@ class PumasNavigation(SucceedsOnObservingTrue, MotionStatechartNode):
 
     goal_sent: bool = field(init=False, default=False)
     """
-    Whether :attr:`goal` was published since this node last started and Pumas has
+    Whether the goal of Pumas was published since this node last started and Pumas has
     not been stopped since.
     """
 
@@ -155,23 +153,18 @@ class PumasNavigation(SucceedsOnObservingTrue, MotionStatechartNode):
 
     def build_artifacts(self) -> MotionNodeArtifacts:
         """
-        Observes whether the base stands within the thresholds of :attr:`goal`.
+        Observes whether the base stands within :attr:`position_threshold` of
+        :attr:`goal_position`.
         """
-        map_T_goal = self.goal_in_map_frame()
+        map_P_goal = self.goal_position_in_map_frame()
         map_T_base = self.world.compose_forward_kinematics_expression(
             self.world.root, self.drive.child
         )
         position_error = sm.sqrt(
-            (map_T_base.x - map_T_goal.x) ** 2 + (map_T_base.y - map_T_goal.y) ** 2
-        )
-        orientation_error = map_T_goal.rotation_matrix.rotational_distance(
-            map_T_base.rotation_matrix
+            (map_T_base.x - map_P_goal.x) ** 2 + (map_T_base.y - map_P_goal.y) ** 2
         )
         return MotionNodeArtifacts(
-            observation=sm.trinary_logic_and(
-                position_error <= self.position_threshold,
-                sm.abs(orientation_error) <= self.orientation_threshold,
-            )
+            observation=position_error <= self.position_threshold
         )
 
     def on_start(self) -> None:
@@ -187,7 +180,7 @@ class PumasNavigation(SucceedsOnObservingTrue, MotionStatechartNode):
 
     def on_tick(self) -> ObservationStateValue | None:
         """
-        Publish :attr:`goal` as soon as Pumas listens; the observation of
+        Publish the goal of Pumas as soon as Pumas listens; the observation of
         :meth:`build_artifacts` decides whether the base arrived.
 
         :raises NavigationGoalNotHeard: If Pumas does not listen within
@@ -203,7 +196,9 @@ class PumasNavigation(SucceedsOnObservingTrue, MotionStatechartNode):
             return None
         if not self.goal_sent:
             raise NavigationGoalNotHeard(topic=PumasTopic.GOAL)
-        raise NavigationTimedOut(goal=self.goal_in_map_frame(), timeout=self.timeout)
+        raise NavigationTimedOut(
+            goal_position=self.goal_position_in_map_frame(), timeout=self.timeout
+        )
 
     def on_end(self) -> None:
         """
@@ -229,27 +224,50 @@ class PumasNavigation(SucceedsOnObservingTrue, MotionStatechartNode):
         self.stop_pumas()
         self.give_back_drive()
 
-    def goal_in_map_frame(self) -> Pose:
+    def goal_position_in_map_frame(self) -> Point3:
         """
-        :return: :attr:`goal`, expressed in the root frame of the world.
+        :return: :attr:`goal_position`, expressed in the root frame of the world.
         """
         return self.world.transform(
-            target_frame=self.world.root, spatial_object=self.goal
+            target_frame=self.world.root, spatial_object=self.goal_position
+        )
+
+    def goal_facing_travel_direction(self) -> Pose:
+        """
+        :return: The pose at :attr:`goal_position` whose x-axis points from where the
+            base stands now towards :attr:`goal_position`, in the map frame.
+        """
+        map_P_goal = self.goal_position_in_map_frame()
+        map_T_base = self.world.compute_forward_kinematics(
+            self.world.root, self.drive.child
+        )
+        travel_direction = math.atan2(
+            float(map_P_goal.y) - float(map_T_base.y),
+            float(map_P_goal.x) - float(map_T_base.x),
+        )
+        return Pose.from_xyz_rpy(
+            x=map_P_goal.x,
+            y=map_P_goal.y,
+            z=map_P_goal.z,
+            yaw=travel_direction,
+            reference_frame=self.world.root,
         )
 
     def create_goal_message(self) -> PoseStamped:
         """
-        :return: :attr:`goal` in the map frame, stamped now.
+        :return: :meth:`goal_facing_travel_direction`, stamped now.
         """
-        message = PoseToRos2StampedConverter.convert(self.goal_in_map_frame())
+        message = PoseToRos2StampedConverter.convert(
+            self.goal_facing_travel_direction()
+        )
         message.header.frame_id = str(self.world.root.name.name)
         message.header.stamp = self.ros_node.get_clock().now().to_msg()
         return message
 
     def stop_pumas(self) -> None:
         """
-        Stop the base and have Pumas drop :attr:`goal`, if it was sent :attr:`goal` since
-        it was last stopped.
+        Stop the base and have Pumas drop its goal, if it was sent one since it was last
+        stopped.
         """
         if not self.goal_sent:
             return
@@ -274,17 +292,25 @@ class PumasNavigation(SucceedsOnObservingTrue, MotionStatechartNode):
 
 
 @dataclass(eq=False, repr=False, kw_only=True)
-class PumasNavigateAction(GoalAction, HasPlanarGoalPoseParameter):
+class PumasNavigateAction(SequentialAction, HasPlanarGoalPoseParameter):
     """
-    Has the Pumas navigation of the lab drive the robot's base to
-    :attr:`planar_goal_pose`, around the obstacles on its laser map.
+    Has the Pumas navigation of the lab drive the robot's base to the position of
+    :attr:`planar_goal_pose`, around the obstacles on its laser map, and then has
+    Giskard turn the base on the spot until it faces the way :attr:`planar_goal_pose`
+    does.
     """
 
-    def create_goal(self) -> StatechartNode:
-        return PumasNavigation(
-            goal=self.robot.mobile_base.pose_facing(heading=self.planar_goal_pose),
-            drive=self.robot.drive,
-        )
+    def create_steps(self) -> list[StatechartNode]:
+        goal = self.robot.mobile_base.pose_facing(heading=self.planar_goal_pose)
+        return [
+            PumasNavigation(goal_position=goal.position, drive=self.robot.drive),
+            CartesianOrientation(
+                kinematic_chain=KinematicChain(
+                    root=self.world.root, tip=self.robot.drive.child
+                ),
+                goal_orientation=goal.rotation_matrix,
+            ),
+        ]
 
 
 # %% navigating with Pumas
@@ -297,8 +323,9 @@ class NavigateWithPumas(PlanTransformation[NavigateAction]):
     :class:`~coraplex.robot_plans.actions.core.navigation.NavigateAction` of a plan, so
     that Pumas drives the base instead of Giskard.
 
-    The arrival tolerance of the navigation is given up for the thresholds of
-    :class:`PumasNavigation`.
+    The arrival tolerance of the navigation is given up for the
+    :attr:`~PumasNavigation.position_threshold` of :class:`PumasNavigation` and the
+    threshold of the turn on the spot.
     """
 
     def is_applicable(self, plan_node: NavigateAction) -> bool:

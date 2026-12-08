@@ -27,18 +27,23 @@ sofa demo (`coraplex_hsr_kitchen_to_sofa_demo`).
 
 `real_demo.py` runs the plan with the `PumasPlanExecutor` from
 `coraplex/src/coraplex/pumas_navigation.py`. Its plan transformation `NavigateWithPumas`
-puts a `PumasNavigateAction` to the same pose in the place of every `NavigateAction`. The
-`PumasNavigation` node of that action:
+puts a `PumasNavigateAction` to the same pose in the place of every `NavigateAction`. That
+action drives to the position first and turns afterwards, because Pumas turns the base to
+the goal orientation while it is still driving, which drives the base sideways or
+backwards for a moment. Its first step, the `PumasNavigation` node:
 
-1. sends the pose to Pumas on `/move_base_simple/goal` as soon as Pumas listens,
-2. succeeds once the base stands within 0.3 m and 0.1 rad of the pose,
+1. sends Pumas the position of the pose on `/move_base_simple/goal` as soon as Pumas
+   listens, facing from where the base stands towards that position, so Pumas has no turn
+   left to make when it arrives,
+2. succeeds once the base stands within 0.3 m of the position, however it is turned,
 3. fails the run if Pumas does not listen, or the base does not arrive, within 3 minutes.
 4. stops Pumas on `/navigation/stop` once it ends, or once the run is canceled, so the
    base does not drive on when the demo or its Giskard goal is stopped.
 
 While the node runs, Giskard sends the base no velocity (`ExternalDriveControl` in
-giskardpy), so it does not override Pumas. Both drives are one statechart in one Giskard
-run.
+giskardpy), so it does not override Pumas. Then Giskard turns the base on the spot to the
+orientation of the pose (`CartesianOrientation`, within 0.01 rad). Pumas and the turn are
+one statechart in one Giskard run.
 
 ## In simulation
 
@@ -72,4 +77,5 @@ Pumas avoids obstacles on its own laser map.
 | `island_clearance = 0.8` | `demo.py` | More than the 0.6 m the safety limiter of the HSR stops at; the extra 0.2 m is a margin, not measured. |
 | `robot_start = (2.3, -1.0)`, facing north | `demo.py` | Taken over from the kitchen to sofa demo: between the counter and the kitchen island. |
 | `map_T_scene = (0.44, 0.14, yaw -0.058)` | `demo.py` | Taken over from the kitchen to sofa demo, fitted to three room corners of the laser map. |
-| `position_threshold = 0.3`, `orientation_threshold = 0.1`, `timeout = 3 min` | `coraplex/src/coraplex/pumas_navigation.py` | Taken over from the earlier `PumasNavigation`; not measured. |
+| `position_threshold = 0.3`, `timeout = 3 min` | `coraplex/src/coraplex/pumas_navigation.py` | Taken over from the earlier `PumasNavigation`; not measured. |
+| 0.01 rad for the turn on the spot | `CartesianOrientation` in giskardpy | The default threshold of Giskard's tasks, as for the `NavigateAction` it replaces; not measured on the robot. |

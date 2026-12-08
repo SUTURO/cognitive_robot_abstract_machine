@@ -7,6 +7,7 @@ place of a navigation.
 from __future__ import annotations
 
 import json
+import math
 import time
 from datetime import timedelta
 
@@ -31,9 +32,10 @@ from cramph.node import EndStatechart
 from cramph.statechart import Statechart
 from giskardpy.motion_control import MotionControl
 from giskardpy.motion_statechart.context import ExternalDriveControl
+from giskardpy.motion_statechart.tasks.cartesian_tasks import CartesianOrientation
 
 from giskardpy.motion_statechart.ros_context import RosNodeAccess
-from krrood_spatial_math.spatial_types import Pose, Pose2D
+from krrood_spatial_math.spatial_types import Point3, Pose, Pose2D
 from semantic_digital_twin.adapters.world_entity_kwargs_tracker import (
     WorldEntityWithIDKwargsTracker,
 )
@@ -41,7 +43,7 @@ from semantic_digital_twin.datastructures.prefixed_name import PrefixedName
 from semantic_digital_twin.world import World
 from semantic_digital_twin.world_description.connections import OmniDrive
 from semantic_digital_twin.world_description.world_entity import Body
-from ..plan_running import statechart_of
+from ..plan_running import run_plan, statechart_of
 
 # %% a base Pumas drives
 
@@ -71,11 +73,11 @@ def drive_of(world: World) -> OmniDrive:
     return drive
 
 
-def goal_in(world: World) -> Pose:
+def goal_position_in(world: World) -> Point3:
     """
-    :return: A goal for the base, away from where it starts.
+    :return: A goal position for the base, away from where it starts.
     """
-    return Pose.from_xyz_rpy(x=1.0, y=2.0, yaw=0.5, reference_frame=world.root)
+    return Point3(x=1.0, y=2.0, reference_frame=world.root)
 
 
 def compile_navigation(
@@ -163,9 +165,9 @@ def test_pumas_is_sent_the_goal_in_the_map_frame(rclpy_node):
     Pumas receives the goal once, in the frame of the root of the world.
     """
     world = build_map_with_base()
-    goal = goal_in(world)
+    goal_position = goal_position_in(world)
     goals = received_goals(rclpy_node)
-    navigation = PumasNavigation(goal=goal, drive=drive_of(world))
+    navigation = PumasNavigation(goal_position=goal_position, drive=drive_of(world))
     executor = compile_navigation(
         ros_node=rclpy_node, world=world, navigation=navigation
     )
@@ -179,7 +181,32 @@ def test_pumas_is_sent_the_goal_in_the_map_frame(rclpy_node):
     [sent] = goals
     assert sent.header.frame_id == str(world.root.name.name)
     assert (sent.pose.position.x, sent.pose.position.y) == pytest.approx(
-        (float(goal.x), float(goal.y))
+        (float(goal_position.x), float(goal_position.y))
+    )
+
+
+def test_pumas_is_sent_a_goal_facing_the_way_the_base_travels(rclpy_node):
+    """
+    The goal Pumas receives faces from where the base stands towards the goal position,
+    so Pumas has no reason to turn the base before it arrives.
+    """
+    world = build_map_with_base()
+    goal_position = goal_position_in(world)
+    goals = received_goals(rclpy_node)
+    navigation = PumasNavigation(goal_position=goal_position, drive=drive_of(world))
+    executor = compile_navigation(
+        ros_node=rclpy_node, world=world, navigation=navigation
+    )
+    wait_until_pumas_listens(navigation)
+
+    executor.tick()
+    wait_for_messages(goals, count=1)
+
+    [sent] = goals
+    orientation = sent.pose.orientation
+    sent_yaw = 2 * math.atan2(orientation.z, orientation.w)
+    assert sent_yaw == pytest.approx(
+        math.atan2(float(goal_position.y), float(goal_position.x))
     )
 
 
@@ -188,7 +215,9 @@ def test_giskard_leaves_the_drive_to_pumas_while_it_drives(rclpy_node):
     A running navigation has Giskard leave the drive alone.
     """
     world = build_map_with_base()
-    navigation = PumasNavigation(goal=goal_in(world), drive=drive_of(world))
+    navigation = PumasNavigation(
+        goal_position=goal_position_in(world), drive=drive_of(world)
+    )
 
     executor = compile_navigation(
         ros_node=rclpy_node, world=world, navigation=navigation
@@ -203,20 +232,54 @@ def test_the_drive_is_given_back_once_the_base_stands_at_the_goal(rclpy_node):
     Arriving at the goal ends the navigation and gives the drive back to Giskard.
     """
     world = build_map_with_base()
-    goal = goal_in(world)
+    goal_position = goal_position_in(world)
     received_goals(rclpy_node)
-    navigation = PumasNavigation(goal=goal, drive=drive_of(world))
+    navigation = PumasNavigation(goal_position=goal_position, drive=drive_of(world))
     executor = compile_navigation(
         ros_node=rclpy_node, world=world, navigation=navigation
     )
     wait_until_pumas_listens(navigation)
     executor.tick()
 
-    place_base_at(world, goal)
+    place_base_at(
+        world,
+        Pose.from_xyz_rpy(
+            x=goal_position.x, y=goal_position.y, reference_frame=world.root
+        ),
+    )
     executor.tick_until_end(timeout=10)
 
     assert navigation.life_cycle_state == LifeCycleValue.SUCCEEDED
     assert released_drives(executor) == set()
+
+
+def test_the_navigation_succeeds_at_the_goal_position_in_any_orientation(rclpy_node):
+    """
+    Arriving is judged by the position alone, so Pumas is never kept driving to turn the
+    base.
+    """
+    world = build_map_with_base()
+    goal_position = goal_position_in(world)
+    received_goals(rclpy_node)
+    navigation = PumasNavigation(goal_position=goal_position, drive=drive_of(world))
+    executor = compile_navigation(
+        ros_node=rclpy_node, world=world, navigation=navigation
+    )
+    wait_until_pumas_listens(navigation)
+    executor.tick()
+
+    place_base_at(
+        world,
+        Pose.from_xyz_rpy(
+            x=goal_position.x,
+            y=goal_position.y,
+            yaw=math.pi,
+            reference_frame=world.root,
+        ),
+    )
+    executor.tick_until_end(timeout=10)
+
+    assert navigation.life_cycle_state == LifeCycleValue.SUCCEEDED
 
 
 def test_pumas_is_stopped_once_the_base_stands_at_the_goal(rclpy_node):
@@ -225,17 +288,22 @@ def test_pumas_is_stopped_once_the_base_stands_at_the_goal(rclpy_node):
     drive back.
     """
     world = build_map_with_base()
-    goal = goal_in(world)
+    goal_position = goal_position_in(world)
     received_goals(rclpy_node)
     stops = received_stops(rclpy_node)
-    navigation = PumasNavigation(goal=goal, drive=drive_of(world))
+    navigation = PumasNavigation(goal_position=goal_position, drive=drive_of(world))
     executor = compile_navigation(
         ros_node=rclpy_node, world=world, navigation=navigation
     )
     wait_until_pumas_listens(navigation)
     executor.tick()
 
-    place_base_at(world, goal)
+    place_base_at(
+        world,
+        Pose.from_xyz_rpy(
+            x=goal_position.x, y=goal_position.y, reference_frame=world.root
+        ),
+    )
     executor.tick_until_end(timeout=10)
     wait_for_messages(stops, count=2)
 
@@ -252,7 +320,9 @@ def test_pumas_is_stopped_when_the_statechart_is_cleaned_up_before_arriving(
     world = build_map_with_base()
     received_goals(rclpy_node)
     stops = received_stops(rclpy_node)
-    navigation = PumasNavigation(goal=goal_in(world), drive=drive_of(world))
+    navigation = PumasNavigation(
+        goal_position=goal_position_in(world), drive=drive_of(world)
+    )
     executor = compile_navigation(
         ros_node=rclpy_node, world=world, navigation=navigation
     )
@@ -271,7 +341,9 @@ def test_pumas_is_not_stopped_when_it_was_never_sent_the_goal(rclpy_node):
     """
     world = build_map_with_base()
     stops = received_stops(rclpy_node)
-    navigation = PumasNavigation(goal=goal_in(world), drive=drive_of(world))
+    navigation = PumasNavigation(
+        goal_position=goal_position_in(world), drive=drive_of(world)
+    )
     executor = compile_navigation(
         ros_node=rclpy_node, world=world, navigation=navigation
     )
@@ -289,7 +361,9 @@ def test_the_navigation_raises_when_pumas_does_not_listen(rclpy_node):
     """
     world = build_map_with_base()
     navigation = PumasNavigation(
-        goal=goal_in(world), drive=drive_of(world), timeout=timedelta(seconds=0)
+        goal_position=goal_position_in(world),
+        drive=drive_of(world),
+        timeout=timedelta(seconds=0),
     )
     executor = compile_navigation(
         ros_node=rclpy_node, world=world, navigation=navigation
@@ -306,7 +380,9 @@ def test_the_navigation_raises_when_the_base_does_not_arrive(rclpy_node):
     world = build_map_with_base()
     received_goals(rclpy_node)
     navigation = PumasNavigation(
-        goal=goal_in(world), drive=drive_of(world), timeout=timedelta(seconds=1)
+        goal_position=goal_position_in(world),
+        drive=drive_of(world),
+        timeout=timedelta(seconds=1),
     )
     executor = compile_navigation(
         ros_node=rclpy_node, world=world, navigation=navigation
@@ -322,9 +398,11 @@ def test_a_navigation_reaches_giskard_unchanged():
     The navigation keeps its goal and drive through the JSON sent to Giskard.
     """
     world = build_map_with_base()
-    goal = goal_in(world)
+    goal_position = goal_position_in(world)
     statechart = Statechart(context=StatechartContext(world=world))
-    statechart.add_node(node=PumasNavigation(goal=goal, drive=drive_of(world)))
+    statechart.add_node(
+        node=PumasNavigation(goal_position=goal_position, drive=drive_of(world))
+    )
 
     copy = Statechart.from_json(
         data=json.loads(json.dumps(statechart.to_json())),
@@ -334,17 +412,21 @@ def test_a_navigation_reaches_giskard_unchanged():
 
     [navigation] = copy.nodes
     assert navigation.drive is drive_of(world)
-    assert (float(navigation.goal.x), float(navigation.goal.y)) == pytest.approx(
-        (float(goal.x), float(goal.y))
-    )
+    assert (
+        float(navigation.goal_position.x),
+        float(navigation.goal_position.y),
+    ) == pytest.approx((float(goal_position.x), float(goal_position.y)))
 
 
 # %% the action
 
 
-def test_the_action_has_pumas_drive_the_robot_to_its_pose(hsr_apartment_context):
+def test_the_action_has_pumas_drive_to_the_position_before_the_base_turns(
+    hsr_apartment_context,
+):
     """
-    The action expands into a navigation of the robot's drive to its pose.
+    The action first has Pumas drive the robot's drive to the position of its pose, and
+    only then turns the base on the spot to the orientation of its pose.
     """
     world, robot, extensions = hsr_apartment_context
     planar_goal_pose = Pose2D.from_xy_yaw(
@@ -357,16 +439,44 @@ def test_the_action_has_pumas_drive_the_robot_to_its_pose(hsr_apartment_context)
 
     executor.prepare(statechart_of(executor, action))
 
-    navigation = action.goal
+    navigation, turn = action.nodes
     expected_goal = robot.mobile_base.pose_facing(heading=planar_goal_pose)
+    assert isinstance(navigation, PumasNavigation)
     assert navigation.drive is robot.drive
     assert [
-        float(navigation.goal.x),
-        float(navigation.goal.y),
-        float(navigation.goal.yaw),
-    ] == pytest.approx(
-        [float(expected_goal.x), float(expected_goal.y), float(expected_goal.yaw)]
+        float(navigation.goal_position.x),
+        float(navigation.goal_position.y),
+    ] == pytest.approx([float(expected_goal.x), float(expected_goal.y)])
+    assert isinstance(turn, CartesianOrientation)
+    assert turn.kinematic_chain.tip is robot.drive.child
+    assert turn.goal_orientation.to_np() == pytest.approx(
+        expected_goal.rotation_matrix.to_np()
     )
+
+
+def test_the_base_turns_on_the_spot_once_it_stands_at_the_position(
+    hsr_apartment_context, rclpy_node
+):
+    """
+    A base already standing at the position of the action's pose, turned away from it,
+    keeps its position while Giskard turns it until it faces the way the pose does.
+    """
+    world, robot, extensions = hsr_apartment_context
+    start = robot.drive.child.global_pose
+    planar_goal_pose = Pose2D.from_xy_yaw(
+        x=start.x, y=start.y, yaw=float(start.yaw) + 1.0, reference_frame=world.root
+    )
+    action = PumasNavigateAction(planar_goal_pose=planar_goal_pose)
+
+    run_plan(action, [*extensions, ExternalDriveControl()], ros_node=rclpy_node)
+
+    _, turn = action.nodes
+    expected_goal = robot.mobile_base.pose_facing(heading=planar_goal_pose)
+    end = robot.drive.child.global_pose
+    assert [float(end.x), float(end.y)] == pytest.approx(
+        [float(start.x), float(start.y)], abs=1e-3
+    )
+    assert float(end.yaw) == pytest.approx(float(expected_goal.yaw), abs=turn.threshold)
 
 
 # %% the plan transformation
