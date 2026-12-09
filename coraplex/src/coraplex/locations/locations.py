@@ -20,11 +20,14 @@ from coraplex.locations.costmaps import (
     VisibilityCostmap,
 )
 from coraplex.plans.context_extensions import RobotAccess, StatementGrounding
+from coraplex.exceptions import NoStandingPoseOnFloor
 from semantic_digital_twin.datastructures.joint_state import JointState
 from cramph.context import StatechartContext
 from semantic_digital_twin.robots.robot_parts import AbstractRobot, Arm, Camera
+from semantic_digital_twin.reasoning.predicates import OverFloorPlan
 from semantic_digital_twin.semantic_annotations.semantic_annotations import Floor
 from semantic_digital_twin.spatial_computations.raytracer import RayTracer
+from semantic_digital_twin.world import World
 from semantic_digital_twin.world_description.geometry import VolumetricBoundingBox
 from krrood_spatial_math.spatial_types import Point3, Pose, Pose2D
 
@@ -386,4 +389,52 @@ class NavigableLocation(RobotLocationFilter):
         ]
         return lambda candidate: any(
             free_space.is_free(point=candidate.position) for free_space in free_spaces
+        )
+
+
+@dataclass(kw_only=True)
+class ReachableOverFloorLocation(Location):
+    """
+    The poses of a reachability location that lie over a floor, closest to its target
+    first, so the arm reaches as straight for the target as it can.
+    """
+
+    location: ReachabilityLocation
+    """
+    The location whose poses are kept.
+    """
+
+    world: World
+    """
+    The world whose floors the poses lie over.
+    """
+
+    def candidates(self) -> Iterator[Pose2D]:
+        """
+        :raises NoStandingPoseOnFloor: If no pose of :attr:`location` lies over a floor.
+        """
+        floors = self.world.get_semantic_annotations_by_type(Floor)
+        candidates_over_floor = [
+            candidate
+            for candidate in self.location
+            if any(
+                OverFloorPlan(pose=candidate.pose, floor=floor.root)()
+                for floor in floors
+            )
+        ]
+        if not candidates_over_floor:
+            raise NoStandingPoseOnFloor(target_pose=self.location.target_pose)
+        world_P_target = self.world.transform(
+            self.location.target_pose, self.world.root
+        ).position.to_np()[:2]
+        return iter(
+            sorted(
+                candidates_over_floor,
+                key=lambda candidate: np.linalg.norm(
+                    self.world.transform(
+                        candidate.pose, self.world.root
+                    ).position.to_np()[:2]
+                    - world_P_target
+                ),
+            )
         )

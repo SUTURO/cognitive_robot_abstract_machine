@@ -22,7 +22,6 @@ from coraplex.exceptions import (
     NoFreeTableInRoom,
     NoGraspFitsGripper,
     NoPersonFound,
-    NoStandingPoseOnFloor,
     NothingToFind,
     ObjectNotGraspable,
     ObjectNotInRoom,
@@ -34,10 +33,12 @@ from semantic_digital_twin.semantic_annotations.class_finder import (
 )
 
 
-from coraplex.locations.locations import ReachabilityLocation
+from coraplex.locations.locations import (
+    ReachabilityLocation,
+    ReachableOverFloorLocation,
+)
 from coraplex.perception import RoboKudoQuery
 from coraplex.plans.context_extensions import RobotAccess
-from coraplex.querying.grasp_closeness import GraspsByCloseness
 from coraplex.robot_plans.actions.base import Action
 from coraplex.robot_plans.actions.composite.searching import FindPersonAction
 from coraplex.robot_plans.actions.composite.transporting import (
@@ -53,14 +54,13 @@ from coraplex.robot_plans.actions.core.placing import YawKeepingPlaceAction
 from coraplex.robot_plans.actions.core.talking import TalkingAction
 from coraplex.robot_plans.task_definitions import Command, Step
 from cramph.context import ContextExtension, StatechartContext
-from krrood.entity_query_language.factories import a
+from krrood.entity_query_language.factories import a, variable
 from krrood.entity_query_language.query.match import Match
 from krrood_spatial_math.spatial_types import (
     Point3,
     Pose,
     Pose2D,
 )
-from semantic_digital_twin.reasoning.predicates import OverFloorPlan
 from semantic_digital_twin.reasoning.queries import (
     find_free_space_in_room,
     find_free_space_next_to,
@@ -74,7 +74,6 @@ from semantic_digital_twin.semantic_annotations.mixins import (
 )
 from semantic_digital_twin.semantic_annotations.semantic_annotations import (
     Room,
-    Floor,
     Human,
     Table,
 )
@@ -426,6 +425,12 @@ class ManipulationPlanner:
     to an object, in meters.
     """
 
+    candidate_limit: int = 10
+    """
+    How many combinations of standing pose and grasp a pick-up or placing tries in a
+    copy of the world before it gives up.
+    """
+
     @property
     def arm(self) -> Arm:
         """
@@ -435,71 +440,57 @@ class ManipulationPlanner:
             extension_type=RobotAccess
         ).robot.all_arms[0]
 
-    def pick_up(self, graspable: IsGraspable) -> ManipulationAtStandingPoseAction:
+    def pick_up(self, graspable: IsGraspable) -> Match:
         """
         :param graspable: The object to pick up.
-        :return: A pick-up that drives to the standing pose closest to the object the
-            reachability costmap offers, and takes the object by the grasp closest to the robot
-            standing there that the gripper opens wide enough for.
+        :return: A pick-up that tries the standing poses the reachability costmap offers
+            over a floor, closest to the object first, each with the grasps closest to
+            the robot there that the gripper opens wide enough for, until one succeeds
+            its trial or :attr:`candidate_limit` were tried.
         :raises NoGraspFitsGripper: If every grasp is wider than the gripper opens.
         """
         arm = self.arm
-        standing_pose = self.standing_pose_on_floor(
-            ReachabilityLocation(
-                target_pose=Pose(reference_frame=graspable.root),
-                arm=arm,
-                context=self.context,
-                obstacle_clearance=self.obstacle_clearance,
-            )
-        )
-        grasps_closest_first = GraspsByCloseness(
-            graspable=graspable, standing_position=standing_pose, number_of_grasps=None
-        )()
-        fitting_grasp = next(
-            (
-                grasp
-                for grasp in grasps_closest_first
-                if grasp.width_along_closing_axis
-                <= arm.end_effector.separation_when_open
-            ),
-            None,
-        )
-        if fitting_grasp is None:
+        gripper_opening = arm.end_effector.separation_when_open
+        if all(
+            grasp.width_along_closing_axis > gripper_opening
+            for grasp in graspable.grasp_candidates()
+        ):
             raise NoGraspFitsGripper(graspable=graspable, gripper=arm.end_effector)
-        return ManipulationAtStandingPoseAction(
+        object_pose = Pose(reference_frame=graspable.root)
+        standing_pose = variable(
+            Pose2D, domain=self.standing_poses_reaching(target_pose=object_pose)
+        )
+        return a(ManipulationAtStandingPoseAction)(
             standing_pose=standing_pose,
-            manipulated_location=Pose(reference_frame=graspable.root),
-            manipulation=MoveAndPickUpAction.from_standing_position(
-                standing_position=standing_pose, grasp=fitting_grasp, arm=arm
+            manipulated_location=object_pose,
+            manipulation=MoveAndPickUpAction.from_open_standing_position(
+                standing_position=standing_pose,
+                graspable=graspable,
+                arm=arm,
+                maximum_grasp_width=gripper_opening,
             ),
             arm=arm,
             manipulated_object=graspable,
             obstacle_clearance=self.obstacle_clearance,
-        )
+        ).limit(n=self.candidate_limit)
 
-    def place(
-        self, held_object: IsGraspable, target_location: Pose
-    ) -> ManipulationAtStandingPoseAction:
+    def place(self, held_object: IsGraspable, target_location: Pose) -> Match:
         """
         :param held_object: The object to put down, held by :attr:`arm`.
         :param target_location: Where to put the object down.
-        :return: A placing that carries the object to the standing pose closest to
-            ``target_location`` the reachability costmap offers and puts it down there,
-            turned as it is held.
+        :return: A placing that tries the standing poses the reachability costmap offers
+            over a floor, closest to ``target_location`` first, carrying the object
+            there and putting it down turned as it is held, until one succeeds its trial
+            or :attr:`candidate_limit` were tried.
         """
         arm = self.arm
-        standing_pose = self.standing_pose_on_floor(
-            ReachabilityLocation(
-                target_pose=target_location,
-                arm=arm,
-                context=self.context,
-                obstacle_clearance=self.obstacle_clearance,
-            )
+        standing_pose = variable(
+            Pose2D, domain=self.standing_poses_reaching(target_pose=target_location)
         )
-        return ManipulationAtStandingPoseAction(
+        return a(ManipulationAtStandingPoseAction)(
             standing_pose=standing_pose,
             manipulated_location=target_location,
-            manipulation=MoveAndPlaceAction.from_standing_position(
+            manipulation=MoveAndPlaceAction.from_open_standing_position(
                 standing_position=standing_pose,
                 graspable=held_object,
                 goal_pose=target_location,
@@ -509,34 +500,24 @@ class ManipulationPlanner:
             arm=arm,
             manipulated_object=held_object,
             obstacle_clearance=self.obstacle_clearance,
-        )
+        ).limit(n=self.candidate_limit)
 
-    def standing_pose_on_floor(self, location: ReachabilityLocation) -> Pose2D:
+    def standing_poses_reaching(
+        self, *, target_pose: Pose
+    ) -> ReachableOverFloorLocation:
         """
-        :param location: Where the robot can stand to reach its target.
-        :return: Of the candidates of ``location`` that lie over a floor, the one closest
-            to the target, so the arm reaches straight for it.
-        :raises NoStandingPoseOnFloor: If no candidate lies over a floor.
+        :param target_pose: What :attr:`arm` reaches for.
+        :return: The standing poses over a floor from which :attr:`arm` reaches
+            ``target_pose``, sampled from the world as it is when they are tried.
         """
-        world = self.context.world
-        floors = world.get_semantic_annotations_by_type(Floor)
-        candidates_over_floor = [
-            candidate
-            for candidate in location
-            if any(
-                OverFloorPlan(pose=candidate.pose, floor=floor.root)()
-                for floor in floors
-            )
-        ]
-        if not candidates_over_floor:
-            raise NoStandingPoseOnFloor(target_pose=location.target_pose)
-        world_P_target = world.transform(location.target_pose, world.root).position
-        return min(
-            candidates_over_floor,
-            key=lambda candidate: numpy.linalg.norm(
-                world.transform(candidate.pose, world.root).position.to_np()[:2]
-                - world_P_target.to_np()[:2]
+        return ReachableOverFloorLocation(
+            location=ReachabilityLocation(
+                target_pose=target_pose,
+                arm=self.arm,
+                context=self.context,
+                obstacle_clearance=self.obstacle_clearance,
             ),
+            world=self.context.world,
         )
 
 
@@ -588,9 +569,7 @@ class ActionMapper:
             obstacle_clearance=self.obstacle_clearance,
         )
 
-    def create_pick_up(
-        self, named_object: HasRootBody | None
-    ) -> ManipulationAtStandingPoseAction:
+    def create_pick_up(self, named_object: HasRootBody | None) -> Match:
         """
         :param named_object: The object the step picks up.
         :return: Picking ``named_object`` up from where the robot reaches it.
@@ -605,7 +584,7 @@ class ActionMapper:
         named_object: HasRootBody | None,
         location_type: type[SemanticAnnotation] | None,
         location: SemanticAnnotation | None,
-    ) -> ManipulationAtStandingPoseAction:
+    ) -> Match:
         """
         :param named_object: The object the step puts down.
         :param location_type: The kind of place the step names.

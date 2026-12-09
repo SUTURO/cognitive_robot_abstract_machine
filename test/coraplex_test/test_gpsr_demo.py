@@ -19,14 +19,28 @@ from typing_extensions import Iterator
 from coraplex.demonstrations import RobotDemonstration
 from coraplex.perception import CameraFrameCapture
 from coraplex.plans.context_extensions import RobotAccess
-from coraplex.plans.executors import RealRobotPlanExecutor
+from coraplex.plans.executors import (
+    RealRobotPlanExecutor,
+)
 from coraplex.robot_plans.actions.composite.exceptions import NoFreeSpotInFrontOfPerson
 from coraplex.robot_plans.actions.composite.searching import FindPersonAction
-from coraplex.robot_plans.generated_commands import PersonDetection
+from coraplex.robot_plans.actions.composite.transporting import (
+    ManipulationAtStandingPoseAction,
+)
+from coraplex.robot_plans.generated_commands import (
+    ManipulationPlanner,
+    PersonDetection,
+)
+from cramph.composites import Sequence, StatementNode
+from cramph.context import StatechartContext
 from robokudo.analysis_engine_process import AnalysisEngineProcess
 from robokudo.io.simulated_camera import RoboKudoSimulatedPerception
 from semantic_digital_twin.adapters.multi_sim import MujocoSim
-from krrood_spatial_math.spatial_types import HomogeneousTransformationMatrix
+from krrood_spatial_math.spatial_types import (
+    HomogeneousTransformationMatrix,
+    Pose,
+    Pose2D,
+)
 from semantic_digital_twin.collision_checking.gripped_object_rules import (
     AllowCollisionWithGrippedObjects,
 )
@@ -452,6 +466,116 @@ def test_finding_the_person_fails_when_every_spot_in_front_of_them_is_blocked(
         run_plan(finding_the_person, robot_extensions(robot))
 
     assert raised.value.finding is finding_the_person
+
+
+# %% Picking up the milk in the scene
+
+
+@pytest.fixture
+def milk_planner(fresh_demonstration_world: World) -> ManipulationPlanner:
+    """
+    The planner of the manipulations of the HSR of the demonstration.
+    """
+    [robot] = fresh_demonstration_world.get_semantic_annotations_by_type(HSRB)
+    return ManipulationPlanner(
+        context=StatechartContext.with_extensions(
+            world=fresh_demonstration_world, extensions=robot_extensions(robot)
+        ),
+        obstacle_clearance=0.0,
+    )
+
+
+def pick_up_the_milk(*, planner: ManipulationPlanner, gpsr_demo: ModuleType) -> Pose2D:
+    """
+    Run a pick-up of the milk whose standing pose and grasp are left open.
+
+    :param planner: The planner of the HSR's manipulations.
+    :param gpsr_demo: The demonstration module.
+    :return: The standing pose the HSR picked the milk up from.
+    """
+    world = planner.context.world
+    milk = world.get_semantic_annotation_by_name(gpsr_demo.SceneName.MILK)
+    [robot] = world.get_semantic_annotations_by_type(HSRB)
+    executor = run_plan(
+        Sequence(nodes=[planner.pick_up(milk)]), robot_extensions(robot)
+    )
+    assert milk.root.parent_connection.parent is not world.root
+    [statement] = [
+        node
+        for node in executor.statechart.get_nodes_by_type(node_type=StatementNode)
+        if node.grounded_nodes
+        and isinstance(node.grounded_nodes[-1], ManipulationAtStandingPoseAction)
+    ]
+    return statement.grounded_nodes[-1].standing_pose
+
+
+def standing_poses_reaching_the_milk(
+    *, planner: ManipulationPlanner, gpsr_demo: ModuleType
+) -> list[numpy.ndarray]:
+    """
+    :param planner: The planner of the HSR's manipulations.
+    :param gpsr_demo: The demonstration module.
+    :return: The planar positions of the standing poses the HSR reaches the milk from
+        now, in the order a pick-up tries them.
+    """
+    milk = planner.context.world.get_semantic_annotation_by_name(
+        gpsr_demo.SceneName.MILK
+    )
+    return [
+        standing_pose.to_np()[:2]
+        for standing_pose in planner.standing_poses_reaching(
+            target_pose=Pose(reference_frame=milk.root)
+        )
+    ]
+
+
+def test_the_hsr_picks_up_the_milk_from_the_first_standing_pose_when_it_is_free(
+    gpsr_demo: ModuleType, milk_planner: ManipulationPlanner
+) -> None:
+    """
+    With nothing in the way, the HSR picks the milk up from the first standing pose.
+    """
+    [first_position, *_] = standing_poses_reaching_the_milk(
+        planner=milk_planner, gpsr_demo=gpsr_demo
+    )
+
+    standing_pose = pick_up_the_milk(planner=milk_planner, gpsr_demo=gpsr_demo)
+
+    assert numpy.allclose(standing_pose.to_np()[:2], first_position)
+
+
+def test_the_hsr_picks_up_the_milk_from_another_standing_pose_when_the_first_is_blocked(
+    gpsr_demo: ModuleType, milk_planner: ManipulationPlanner
+) -> None:
+    """
+    An object put onto the first standing pose after the pick-up was planned makes the
+    HSR pick the milk up from another one.
+    """
+    world = milk_planner.context.world
+    [first_position, *_] = standing_poses_reaching_the_milk(
+        planner=milk_planner, gpsr_demo=gpsr_demo
+    )
+    obstacle = Body(
+        name=PrefixedName("obstacle"),
+        collision=ShapeCollection([Box(scale=Scale(0.1, 0.1, 0.3))]),
+    )
+    with world.modify_world():
+        world.add_connection(
+            FixedConnection(
+                parent=world.root,
+                child=obstacle,
+                parent_T_connection_expression=HomogeneousTransformationMatrix.from_xyz_rpy(
+                    x=float(first_position[0]),
+                    y=float(first_position[1]),
+                    z=0.15,
+                    reference_frame=world.root,
+                ),
+            )
+        )
+
+    standing_pose = pick_up_the_milk(planner=milk_planner, gpsr_demo=gpsr_demo)
+
+    assert not numpy.allclose(standing_pose.to_np()[:2], first_position)
 
 
 # %% Perceiving on the real robot

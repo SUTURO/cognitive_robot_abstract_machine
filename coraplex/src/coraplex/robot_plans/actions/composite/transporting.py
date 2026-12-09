@@ -102,25 +102,16 @@ class TransportAction(SequentialAction):
                 context=context,
                 number_of_grasps=number_of_grasps,
             ),
-            place=a(MoveAndPlaceAction)(
-                carry=a(CarryAction)(
-                    navigate=a(NavigateAction)(
-                        planar_goal_pose=variable(
-                            Pose2D,
-                            domain=ReachabilityLocation(
-                                target_pose=goal_pose,
-                                arm=arm,
-                                context=context,
-                            ),
-                        )
+            place=MoveAndPlaceAction.from_open_standing_position(
+                standing_position=variable(
+                    Pose2D,
+                    domain=ReachabilityLocation(
+                        target_pose=goal_pose, arm=arm, context=context
                     ),
-                    holding_arms=[arm],
                 ),
-                face_and_look_at=a(FaceAndLookAtAction)(
-                    face_at=a(FaceAtAction)(look_target=goal_pose),
-                    look_at=a(LookAtAction)(look_target=goal_pose),
-                ),
-                place=a(PlaceAction)(arm=arm, graspable=graspable, goal_pose=goal_pose),
+                graspable=graspable,
+                goal_pose=goal_pose,
+                arm=arm,
             ),
         )
 
@@ -211,6 +202,38 @@ class MoveAndPlaceAction(SequentialAction):
                 look_at=LookAtAction(look_target=goal_pose),
             ),
             place=place_type(arm=arm, graspable=graspable, goal_pose=goal_pose),
+        )
+
+    @classmethod
+    def from_open_standing_position(
+        cls,
+        *,
+        standing_position: Pose2D,
+        graspable: IsGraspable,
+        goal_pose: Pose,
+        arm: Arm,
+        place_type: type[PlaceAction] = PlaceAction,
+    ) -> Match:
+        """
+        :param standing_position: Where the robot stands while placing, left open as a
+            variable whose domain holds the standing poses to try.
+        :param graspable: The object to put down.
+        :param goal_pose: Where to put the object down.
+        :param arm: The arm that holds the object.
+        :param place_type: The :class:`PlaceAction` class to build the place step
+            from.
+        :return: The step placing the object, standing at each standing pose in turn.
+        """
+        return a(cls)(
+            carry=a(CarryAction)(
+                navigate=a(NavigateAction)(planar_goal_pose=standing_position),
+                holding_arms=[arm],
+            ),
+            face_and_look_at=a(FaceAndLookAtAction)(
+                face_at=a(FaceAtAction)(look_target=goal_pose),
+                look_at=a(LookAtAction)(look_target=goal_pose),
+            ),
+            place=a(place_type)(arm=arm, graspable=graspable, goal_pose=goal_pose),
         )
 
     def create_steps(self) -> list[StatechartNode]:
@@ -315,6 +338,35 @@ class MoveAndPickUpAction(SequentialAction):
                 )
             ),
         )
+        return cls.from_open_standing_position(
+            standing_position=standing_position,
+            graspable=graspable,
+            arm=arm,
+            number_of_grasps=number_of_grasps,
+        )
+
+    @classmethod
+    def from_open_standing_position(
+        cls,
+        *,
+        standing_position: Pose2D,
+        graspable: IsGraspable,
+        arm: Arm,
+        number_of_grasps: int = GraspsByCloseness.number_of_grasps,
+        maximum_grasp_width: float | None = None,
+    ) -> Match:
+        """
+        :param standing_position: Where the robot stands while picking up, left open as
+            a variable whose domain holds the standing poses to try.
+        :param graspable: The object to pick up.
+        :param arm: The arm to pick up with.
+        :param number_of_grasps: How many of the object's grasps closest to a standing
+            pose are tried from there.
+        :param maximum_grasp_width: See :attr:`GraspsByCloseness.maximum_grasp_width`.
+        :return: The pick-up, standing at each standing pose in turn and taking the
+            object by the grasps closest to the robot there, the closest first.
+        """
+        object_pose = Pose(reference_frame=graspable.root)
         return a(cls)(
             navigate=a(NavigateAction)(planar_goal_pose=standing_position),
             face_and_look_at=a(FaceAndLookAtAction)(
@@ -327,6 +379,7 @@ class MoveAndPickUpAction(SequentialAction):
                         graspable=graspable,
                         standing_position=standing_position,
                         number_of_grasps=number_of_grasps,
+                        maximum_grasp_width=maximum_grasp_width,
                     )
                 ),
                 arm=arm,

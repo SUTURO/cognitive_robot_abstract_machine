@@ -5,14 +5,18 @@ Tests for mapping a command generator's plans to the actions the robot performs.
 from __future__ import annotations
 
 # %% Imports
+import itertools
 import json
 from dataclasses import dataclass
 from pathlib import Path
 
 import numpy
 import pytest
+
+from coraplex.locations.locations import ReachableOverFloorLocation
 from typing_extensions import Any, Callable, Iterator
 
+from krrood.entity_query_language.backends import EntityQueryLanguageGenerativeBackend
 from krrood.patterns.path_enumeration import PathEnumeration
 
 from coraplex.robot_plans import generated_commands
@@ -22,8 +26,8 @@ from coraplex.exceptions import (
     MissingActionArgument,
     NoFreeTableInRoom,
     NoGraspFitsGripper,
-    NoStandingPoseOnFloor,
     NoPersonFound,
+    NoStandingPoseOnFloor,
     NothingToFind,
     ObjectNotGraspable,
     ObjectNotInRoom,
@@ -813,6 +817,16 @@ def test_standing_at_the_manipulated_location_approaches_the_standing_pose(
 # %% Picking up and placing at a reachable standing pose
 
 
+def first_candidate(statement: Match) -> Any:
+    """
+    :param statement: An underspecified action.
+    :return: The first action the statement grounds into.
+    """
+    return next(
+        iter(EntityQueryLanguageGenerativeBackend().evaluate(expression=statement))
+    )
+
+
 def test_picking_up_stands_over_a_floor_and_reaches_for_the_object(
     pr2_context: StatechartContext,
 ) -> None:
@@ -821,8 +835,8 @@ def test_picking_up_stands_over_a_floor_and_reaches_for_the_object(
     object up there.
     """
     [milk] = pr2_context.world.get_semantic_annotations_by_type(Milk)
-    pick_up = ManipulationPlanner(context=pr2_context, obstacle_clearance=0.0).pick_up(
-        milk
+    pick_up = first_candidate(
+        ManipulationPlanner(context=pr2_context, obstacle_clearance=0.0).pick_up(milk)
     )
     floors = pr2_context.world.get_semantic_annotations_by_type(Floor)
     assert any(
@@ -842,7 +856,7 @@ def test_mapped_pick_up_keeps_the_obstacle_clearance_of_the_mapper(
     """
     [milk] = pr2_context.world.get_semantic_annotations_by_type(Milk)
     mapper = ActionMapper(context=pr2_context)
-    pick_up = mapper.create_pick_up(milk)
+    pick_up = first_candidate(mapper.create_pick_up(milk))
     assert pick_up.obstacle_clearance == mapper.obstacle_clearance
 
 
@@ -863,6 +877,63 @@ def test_picking_up_with_a_gripper_too_narrow_for_every_grasp_raises(
         ManipulationPlanner(context=pr2_context, obstacle_clearance=0.0).pick_up(milk)
 
 
+def test_picking_up_tries_further_standing_poses_and_fitting_grasps(
+    pr2_context: StatechartContext,
+) -> None:
+    """
+    Picking up tries up to the planner's candidate limit of ways to pick the object up,
+    from more than one standing pose, each driving to its standing pose and taking a
+    grasp the opened gripper is wide enough for.
+    """
+    [milk] = pr2_context.world.get_semantic_annotations_by_type(Milk)
+    planner = ManipulationPlanner(context=pr2_context, obstacle_clearance=0.0)
+    statement = planner.pick_up(milk)
+
+    pick_ups = list(
+        itertools.islice(
+            EntityQueryLanguageGenerativeBackend().evaluate(expression=statement),
+            planner.candidate_limit,
+        )
+    )
+
+    assert statement._limit_ == planner.candidate_limit
+    assert len({id(pick_up.standing_pose) for pick_up in pick_ups}) > 1
+    for pick_up in pick_ups:
+        assert pick_up.manipulation.navigate.planar_goal_pose is pick_up.standing_pose
+        assert (
+            pick_up.manipulation.pick_up.grasp_candidate.width_along_closing_axis
+            <= planner.arm.end_effector.separation_when_open
+        )
+
+
+def test_placing_tries_further_standing_poses(
+    pr2_context: StatechartContext,
+) -> None:
+    """
+    Placing tries up to the planner's candidate limit of standing poses to put the
+    object down from, each carrying the object there.
+    """
+    [milk] = pr2_context.world.get_semantic_annotations_by_type(Milk)
+    planner = ManipulationPlanner(context=pr2_context, obstacle_clearance=0.0)
+    statement = planner.place(milk, milk.root.global_pose)
+
+    placings = list(
+        itertools.islice(
+            EntityQueryLanguageGenerativeBackend().evaluate(expression=statement),
+            planner.candidate_limit,
+        )
+    )
+
+    assert statement._limit_ == planner.candidate_limit
+    assert len({id(placing.standing_pose) for placing in placings}) == len(placings)
+    assert len(placings) > 1
+    for placing in placings:
+        assert (
+            placing.manipulation.carry.navigate.planar_goal_pose
+            is placing.standing_pose
+        )
+
+
 def test_placing_keeps_the_yaw_of_the_held_object(
     pr2_context: StatechartContext,
 ) -> None:
@@ -871,8 +942,10 @@ def test_placing_keeps_the_yaw_of_the_held_object(
     target from where the robot stands.
     """
     [milk] = pr2_context.world.get_semantic_annotations_by_type(Milk)
-    placing = ManipulationPlanner(context=pr2_context, obstacle_clearance=0.0).place(
-        milk, milk.root.global_pose
+    placing = first_candidate(
+        ManipulationPlanner(context=pr2_context, obstacle_clearance=0.0).place(
+            milk, milk.root.global_pose
+        )
     )
     assert type(placing.manipulation.place) is YawKeepingPlaceAction
 
@@ -885,19 +958,21 @@ def test_placing_puts_the_held_object_down_at_the_target(
     """
     [milk] = pr2_context.world.get_semantic_annotations_by_type(Milk)
     target_location = milk.root.global_pose
-    placing = ManipulationPlanner(context=pr2_context, obstacle_clearance=0.0).place(
-        milk, target_location
+    placing = first_candidate(
+        ManipulationPlanner(context=pr2_context, obstacle_clearance=0.0).place(
+            milk, target_location
+        )
     )
     assert placing.manipulated_location is target_location
     assert isinstance(placing.manipulation, MoveAndPlaceAction)
 
 
-def test_standing_pose_is_the_candidate_over_a_floor_closest_to_the_target(
+def test_standing_poses_are_the_candidates_over_a_floor_closest_to_the_target_first(
     context: StatechartContext,
 ) -> None:
     """
-    Of the standing poses offered over a floor, the one closest to the target is
-    chosen, so the arm reaches straight for the target.
+    The standing poses offered over a floor are tried closest to the target first, so
+    the arm reaches as straight for the target as it can.
     """
     root = context.world.root
     target = Pose.from_xyz_rpy(x=2.0, y=1.0, reference_frame=root)
@@ -907,12 +982,9 @@ def test_standing_pose_is_the_candidate_over_a_floor_closest_to_the_target(
     candidates = FixedStandingCandidates(
         target_pose=target, candidates=[over_no_floor, far, near]
     )
-    assert (
-        ManipulationPlanner(
-            context=context, obstacle_clearance=0.0
-        ).standing_pose_on_floor(candidates)
-        is near
-    )
+    assert list(
+        ReachableOverFloorLocation(location=candidates, world=context.world)
+    ) == [near, far]
 
 
 def test_standing_pose_without_a_candidate_over_a_floor_raises(
@@ -927,9 +999,7 @@ def test_standing_pose_without_a_candidate_over_a_floor_raises(
         target_pose=over_no_floor.pose, candidates=[over_no_floor]
     )
     with pytest.raises(NoStandingPoseOnFloor):
-        ManipulationPlanner(
-            context=context, obstacle_clearance=0.0
-        ).standing_pose_on_floor(candidates)
+        list(ReachableOverFloorLocation(location=candidates, world=context.world))
 
 
 # %% Keeping collision avoidance on while manipulating
@@ -938,19 +1008,20 @@ def test_standing_pose_without_a_candidate_over_a_floor_raises(
 def pick_up_milk(planner: ManipulationPlanner) -> ManipulationAtStandingPoseAction:
     """
     :param planner: The planner of the manipulation.
-    :return: Picking up the milk in the planner's world.
+    :return: The first way of picking up the milk in the planner's world.
     """
     [milk] = planner.context.world.get_semantic_annotations_by_type(Milk)
-    return planner.pick_up(milk)
+    return first_candidate(planner.pick_up(milk))
 
 
 def place_milk(planner: ManipulationPlanner) -> ManipulationAtStandingPoseAction:
     """
     :param planner: The planner of the manipulation.
-    :return: Putting the milk down where it stands in the planner's world.
+    :return: The first way of putting the milk down where it stands in the planner's
+        world.
     """
     [milk] = planner.context.world.get_semantic_annotations_by_type(Milk)
-    return planner.place(milk, milk.root.global_pose)
+    return first_candidate(planner.place(milk, milk.root.global_pose))
 
 
 @pytest.mark.parametrize("plan_manipulation", [pick_up_milk, place_milk])
