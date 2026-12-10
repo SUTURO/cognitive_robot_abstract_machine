@@ -499,6 +499,37 @@ def test_grasps_ranked_without_a_number_are_all_kept(pr2_apartment_context):
     )
 
 
+def test_grasps_ranked_with_a_maximum_width_leave_out_the_wider_ones(
+    pr2_apartment_context,
+) -> None:
+    """
+    Ranking grasps with a maximum grasp width keeps exactly the grasps no wider than it,
+    so a gripper never tries one it cannot open around.
+    """
+    world, robot, extensions = pr2_apartment_context
+    milk = world.get_semantic_annotations_by_type(Milk)[0]
+    narrowest_width = min(
+        grasp.width_along_closing_axis for grasp in milk.grasp_candidates()
+    )
+
+    ranked = GraspsByCloseness(
+        graspable=milk,
+        standing_position=Pose2D(reference_frame=robot.root),
+        number_of_grasps=None,
+        maximum_grasp_width=narrowest_width,
+    )()
+
+    narrow_grasps = [
+        grasp
+        for grasp in milk.grasp_candidates()
+        if grasp.width_along_closing_axis <= narrowest_width
+    ]
+    assert len(narrow_grasps) < len(milk.grasp_candidates())
+    assert sorted(map(_grasp_signature, ranked)) == sorted(
+        map(_grasp_signature, narrow_grasps)
+    )
+
+
 def test_a_grasp_approached_straight_from_the_standing_position_is_the_closest(
     pr2_apartment_context,
 ) -> None:

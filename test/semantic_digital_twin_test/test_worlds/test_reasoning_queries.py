@@ -4,6 +4,9 @@ The queries over the semantic annotations of a world.
 
 from __future__ import annotations
 
+import math
+
+import pytest
 import os
 
 from semantic_digital_twin.adapters.urdf import URDFParser
@@ -17,8 +20,12 @@ from semantic_digital_twin.reasoning.queries import (
     filter_annotations_by_color,
     annotation_class_by_label,
     sort_annotations_by_volume,
+    find_room,
+    find_free_space_in_room,
+    find_free_space_next_to,
     find_objects_in_room,
-    find_the_room_of_an_object, closest_object_in_a_room,
+    find_the_room_of_an_object,
+    closest_object_in_a_room,
 )
 from semantic_digital_twin.reasoning.reasoner import CaseReasoner
 from semantic_digital_twin.reasoning.world_reasoner import WorldReasoner
@@ -303,6 +310,134 @@ def test_world_reasoner_leaves_urdf_doors_and_drawers_on_their_own_joints():
         assert isinstance(drawer.movable_joint, PrismaticConnection)
 
 
+def test_find_room(kitchen_environment_with_rooms: World):
+    """
+    Tests the find_room function by verifying the coordinates of the room's center
+    point.
+    """
+    assert find_room(Kitchen, kitchen_environment_with_rooms) == (3.5, 1.0)
+    assert find_room(LivingRoom, kitchen_environment_with_rooms) == (10.0, 10.0)
+
+
+def test_find_free_space_in_room(kitchen_environment_with_rooms: World) -> None:
+    """
+    Tests the find_free_space_in_room function by verifying the coordinates of the free
+    space in the room near the center.
+    """
+    world = kitchen_environment_with_rooms
+
+    free_pose_kitchen = find_free_space_in_room(Kitchen, world)
+    free_pose_living_room = find_free_space_in_room(LivingRoom, world)
+
+    assert (float(free_pose_kitchen.x), float(free_pose_kitchen.y)) == pytest.approx(
+        find_room(Kitchen, world)
+    )
+    assert (
+        float(free_pose_living_room.x),
+        float(free_pose_living_room.y),
+    ) != pytest.approx(find_room(LivingRoom, world))
+    assert (float(free_pose_living_room.x), float(free_pose_living_room.y)) == (
+        10.6,
+        10,
+    )
+
+
+def test_find_free_space_next_to(kitchen_environment_with_rooms) -> None:
+    """
+    Tests the find_free_space_next_to function by verifying the coordinates of the free
+    space near a given object.
+    """
+    robot_diameter = 0.5
+    fruits_table = kitchen_environment_with_rooms.get_semantic_annotation_by_name(
+        "fruit_table"
+    )
+    sofa = kitchen_environment_with_rooms.get_semantic_annotation_by_name("sofa")
+
+    assert (
+        (
+            find_free_space_next_to(fruits_table, robot_diameter=robot_diameter).x,
+            (find_free_space_next_to(fruits_table, robot_diameter=robot_diameter).y),
+        )
+    ) == (2.3, 1)
+    assert (
+        (
+            find_free_space_next_to(sofa, robot_diameter=robot_diameter).x,
+            (find_free_space_next_to(sofa, robot_diameter=robot_diameter).y),
+        )
+    ) == (10.6, 10)
+
+
+def test_find_objects_in_each_room(kitchen_environment_with_rooms):
+    """
+    Tests the find_objects_in_room function by returning the list of objects in a given
+    room.
+    """
+    table1 = kitchen_environment_with_rooms.get_semantic_annotation_by_name(
+        "fruit_table"
+    )
+    table2 = kitchen_environment_with_rooms.get_semantic_annotation_by_name(
+        "vegetable_table"
+    )
+    table3 = kitchen_environment_with_rooms.get_semantic_annotation_by_name(
+        "empty_table"
+    )
+    table4 = kitchen_environment_with_rooms.get_semantic_annotation_by_name(
+        "empty_table2"
+    )
+    apple = kitchen_environment_with_rooms.get_semantic_annotation_by_name("apple")
+    sofa = kitchen_environment_with_rooms.get_semantic_annotation_by_name("sofa")
+
+    assert find_objects_in_room(
+        object_type=Table, room_type=Kitchen, world=kitchen_environment_with_rooms
+    ) == [table1, table2, table3, table4]
+    assert find_objects_in_room(
+        object_type=Apple, room_type=Kitchen, world=kitchen_environment_with_rooms
+    ) == [apple]
+
+    assert (
+        find_objects_in_room(
+            object_type=Table,
+            room_type=LivingRoom,
+            world=kitchen_environment_with_rooms,
+        )
+        == []
+    )
+    assert (
+        find_objects_in_room(
+            object_type=Apple,
+            room_type=LivingRoom,
+            world=kitchen_environment_with_rooms,
+        )
+        == []
+    )
+    assert find_objects_in_room(
+        object_type=Sofa, room_type=LivingRoom, world=kitchen_environment_with_rooms
+    ) == [sofa]
+
+
+def test_find_the_room_of_an_object(kitchen_environment_with_rooms):
+    """
+    Tests the find_the_room_of_an_object function by returning the room where an object
+    is located.
+    """
+    table1 = kitchen_environment_with_rooms.get_semantic_annotation_by_name(
+        "fruit_table"
+    )
+    orange = kitchen_environment_with_rooms.get_semantic_annotation_by_name("orange")
+    sofa = kitchen_environment_with_rooms.get_semantic_annotation_by_name("sofa")
+
+    kitchen = kitchen_environment_with_rooms.get_semantic_annotations_by_type(Kitchen)[
+        0
+    ]
+    living_room = kitchen_environment_with_rooms.get_semantic_annotations_by_type(
+        LivingRoom
+    )[0]
+
+    assert find_the_room_of_an_object(table1) == kitchen
+    assert find_the_room_of_an_object(orange) == kitchen
+    assert find_the_room_of_an_object(sofa) == living_room
+
+
 def test_find_objects_in_room():
     """
     Tests the `find_objects_in_room` function by verifying that it correctly identifies.
@@ -337,9 +472,11 @@ def test_find_the_room_of_an_object():
 
     assert find_the_room_of_an_object(random_object) is None
 
+
 def test_closest_object_in_a_room():
     """
-    Tests the `closest_object_in_a_room` function by verifying that it correctly identifies.
+    Tests the `closest_object_in_a_room` function by verifying that it correctly
+    identifies.
     """
     world = KitchenEnvironment().create_world()
     toya = world.get_body_by_name("trash_can")
@@ -352,6 +489,9 @@ def test_closest_object_in_a_room():
         desk,
         coffee_table,
     ]
-    assert closest_object_in_a_room(
-        toya, Table
-    ).tolist() == [cooking_table, dining_table, desk, coffee_table]
+    assert closest_object_in_a_room(toya, Table).tolist() == [
+        cooking_table,
+        dining_table,
+        desk,
+        coffee_table,
+    ]

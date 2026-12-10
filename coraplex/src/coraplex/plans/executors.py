@@ -48,6 +48,7 @@ from coraplex.robot_plans.robot_specific_plan_transformations import (
     KeepStretchInFrontOfTheContainerItCloses,
     KeepTheTorsoUprightWhileUsingATool,
     MoveStretchToolCenterPointInAStraightLine,
+    SpeakThroughTheHSRVoice,
 )
 from coraplex.hsr_gripper import DriveTheHSRBHandThroughItsTrajectoryServer
 from coraplex.robotiq_grippers import DriveRobotiqGrippersThroughTheirActionServers
@@ -636,6 +637,7 @@ class RealRobotPlanExecutor(PlanExecutor):
             DriveTheHSRBHandThroughItsTrajectoryServer(),
             CloseFingersToObjectWidth(),
             DetectWithRoboKudo(),
+            SpeakThroughTheHSRVoice(),
         ],
         kw_only=True,
     )

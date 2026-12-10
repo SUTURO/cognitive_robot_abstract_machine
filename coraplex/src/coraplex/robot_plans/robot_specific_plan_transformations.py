@@ -7,6 +7,9 @@ from __future__ import annotations
 
 from dataclasses import dataclass
 
+from rosidl_runtime_py.utilities import get_message
+
+from coraplex.datastructures.enums import SpeechMessageType, SpeechTopic
 from coraplex.exceptions import ClosingGoalNotFound, ToolPathNotFound
 from coraplex.plans.plan_transformation import (
     ConfigurationTransformation,
@@ -20,9 +23,11 @@ from coraplex.robot_plans.actions.core.container import (
     MovesContainerByItsHandle,
 )
 from coraplex.robot_plans.actions.core.navigation import DrivesBase
+from coraplex.robot_plans.actions.core.talking import TalkingAction
 from coraplex.robot_plans.mixins import MovesToolCenterPoint
 from cramph.composites import ControlStructureNode, Parallel
 from cramph.node import StatechartNode
+from giskardpy.motion_statechart.ros2_nodes.topics import PublishOnStart
 from giskardpy.motion_statechart.weights import DefaultWeights
 from giskardpy.motion_statechart.tasks.drive_tasks import DifferentialDriveBaseGoal
 from giskardpy.motion_statechart.tasks.cartesian_tasks import (
@@ -35,6 +40,7 @@ from giskardpy.motion_statechart.tasks.grasped_mechanism import (
     ArticulateGraspedMechanism,
 )
 from giskardpy.motion_statechart.tasks.align_planes import AlignPlanes
+from semantic_digital_twin.robots.hsrb import HSRB
 from semantic_digital_twin.robots.justin import Justin
 from semantic_digital_twin.robots.stretch import Stretch
 from krrood_spatial_math.spatial_types import Pose, Vector3
@@ -97,6 +103,33 @@ class DriveWithTheDifferentialDrive(ConfigurationTransformation[DrivesBase]):
 
     def apply(self, plan_node: DrivesBase) -> None:
         plan_node.base_goal_type = DifferentialDriveBaseGoal
+
+
+# %% speaking through the voice of the HSR
+
+
+@dataclass(kw_only=True)
+class SpeakThroughTheHSRVoice(PlanTransformation[TalkingAction]):
+    """
+    Lets the real HSR speak English through its own speech engine.
+
+    .. note:: Both the process building the plan and Giskard, which publishes the
+        sentence, need the package of :attr:`SpeechMessageType.HSR_VOICE`.
+    """
+
+    def is_applicable(self, plan_node: TalkingAction) -> bool:
+        return isinstance(plan_node.robot, HSRB)
+
+    def apply(self, plan_node: TalkingAction) -> None:
+        voice_type = get_message(SpeechMessageType.HSR_VOICE)
+        for node in plan_node.descendants:
+            if not isinstance(node, PublishOnStart):
+                continue
+            node.topic_name = SpeechTopic.HSR_VOICE_REQUEST
+            node.msg_type = voice_type
+            node.msg = voice_type(
+                language=voice_type.ENGLISH, sentence=plan_node.speaking_text
+            )
 
 
 # %% keeping the base from turning while moving the tool

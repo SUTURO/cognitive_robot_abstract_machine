@@ -234,3 +234,31 @@ class MixingPattern(Enum):
     """
     Mix along circular stirring laps.
     """
+
+
+class SpeechTopic(StrEnum):
+    """
+    The ROS topics the robot's speech goes through.
+    """
+
+    TEXT_TO_SAY = "/tts_text"
+    """
+    The robot's text-to-speech node says every ``std_msgs/String`` sent on it out loud.
+    """
+
+    HSR_VOICE_REQUEST = "/talk_request"
+    """
+    The speech engine of the real HSR says every :attr:`SpeechMessageType.HSR_VOICE`
+    sent on it out loud.
+    """
+
+
+class SpeechMessageType(StrEnum):
+    """
+    The ROS message types of robot speech engines that are not part of ROS itself.
+    """
+
+    HSR_VOICE = "tmc_voice_msgs/msg/Voice"
+    """
+    A sentence and the language the HSR says it in.
+    """

@@ -93,6 +93,12 @@ class GraspsByCloseness(SymbolicFunction):
     How many of the closest grasps are kept, all of them if None.
     """
 
+    maximum_grasp_width: float | None = None
+    """
+    The widest grasp kept, along the gripper's closing axis, in meters, so a gripper
+    is never offered a grasp it cannot open around; every grasp is kept if None.
+    """
+
     def __call__(self) -> list[GraspCandidate]:
         world = self.graspable.root._world
         world_P_standing = world.transform(
@@ -100,7 +106,12 @@ class GraspsByCloseness(SymbolicFunction):
         ).to_np()[:, 3]
         world_T_object = self.graspable.root.global_transform.to_np()
         grasps_by_closeness = sorted(
-            self.graspable.grasp_candidates(),
+            (
+                grasp
+                for grasp in self.graspable.grasp_candidates()
+                if self.maximum_grasp_width is None
+                or grasp.width_along_closing_axis <= self.maximum_grasp_width
+            ),
             key=lambda grasp: GraspCloseness.from_grasp(
                 grasp, world_T_object, world_P_standing
             ),
