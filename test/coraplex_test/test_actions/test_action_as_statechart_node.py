@@ -527,6 +527,9 @@ def test_a_keyword_only_field_is_a_parameter() -> None:
 
 
 def test_the_name_of_an_action_is_not_a_parameter() -> None:
+    """
+    A name given to an action identifies its node and is left out of its parameters.
+    """
     action = MoveTorsoAction(torso_state=TorsoState.HIGH, name="lift")
 
     assert action.designator_parameter == {
