@@ -71,20 +71,22 @@ class LocatedObject:
     The third of the width the object stands in.
     """
 
-    @property
-    def spoken_class_name(self) -> str:
+    @staticmethod
+    def to_spoken_name(*, class_name: str) -> str:
         """
-        The class of the object, as the robot says it.
+        :param class_name: A class the YOLO model detects.
+        :return: ``class_name`` as the robot says it, such as "milk ja pack".
         """
-        return self.class_name.replace("_", " ")
+        return class_name.replace("_", " ")
 
     def describe(self) -> str:
         """
         :return: The object with its English article and where it stands, such as "an
             apple on the left".
         """
-        article = "an" if self.spoken_class_name[0] in "aeiou" else "a"
-        return f"{article} {self.spoken_class_name} {self.region}"
+        spoken_name = self.to_spoken_name(class_name=self.class_name)
+        article = "an" if spoken_name[0] in "aeiou" else "a"
+        return f"{article} {spoken_name} {self.region}"
 
     @classmethod
     def join_descriptions(
@@ -170,7 +172,7 @@ class ShelfContents:
     The objects on the shelf layer, from left to right.
     """
 
-    def describe(self, *, objects_said: int) -> str:
+    def describe(self, *, objects_said: int = 3) -> str:
         """
         :param objects_said: How many objects the sentence names at most; the others
             it only counts.

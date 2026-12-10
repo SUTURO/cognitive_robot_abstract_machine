@@ -26,6 +26,7 @@ class TexturedObject(StrEnum):
     CHIPS_STACKED_CAN_ORIGINAL = "chips_stacked_can_original"
     CRACKER_CHEEZIT_BOX_ORIGINAL = "cracker_cheezit_box_original"
     MAYONNAISE_REMIA_BOTTLE = "mayonnaise_remia_bottle"
+    MILK_MILSANI_PACK_LACTOSEFREE = "milk_milsani_pack_lactosefree"
     MUESLI_VITALIS_BOX_NUTMIX = "muesli_vitalis_box_nutmix"
     MUSTARD_FRENCHS_BOTTLE = "mustard_frenchs_bottle"
     SODA_FANTA_CAN_ZERO = "soda_fanta_can_zero"

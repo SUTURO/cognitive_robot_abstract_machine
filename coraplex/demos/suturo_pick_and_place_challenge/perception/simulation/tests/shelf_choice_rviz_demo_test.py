@@ -145,9 +145,7 @@ def test_robot_says_each_shelf_from_the_top_then_its_choice(
     """
     demonstration = simulated_run.demonstration
     shelf_sentences = [
-        ShelfContents(shelf_number=shelf_number, objects=objects).describe(
-            objects_said=demonstration.objects_said_per_shelf
-        )
+        ShelfContents(shelf_number=shelf_number, objects=objects).describe()
         for shelf_number, objects in enumerate(
             [
                 [

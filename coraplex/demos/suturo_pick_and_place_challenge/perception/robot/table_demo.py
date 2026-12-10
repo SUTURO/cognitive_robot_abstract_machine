@@ -35,10 +35,18 @@ from semantic_digital_twin.predefined_maps.kitchen_environment import (
 from semantic_digital_twin.robots.hsrb import HSRB
 from semantic_digital_twin.robots.robot_parts import AbstractRobot
 from semantic_digital_twin.semantic_annotations.semantic_annotations import Sofa
+from semantic_digital_twin.specifications.connections import (
+    Connection6DoFSpecification,
+)
+from semantic_digital_twin.specifications.kinematic_structure_entities import (
+    BodySpecification,
+)
 from semantic_digital_twin.specifications.robots import RobotSpecification
 from semantic_digital_twin.specifications.worlds import WorldSpecification
 from semantic_digital_twin.world import World
 
+from perception_m1_robokudo.textured_objects import TexturedObject
+from shelf_ontology import DetectedObjectCategory
 from surfaces import HorizontalRegion, LocatedObject, SurfaceView
 
 # %% an object RoboKudo posed
@@ -88,8 +96,9 @@ class RobotVoiceAction(StrEnum):
 class SayWhatIsSeenDemonstration(RobotDemonstration):
     """
     The HSR parks its arm, looks at each surface of :attr:`surfaces` from the top down,
-    asks RoboKudo what it sees there, logs where each object stands in the world and
-    says :meth:`describe_surface`, then says :meth:`summarize_surfaces`.
+    asks RoboKudo what it sees there, logs where each object stands, puts the textured
+    ones into the world and says :meth:`describe_surface`, then
+    :meth:`summarize_surfaces`.
     """
 
     used_robot: type[AbstractRobot] = HSRB
@@ -207,6 +216,9 @@ class SayWhatIsSeenDemonstration(RobotDemonstration):
                     world=world, seen_object_poses=seen_object_poses
                 )
             )
+            self.place_textured_objects_in_world(
+                world=world, seen_object_poses=seen_object_poses
+            )
             objects = self.locate_surface_objects(
                 seen_object_poses=seen_object_poses, surface_height=surface.height
             )
@@ -261,6 +273,44 @@ class SayWhatIsSeenDemonstration(RobotDemonstration):
             for seen_object in seen_objects
             if seen_object.pose
         ]
+
+    @staticmethod
+    def place_textured_objects_in_world(
+        *, world: World, seen_object_poses: list[SeenObjectPose]
+    ) -> None:
+        """
+        Puts each textured object of ``seen_object_poses`` into ``world`` with its mesh
+        and its category, at the pose RoboKudo answered with; one already in ``world``
+        is moved there instead, unless the robot holds it.
+
+        :param world: The world the robot is in.
+        :param seen_object_poses: The objects RoboKudo posed; those that are not
+            textured, whose size is unknown, are left out.
+        """
+        for seen_object_pose in seen_object_poses:
+            if seen_object_pose.class_name not in TexturedObject:
+                continue
+            textured_object = TexturedObject(seen_object_pose.class_name)
+            world_T_object = world.transform(
+                seen_object_pose.robot_T_object, world.root
+            ).homogeneous_matrix
+            if not world.is_kinematic_structure_entity_in_world_by_name(
+                textured_object.value
+            ):
+                with world.modify_world():
+                    DetectedObjectCategory.categorize(
+                        class_name=textured_object.value
+                    ).get_annotation_specification(
+                        name=textured_object.value,
+                        root_specification=BodySpecification.mesh(
+                            textured_object.value, str(textured_object.mesh_file)
+                        ),
+                        parent_connection_specification=Connection6DoFSpecification(),
+                    ).spawn(world)
+            body = world.get_kinematic_structure_entity_by_name(textured_object.value)
+            if body.parent_connection.parent is not world.root:
+                continue
+            body.parent_connection.origin = world_T_object
 
     @staticmethod
     def describe_world_positions(

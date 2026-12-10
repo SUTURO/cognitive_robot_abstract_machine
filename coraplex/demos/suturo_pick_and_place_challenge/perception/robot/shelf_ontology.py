@@ -1,18 +1,26 @@
 """
-The categories the shelf demos add to the ontology, and the choice of the shelf layer
-whose objects are closest in it to an object to put away.
+The categories the perception demos add to the ontology, the category of each class the
+YOLO model detects, and the choice of the shelf layer whose objects are closest in the
+ontology to an object to put away.
 """
 
 from __future__ import annotations
 
 import re
 from dataclasses import dataclass
+from enum import Enum
 
 from semantic_digital_twin.semantic_annotations.mixins import IsGraspable
 from semantic_digital_twin.semantic_annotations.semantic_annotations import (
+    Bowl,
     Cereal,
+    Cup,
+    Cutlery,
     Food,
     Milk,
+    Mug,
+    Plate,
+    Produce,
 )
 
 # %% the categories the shelf demos add to the ontology
@@ -72,6 +80,134 @@ class Soda(Drink):
     """
     A bottle or can of soda.
     """
+
+
+# %% the categories of the detected classes
+
+
+@dataclass(kw_only=True, frozen=True)
+class ClassNameCategory:
+    """
+    The category in the ontology of the classes whose names begin alike.
+    """
+
+    class_name_prefixes: tuple[str, ...]
+    """
+    The beginnings of the names of the classes in :attr:`category`.
+    """
+
+    category: type[IsGraspable]
+    """
+    The category of the classes.
+    """
+
+
+class DetectedObjectCategory(Enum):
+    """
+    The categories in the ontology of the classes the YOLO model detects.
+    """
+
+    BREAKFAST_CEREAL = ClassNameCategory(
+        class_name_prefixes=("cereal_", "muesli_"), category=BreakfastCereal
+    )
+    BREAKFAST_MILK = ClassNameCategory(
+        class_name_prefixes=("milk_", "buttermilk_", "sojadrink_"),
+        category=BreakfastMilk,
+    )
+    DRINK = ClassNameCategory(
+        class_name_prefixes=("soda_", "juice_", "water_", "icetea_", "energy"),
+        category=Drink,
+    )
+    SNACK = ClassNameCategory(
+        class_name_prefixes=(
+            "chips_",
+            "candy_",
+            "cracker_",
+            "wafer_",
+            "honeywafers_",
+            "liquorice_",
+            "marshmallow_",
+            "trail_mix",
+        ),
+        category=Snack,
+    )
+    CONDIMENT = ClassNameCategory(
+        class_name_prefixes=(
+            "mayonnaise_",
+            "mustard_",
+            "ketchup_",
+            "salt_",
+            "seasalt_",
+            "mill_salt",
+            "oregano_",
+            "sauce_",
+        ),
+        category=Condiment,
+    )
+    PANTRY_FOOD = ClassNameCategory(
+        class_name_prefixes=(
+            "tomatosoup_",
+            "soup_",
+            "corn_",
+            "fish_tuna",
+            "pottedmeat_",
+            "sausage_",
+            "vegetables_",
+            "pasta_",
+            "spaghetti_",
+            "rice_",
+            "sugar_",
+            "pancakemix_",
+            "gelatine_",
+            "pudding_",
+            "groundcoffee_",
+            "cappuccinopowder_",
+            "tea_",
+            "teabag_",
+            "sprinkles_",
+        ),
+        category=PantryFood,
+    )
+    PRODUCE = ClassNameCategory(
+        class_name_prefixes=(
+            "apple",
+            "banana",
+            "cucumber",
+            "grapes",
+            "lemon",
+            "orange",
+            "peach",
+            "pear",
+            "plum",
+            "strawberry",
+            "tangerine",
+            "zucchini",
+        ),
+        category=Produce,
+    )
+    CUP = ClassNameCategory(class_name_prefixes=("cup_",), category=Cup)
+    MUG = ClassNameCategory(class_name_prefixes=("mug_",), category=Mug)
+    BOWL = ClassNameCategory(class_name_prefixes=("bowl_",), category=Bowl)
+    PLATE = ClassNameCategory(class_name_prefixes=("plate_", "saucer_"), category=Plate)
+    CUTLERY = ClassNameCategory(
+        class_name_prefixes=("fork_", "knife_", "spoon_"), category=Cutlery
+    )
+
+    @classmethod
+    def categorize(cls, *, class_name: str) -> type[IsGraspable]:
+        """
+        :param class_name: A class the YOLO model detects.
+        :return: The category of ``class_name``, or :class:`IsGraspable` if no member
+            names it.
+        """
+        return next(
+            (
+                member.value.category
+                for member in cls
+                if class_name.startswith(member.value.class_name_prefixes)
+            ),
+            IsGraspable,
+        )
 
 
 # %% choosing the shelf layer

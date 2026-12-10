@@ -15,161 +15,14 @@ from this folder, with ROS 2 and the HSR workspace sourced::
 from __future__ import annotations
 
 from dataclasses import dataclass, field
-from enum import Enum
 
 from coraplex.plans.executors import PlanExecutor
-from semantic_digital_twin.semantic_annotations.mixins import IsGraspable
-from semantic_digital_twin.semantic_annotations.semantic_annotations import (
-    Bowl,
-    Cup,
-    Cutlery,
-    Mug,
-    Plate,
-    Produce,
-)
 from semantic_digital_twin.world import World
 
 from perception_m1_robokudo.textured_objects import TexturedObject
-from shelf_ontology import (
-    BreakfastCereal,
-    BreakfastMilk,
-    Condiment,
-    Drink,
-    PantryFood,
-    ShelfMatch,
-    ShelfNeighbour,
-    Snack,
-)
+from shelf_ontology import DetectedObjectCategory, ShelfMatch, ShelfNeighbour
 from surfaces import CupboardShelfLayer, LocatedObject, ShelfContents, SurfaceView
 from table_demo import SayWhatIsSeenDemonstration
-
-# %% the categories of the detected classes
-
-
-@dataclass(kw_only=True, frozen=True)
-class ClassNameCategory:
-    """
-    The category in the ontology of the classes whose names begin alike.
-    """
-
-    class_name_prefixes: tuple[str, ...]
-    """
-    The beginnings of the names of the classes in :attr:`category`.
-    """
-
-    category: type[IsGraspable]
-    """
-    The category of the classes.
-    """
-
-
-class DetectedObjectCategory(Enum):
-    """
-    The categories in the ontology of the classes the YOLO model detects.
-    """
-
-    BREAKFAST_CEREAL = ClassNameCategory(
-        class_name_prefixes=("cereal_", "muesli_"), category=BreakfastCereal
-    )
-    BREAKFAST_MILK = ClassNameCategory(
-        class_name_prefixes=("milk_", "buttermilk_", "sojadrink_"),
-        category=BreakfastMilk,
-    )
-    DRINK = ClassNameCategory(
-        class_name_prefixes=("soda_", "juice_", "water_", "icetea_", "energy"),
-        category=Drink,
-    )
-    SNACK = ClassNameCategory(
-        class_name_prefixes=(
-            "chips_",
-            "candy_",
-            "cracker_",
-            "wafer_",
-            "honeywafers_",
-            "liquorice_",
-            "marshmallow_",
-            "trail_mix",
-        ),
-        category=Snack,
-    )
-    CONDIMENT = ClassNameCategory(
-        class_name_prefixes=(
-            "mayonnaise_",
-            "mustard_",
-            "ketchup_",
-            "salt_",
-            "seasalt_",
-            "mill_salt",
-            "oregano_",
-            "sauce_",
-        ),
-        category=Condiment,
-    )
-    PANTRY_FOOD = ClassNameCategory(
-        class_name_prefixes=(
-            "tomatosoup_",
-            "soup_",
-            "corn_",
-            "fish_tuna",
-            "pottedmeat_",
-            "sausage_",
-            "vegetables_",
-            "pasta_",
-            "spaghetti_",
-            "rice_",
-            "sugar_",
-            "pancakemix_",
-            "gelatine_",
-            "pudding_",
-            "groundcoffee_",
-            "cappuccinopowder_",
-            "tea_",
-            "teabag_",
-            "sprinkles_",
-        ),
-        category=PantryFood,
-    )
-    PRODUCE = ClassNameCategory(
-        class_name_prefixes=(
-            "apple",
-            "banana",
-            "cucumber",
-            "grapes",
-            "lemon",
-            "orange",
-            "peach",
-            "pear",
-            "plum",
-            "strawberry",
-            "tangerine",
-            "zucchini",
-        ),
-        category=Produce,
-    )
-    CUP = ClassNameCategory(class_name_prefixes=("cup_",), category=Cup)
-    MUG = ClassNameCategory(class_name_prefixes=("mug_",), category=Mug)
-    BOWL = ClassNameCategory(class_name_prefixes=("bowl_",), category=Bowl)
-    PLATE = ClassNameCategory(class_name_prefixes=("plate_", "saucer_"), category=Plate)
-    CUTLERY = ClassNameCategory(
-        class_name_prefixes=("fork_", "knife_", "spoon_"), category=Cutlery
-    )
-
-    @classmethod
-    def categorize(cls, *, class_name: str) -> type[IsGraspable]:
-        """
-        :param class_name: A class the YOLO model detects.
-        :return: The category of ``class_name``, or :class:`IsGraspable` if no member
-            names it.
-        """
-        return next(
-            (
-                member.value.category
-                for member in cls
-                if class_name.startswith(member.value.class_name_prefixes)
-            ),
-            IsGraspable,
-        )
-
 
 # %% the demonstration
 
@@ -199,18 +52,10 @@ class ShelfChoiceDemonstration(SayWhatIsSeenDemonstration):
     The shelf layers of the IKEA cupboard of the RoboCup lab, whose doors stay open.
     """
 
-    objects_said_per_shelf: int = 3
-    """
-    How many of the objects on a shelf layer the robot names at most; it only counts the
-    others, which still count for :meth:`choose_shelf`.
-    """
-
     def describe_surface(
         self, *, surface_number: int, objects: list[LocatedObject]
     ) -> str:
-        return ShelfContents(shelf_number=surface_number, objects=objects).describe(
-            objects_said=self.objects_said_per_shelf
-        )
+        return ShelfContents(shelf_number=surface_number, objects=objects).describe()
 
     def summarize_surfaces(
         self, *, objects_per_surface: list[list[LocatedObject]]
@@ -220,7 +65,11 @@ class ShelfChoiceDemonstration(SayWhatIsSeenDemonstration):
                 ShelfContents(shelf_number=shelf_number, objects=objects)
                 for shelf_number, objects in enumerate(objects_per_surface, start=1)
             ]
-        ).explain_choice(stored_spoken_name=self.stored_class_name.replace("_", " "))
+        ).explain_choice(
+            stored_spoken_name=LocatedObject.to_spoken_name(
+                class_name=self.stored_class_name
+            )
+        )
 
     def choose_shelf(self, *, all_shelf_contents: list[ShelfContents]) -> ShelfMatch:
         """
@@ -236,7 +85,9 @@ class ShelfChoiceDemonstration(SayWhatIsSeenDemonstration):
                     shelf_number=shelf_contents.shelf_number,
                     neighbours=[
                         ShelfNeighbour(
-                            spoken_name=shelf_object.spoken_class_name,
+                            spoken_name=LocatedObject.to_spoken_name(
+                                class_name=shelf_object.class_name
+                            ),
                             category=DetectedObjectCategory.categorize(
                                 class_name=shelf_object.class_name
                             ),

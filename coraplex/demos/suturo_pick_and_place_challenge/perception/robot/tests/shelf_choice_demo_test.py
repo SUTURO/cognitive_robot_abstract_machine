@@ -25,12 +25,13 @@ from shelf_ontology import (
     BreakfastCereal,
     BreakfastFood,
     BreakfastMilk,
+    DetectedObjectCategory,
     ShelfMatch,
     ShelfNeighbour,
 )
 from surfaces import HorizontalRegion, LocatedObject, ShelfContents
 
-from .table_demo_test import designator_in_front
+from .table_demo_test import StandInMesh, designator_in_front
 
 # %% the categories
 
@@ -40,7 +41,7 @@ def test_muesli_is_breakfast_cereal() -> None:
     Muesli is categorized as breakfast cereal by its class name.
     """
     assert (
-        demo.DetectedObjectCategory.categorize(
+        DetectedObjectCategory.categorize(
             class_name=TexturedObject.MUESLI_VITALIS_BOX_NUTMIX
         )
         is BreakfastCereal
@@ -51,9 +52,7 @@ def test_unknown_class_is_only_graspable() -> None:
     """
     A class no category names is only graspable.
     """
-    assert demo.DetectedObjectCategory.categorize(class_name="rubikscube") is (
-        IsGraspable
-    )
+    assert DetectedObjectCategory.categorize(class_name="rubikscube") is (IsGraspable)
 
 
 # %% what is said about a shelf layer
@@ -237,6 +236,7 @@ def simulated_run() -> SimulatedRun:
         )
     ]
     with pytest.MonkeyPatch.context() as monkeypatch:
+        monkeypatch.setattr(TexturedObject, "mesh_file", StandInMesh.SODA)
         monkeypatch.setattr(
             RoboKudoQuerying, "ask", lambda querying, requested: seen_objects
         )
@@ -279,13 +279,12 @@ def test_robot_says_each_shelf_from_the_top_then_its_choice(
         ),
     ]
     assert simulated_run.sentences == [
-        *[
-            shelf_contents.describe(objects_said=demonstration.objects_said_per_shelf)
-            for shelf_contents in all_shelf_contents
-        ],
+        *[shelf_contents.describe() for shelf_contents in all_shelf_contents],
         demonstration.choose_shelf(
             all_shelf_contents=all_shelf_contents
         ).explain_choice(
-            stored_spoken_name=demonstration.stored_class_name.replace("_", " ")
+            stored_spoken_name=LocatedObject.to_spoken_name(
+                class_name=demonstration.stored_class_name
+            )
         ),
     ]

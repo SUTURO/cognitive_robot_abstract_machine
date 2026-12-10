@@ -18,6 +18,11 @@ python -m robokudo.scripts.main _ae shelf_objects _ros_pkg perception_m1_robokud
 
 Add `_no3d` to the RoboKudo command if the Open3D viewer crashes. The pipeline needs the ROS package `iai_objects`.
 
+Both demos put every object FoundationPose poses (the textured objects of `iai_objects`) into the world model with its
+mesh, so it shows in RViz on `/semworld/viz_marker` where it stands in the map; seen again, it is moved. Once a plan
+picks it up it moves with the hand, and once placed it stays where it was put. Other objects are only said, since
+their size is unknown.
+
 Tests: `python -m pytest tests` in `robot/`.
 
 ## `simulation/` – kinematic simulation in RViz2

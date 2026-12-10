@@ -290,12 +290,6 @@ class ShelfChoiceRvizDemonstration(RobotDemonstration):
     meters.
     """
 
-    objects_said_per_shelf: int = 3
-    """
-    How many of the objects on a shelf layer the robot names at most; it only counts the
-    others.
-    """
-
     place_depth: float = 0.15
     """
     How far behind the front edge of the shelf layer the milk is put down, in meters.
@@ -529,7 +523,7 @@ class ShelfChoiceRvizDemonstration(RobotDemonstration):
                 sentence=ShelfContents(
                     shelf_number=shelf_number,
                     objects=self.locate_shelf_objects(shelf_layer=shelf_layer),
-                ).describe(objects_said=self.objects_said_per_shelf)
+                ).describe()
             )
         self.execute_statechart(world, self.build_return_to_start_statechart)
         super().perform_plan(world)
