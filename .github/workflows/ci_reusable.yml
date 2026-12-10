@@ -98,7 +98,7 @@ jobs:
           cd cognitive_robot_abstract_machine
           source /opt/ros/cram-env/bin/activate
           # --no-sources keeps the editable workspace packages from being reinstalled from their paths.
-          uv pip install -r robokudo/pyproject.toml --extra dev --no-sources
+          uv pip install -r robokudo/pyproject.toml --extra dev --extra dataset-generation --no-sources
 
       - name: Install cramspeech
         if: ${{ contains(fromJSON(inputs.libs), 'cramspeech') }}
