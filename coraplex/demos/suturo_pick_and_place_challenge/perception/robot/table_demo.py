@@ -13,7 +13,9 @@ from abc import abstractmethod
 from dataclasses import dataclass, field
 from enum import StrEnum
 from importlib.util import find_spec
+from time import sleep
 
+import numpy as np
 from coraplex.demonstrations import RobotDemonstration
 from coraplex.perception import RoboKudoQuerying
 from coraplex.plans.context_extensions import RobotAccess
@@ -96,9 +98,8 @@ class RobotVoiceAction(StrEnum):
 class SayWhatIsSeenDemonstration(RobotDemonstration):
     """
     The HSR parks its arm, looks at each surface of :attr:`surfaces` from the top down,
-    asks RoboKudo what it sees there, logs where each object stands, puts the textured
-    ones into the world and says :meth:`describe_surface`, then
-    :meth:`summarize_surfaces`.
+    asks RoboKudo what it sees there, logs where each object stands, updates the textured
+    ones in the world and says :meth:`describe_surface`, then :meth:`summarize_surfaces`.
     """
 
     used_robot: type[AbstractRobot] = HSRB
@@ -132,10 +133,22 @@ class SayWhatIsSeenDemonstration(RobotDemonstration):
     stands; the robot stands centered before them.
     """
 
+    surface_contact_tolerance: float = 0.03
+    """
+    How far below a surface the origin of an object may lie and still count as standing
+    on it, in meters, for meshes whose origin lies at their bottom.
+    """
+
     voice_connection_timeout: float = 2.0
     """
     How long the robot waits for its speech engine to listen before it leaves a sentence
     unsaid, in seconds.
+    """
+
+    camera_settling_time: float = 0.0
+    """
+    How long the robot waits after looking at a surface before it asks RoboKudo what
+    stands there, in seconds, so that its head camera has come to rest.
     """
 
     def scene_specification(self) -> WorldSpecification:
@@ -192,8 +205,9 @@ class SayWhatIsSeenDemonstration(RobotDemonstration):
     def perform_plan(self, world: World) -> None:
         """
         Does what :meth:`RobotDemonstration.perform_plan` does, then looks at each
-        surface of :attr:`surfaces` from the top down and says :meth:`describe_surface`
-        for it, then :meth:`summarize_surfaces`.
+        surface of :attr:`surfaces` from the top down, waits
+        :attr:`camera_settling_time` and says :meth:`describe_surface` for it, then
+        :meth:`summarize_surfaces`.
         """
         super().perform_plan(world)
         querying = RoboKudoQuerying(ros_node=self.ros_node)
@@ -208,6 +222,7 @@ class SayWhatIsSeenDemonstration(RobotDemonstration):
                     context=context, surface=viewed
                 ),
             )
+            sleep(self.camera_settling_time)
             seen_object_poses = self.pose_seen_objects(
                 world=world, seen_objects=querying.ask(ObjectDesignator())
             )
@@ -215,6 +230,9 @@ class SayWhatIsSeenDemonstration(RobotDemonstration):
                 self.describe_world_positions(
                     world=world, seen_object_poses=seen_object_poses
                 )
+            )
+            self.remove_unseen_textured_objects(
+                world=world, seen_object_poses=seen_object_poses, viewed_surface=surface
             )
             self.place_textured_objects_in_world(
                 world=world, seen_object_poses=seen_object_poses
@@ -274,14 +292,13 @@ class SayWhatIsSeenDemonstration(RobotDemonstration):
             if seen_object.pose
         ]
 
-    @staticmethod
     def place_textured_objects_in_world(
-        *, world: World, seen_object_poses: list[SeenObjectPose]
+        self, *, world: World, seen_object_poses: list[SeenObjectPose]
     ) -> None:
         """
         Puts each textured object of ``seen_object_poses`` into ``world`` with its mesh
-        and its category, at the pose RoboKudo answered with; one already in ``world``
-        is moved there instead, unless the robot holds it.
+        and its category, standing as :meth:`compute_standing_pose` puts it; one
+        already in ``world`` is moved there instead, unless the robot holds it.
 
         :param world: The world the robot is in.
         :param seen_object_poses: The objects RoboKudo posed; those that are not
@@ -292,13 +309,16 @@ class SayWhatIsSeenDemonstration(RobotDemonstration):
                 continue
             textured_object = TexturedObject(seen_object_pose.class_name)
             world_T_object = world.transform(
-                seen_object_pose.robot_T_object, world.root
+                self.compute_standing_pose(
+                    seen_object_pose=seen_object_pose, textured_object=textured_object
+                ),
+                world.root,
             ).homogeneous_matrix
             if not world.is_kinematic_structure_entity_in_world_by_name(
                 textured_object.value
             ):
                 with world.modify_world():
-                    DetectedObjectCategory.categorize(
+                    DetectedObjectCategory.categorize_in_semantic_digital_twin(
                         class_name=textured_object.value
                     ).get_annotation_specification(
                         name=textured_object.value,
@@ -311,6 +331,70 @@ class SayWhatIsSeenDemonstration(RobotDemonstration):
             if body.parent_connection.parent is not world.root:
                 continue
             body.parent_connection.origin = world_T_object
+
+    def compute_standing_pose(
+        self, *, seen_object_pose: SeenObjectPose, textured_object: TexturedObject
+    ) -> Pose:
+        """
+        :param seen_object_pose: A textured object RoboKudo posed.
+        :param textured_object: The textured object it was posed as.
+        :return: The pose of the object standing upright, turned only about the vertical,
+            with the bottom of its mesh on the surface of :attr:`surfaces` it stands on;
+            above no surface, at the height RoboKudo answered with.
+        """
+        robot_T_object = seen_object_pose.robot_T_object
+        robot_V_object_x = robot_T_object.rotation_matrix.x_vector().to_np()
+        surface_height = self.supporting_surface_height(height=float(robot_T_object.z))
+        height = (
+            float(robot_T_object.z)
+            if surface_height is None
+            else surface_height
+            - textured_object.class_mesh.shape.local_frame_bounding_box.min_z
+        )
+        return Pose.from_xyz_rpy(
+            x=robot_T_object.x,
+            y=robot_T_object.y,
+            z=height,
+            yaw=np.arctan2(robot_V_object_x[1], robot_V_object_x[0]),
+            reference_frame=robot_T_object.reference_frame,
+        )
+
+    def remove_unseen_textured_objects(
+        self,
+        *,
+        world: World,
+        seen_object_poses: list[SeenObjectPose],
+        viewed_surface: SurfaceView,
+    ) -> None:
+        """
+        Removes from ``world`` each textured object standing on ``viewed_surface`` that
+        ``seen_object_poses`` does not hold; one the robot holds stays.
+
+        :param world: The world the robot is in.
+        :param seen_object_poses: The objects RoboKudo posed when the robot looked at
+            ``viewed_surface``.
+        :param viewed_surface: The surface the robot looked at.
+        """
+        [hsrb] = world.get_semantic_annotations_by_type(self.used_robot)
+        seen_class_names = {
+            seen_object_pose.class_name for seen_object_pose in seen_object_poses
+        }
+        unseen_annotations = [
+            annotation
+            for annotation in world.semantic_annotations
+            if annotation.name.name in TexturedObject
+            and annotation.name.name not in seen_class_names
+            and annotation.root.parent_connection.parent is world.root
+            and self.supporting_surface_height(
+                height=float(world.transform(annotation.root.global_pose, hsrb.root).z)
+            )
+            == viewed_surface.height
+        ]
+        with world.modify_world():
+            for annotation in unseen_annotations:
+                world.remove_semantic_annotation(annotation)
+                world.remove_connection(annotation.root.parent_connection)
+                world.remove_kinematic_structure_entity(annotation.root)
 
     @staticmethod
     def describe_world_positions(
@@ -366,12 +450,16 @@ class SayWhatIsSeenDemonstration(RobotDemonstration):
 
     def supporting_surface_height(self, *, height: float) -> float | None:
         """
-        :param height: How high above the floor an object's center is, in meters.
-        :return: How high the surface of :attr:`surfaces` the object stands on lies;
-            ``None`` below the lowest.
+        :param height: How high above the floor an object's origin is, in meters.
+        :return: How high the surface of :attr:`surfaces` the object stands on lies,
+            within :attr:`surface_contact_tolerance`; ``None`` below the lowest.
         """
         return max(
-            (surface.height for surface in self.surfaces if surface.height <= height),
+            (
+                surface.height
+                for surface in self.surfaces
+                if surface.height - self.surface_contact_tolerance <= height
+            ),
             default=None,
         )
 

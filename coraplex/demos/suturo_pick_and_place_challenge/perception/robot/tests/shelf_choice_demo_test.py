@@ -12,22 +12,27 @@ from __future__ import annotations
 
 from dataclasses import dataclass, field
 
+import numpy as np
 import pytest
 from coraplex.perception import RoboKudoQuerying
 from coraplex.plans.executors import KinematicallySimulatedPlanExecutor
 from semantic_digital_twin.robots.hsrb import HSRB
 from semantic_digital_twin.semantic_annotations.mixins import IsGraspable
 from semantic_digital_twin.semantic_annotations.semantic_annotations import Food
+from semantic_digital_twin.world import World
 
 import shelf_choice_demo as demo
+import table_demo
 from perception_m1_robokudo.textured_objects import TexturedObject
 from shelf_ontology import (
     BreakfastCereal,
     BreakfastFood,
     BreakfastMilk,
     DetectedObjectCategory,
+    Drink,
     ShelfMatch,
     ShelfNeighbour,
+    SolidFood,
 )
 from surfaces import HorizontalRegion, LocatedObject, ShelfContents
 
@@ -129,13 +134,14 @@ def test_shelf_with_breakfast_food_is_chosen_for_the_muesli() -> None:
     """
     The muesli goes onto the shelf layer with the milk, both breakfast food.
     """
-    choice = demo.ShelfChoiceDemonstration().choose_shelf(
+    choice = demo.ShelfChoiceDemonstration.choose_shelf(
         all_shelf_contents=build_shelf_contents(
             class_names_per_shelf=[
                 ["soda_fanta_can_zero"],
                 ["milk_ja_pack", "cup_small"],
             ]
-        )
+        ),
+        stored_class_name=TexturedObject.MUESLI_VITALIS_BOX_NUTMIX,
     )
     assert choice == ShelfMatch(
         shelf_number=2,
@@ -143,6 +149,58 @@ def test_shelf_with_breakfast_food_is_chosen_for_the_muesli() -> None:
             spoken_name="milk ja pack", category=BreakfastMilk
         ),
         shared_categories=[BreakfastFood, Food],
+        shelf_is_empty=False,
+    )
+
+
+def test_shelf_with_a_drink_is_chosen_for_the_fanta() -> None:
+    """
+    The Fanta goes onto the shelf layer with the cola, both drinks.
+    """
+    choice = demo.ShelfChoiceDemonstration.choose_shelf(
+        all_shelf_contents=build_shelf_contents(
+            class_names_per_shelf=[
+                ["cereal_jumbo_box_special"],
+                ["soda_jumbo_bottle_cola"],
+                [],
+                [],
+            ]
+        ),
+        stored_class_name=TexturedObject.SODA_FANTA_CAN_ZERO,
+    )
+    assert choice == ShelfMatch(
+        shelf_number=2,
+        closest_neighbour=ShelfNeighbour(
+            spoken_name="soda jumbo bottle cola", category=Drink
+        ),
+        shared_categories=[Drink, Food],
+        shelf_is_empty=False,
+    )
+
+
+def test_shelf_with_solid_food_is_chosen_for_the_mayonnaise() -> None:
+    """
+    The mayonnaise goes onto the shelf layer with the cereal, both solid food, not onto
+    the lower one with the cola, a drink.
+    """
+    choice = demo.ShelfChoiceDemonstration.choose_shelf(
+        all_shelf_contents=build_shelf_contents(
+            class_names_per_shelf=[
+                ["cereal_jumbo_box_special"],
+                ["soda_jumbo_bottle_cola"],
+                [],
+                [],
+            ]
+        ),
+        stored_class_name=TexturedObject.MAYONNAISE_REMIA_BOTTLE,
+    )
+    assert choice == ShelfMatch(
+        shelf_number=1,
+        closest_neighbour=ShelfNeighbour(
+            spoken_name="cereal jumbo box special", category=BreakfastCereal
+        ),
+        shared_categories=[SolidFood, Food],
+        shelf_is_empty=False,
     )
 
 
@@ -150,12 +208,48 @@ def test_of_unrelated_shelves_the_lowest_is_chosen() -> None:
     """
     If no shelf layer holds a related object, the lowest is chosen.
     """
-    choice = demo.ShelfChoiceDemonstration().choose_shelf(
+    choice = demo.ShelfChoiceDemonstration.choose_shelf(
         all_shelf_contents=build_shelf_contents(
             class_names_per_shelf=[["cup_small"], ["rubikscube"]]
-        )
+        ),
+        stored_class_name=TexturedObject.SODA_FANTA_CAN_ZERO,
     )
     assert (choice.shelf_number, choice.closest_neighbour) == (2, None)
+
+
+def test_of_unrelated_shelves_an_empty_one_is_chosen() -> None:
+    """
+    If no shelf layer holds a related object, an empty one is chosen before a lower one
+    holding only unrelated objects.
+    """
+    choice = demo.ShelfChoiceDemonstration.choose_shelf(
+        all_shelf_contents=build_shelf_contents(
+            class_names_per_shelf=[[], ["rubikscube"]]
+        ),
+        stored_class_name=TexturedObject.SODA_FANTA_CAN_ZERO,
+    )
+    assert choice == ShelfMatch(
+        shelf_number=1,
+        closest_neighbour=None,
+        shared_categories=[],
+        shelf_is_empty=True,
+    )
+
+
+def test_choice_of_an_empty_shelf_says_it_is_empty() -> None:
+    """
+    The choice of an empty shelf layer says that it is empty.
+    """
+    choice = ShelfMatch(
+        shelf_number=3,
+        closest_neighbour=None,
+        shared_categories=[],
+        shelf_is_empty=True,
+    )
+    assert choice.explain_choice(stored_spoken_name="soda fanta can zero") == (
+        "I would put the soda fanta can zero on shelf 3, which is empty, "
+        "since nothing on the shelves is related to it."
+    )
 
 
 def test_choice_is_explained_by_the_most_specific_shared_category() -> None:
@@ -168,10 +262,11 @@ def test_choice_is_explained_by_the_most_specific_shared_category() -> None:
             spoken_name="milk ja pack", category=BreakfastMilk
         ),
         shared_categories=[BreakfastFood, Food],
+        shelf_is_empty=False,
     )
     assert choice.explain_choice(stored_spoken_name="muesli vitalis box nutmix") == (
         "I would put the muesli vitalis box nutmix on shelf 2, "
-        "because like the milk ja pack there, it is breakfast food."
+        "because it shares the category breakfast food with the milk ja pack there."
     )
 
 
@@ -202,9 +297,29 @@ class SimulatedRun:
     The demonstration that ran.
     """
 
+    world: World
+    """
+    The world the demonstration ran in.
+    """
+
+    hsrb: HSRB
+    """
+    The robot that ran the demo.
+    """
+
+    world_T_robot_before_the_run: np.ndarray
+    """
+    Where the robot stood in the world before the demo ran.
+    """
+
     sentences: list[str] = field(default_factory=list)
     """
     What the robot said, in order.
+    """
+
+    settling_waits: list[float] = field(default_factory=list)
+    """
+    How long the robot waited before each question to RoboKudo, in seconds, in order.
     """
 
 
@@ -218,10 +333,17 @@ def simulated_run() -> SimulatedRun:
     demonstration = demo.ShelfChoiceDemonstration(
         executor_type=KinematicallySimulatedPlanExecutor
     )
-    run = SimulatedRun(demonstration=demonstration)
     lowest, *_, highest = sorted(surface.height for surface in demonstration.surfaces)
     world = demonstration.acquire_world()
     [hsrb] = world.get_semantic_annotations_by_type(HSRB)
+    run = SimulatedRun(
+        demonstration=demonstration,
+        world=world,
+        hsrb=hsrb,
+        world_T_robot_before_the_run=world.compute_forward_kinematics_np(
+            world.root, hsrb.root
+        ),
+    )
     seen_objects = [
         designator_in_front(
             object_type=object_type,
@@ -245,6 +367,7 @@ def simulated_run() -> SimulatedRun:
             "say",
             lambda demonstration_saying, sentence: run.sentences.append(sentence),
         )
+        monkeypatch.setattr(table_demo, "sleep", run.settling_waits.append)
         demonstration.perform_plan(world)
     demonstration.tear_down()
     return run
@@ -254,7 +377,8 @@ def test_robot_says_each_shelf_from_the_top_then_its_choice(
     simulated_run: SimulatedRun,
 ) -> None:
     """
-    The robot says what stands on each shelf layer from the top down, then its choice.
+    The robot says what stands on each shelf layer from the top down, then its choice
+    for each object to put away.
     """
     demonstration = simulated_run.demonstration
     shelf_count = len(demonstration.surfaces)
@@ -280,11 +404,49 @@ def test_robot_says_each_shelf_from_the_top_then_its_choice(
     ]
     assert simulated_run.sentences == [
         *[shelf_contents.describe() for shelf_contents in all_shelf_contents],
-        demonstration.choose_shelf(
-            all_shelf_contents=all_shelf_contents
-        ).explain_choice(
-            stored_spoken_name=LocatedObject.to_spoken_name(
-                class_name=demonstration.stored_class_name
+        " ".join(
+            demonstration.choose_shelf(
+                all_shelf_contents=all_shelf_contents,
+                stored_class_name=stored_class_name,
+            ).explain_choice(
+                stored_spoken_name=LocatedObject.to_spoken_name(
+                    class_name=stored_class_name
+                )
             )
+            for stored_class_name in demonstration.stored_class_names
         ),
     ]
+
+
+def test_robot_waits_for_the_camera_before_each_question(
+    simulated_run: SimulatedRun,
+) -> None:
+    """
+    Before it asks RoboKudo about a shelf layer, the robot waits for its camera to
+    settle.
+    """
+    demonstration = simulated_run.demonstration
+    assert simulated_run.settling_waits == [demonstration.camera_settling_time] * len(
+        demonstration.surfaces
+    )
+
+
+def test_base_is_held_while_the_robot_moves_its_arm_and_head(
+    simulated_run: SimulatedRun,
+) -> None:
+    """
+    The robot does not drive: its base stands still whenever it moves its arm or head.
+    """
+    assert simulated_run.hsrb.mobile_base.full_body_controlled is False
+
+
+def test_robot_stands_where_it_started(simulated_run: SimulatedRun) -> None:
+    """
+    After looking at every shelf layer, the robot stands where it started.
+    """
+    world = simulated_run.world
+    assert np.allclose(
+        world.compute_forward_kinematics_np(world.root, simulated_run.hsrb.root),
+        simulated_run.world_T_robot_before_the_run,
+        atol=1e-3,
+    )

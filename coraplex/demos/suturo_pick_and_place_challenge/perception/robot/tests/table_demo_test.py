@@ -27,8 +27,10 @@ from krrood.patterns.path_enumeration import PathEnumeration
 from krrood_spatial_math.spatial_types import Pose
 from robokudo_msgs.msg import ObjectDesignator
 from semantic_digital_twin.robots.hsrb import HSRB
+from semantic_digital_twin.semantic_annotations.semantic_annotations import Food
 from semantic_digital_twin.world import World
 from semantic_digital_twin.world_description.connections import FixedConnection
+from semantic_digital_twin.world_description.geometry import Mesh
 from std_msgs.msg import Header
 from typing_extensions import Any
 from ultralytics import YOLO
@@ -36,7 +38,6 @@ from ultralytics import YOLO
 import table_demo as demo
 from perception_m1_robokudo.textured_objects import TexturedObject
 from perception_m1_robokudo.yolo_weights import ModelFile
-from shelf_ontology import Drink
 from surfaces import HorizontalRegion, LocatedObject
 from table_demo import SeenObjectPose
 
@@ -115,6 +116,14 @@ class StandInMesh(PathEnumeration):
         / "objects"
         / "Static_CokeBottle.stl"
     )
+
+
+def stand_in_mesh_bottom_height() -> float:
+    """
+    :return: How far the bottom of :attr:`StandInMesh.SODA` lies above its origin, in
+        meters.
+    """
+    return Mesh(filename=str(StandInMesh.SODA)).local_frame_bounding_box.min_z
 
 
 def designator_in_front(
@@ -323,12 +332,12 @@ def test_object_without_pose_is_left_out(simulated_run: SimulatedRun) -> None:
 # %% the textured objects in the world
 
 
-def test_seen_textured_object_stands_in_the_world_where_it_was_seen(
+def test_seen_textured_object_stands_on_the_table_where_it_was_seen(
     simulated_run: SimulatedRun,
 ) -> None:
     """
-    A textured object RoboKudo posed stands in the world with its category, at the
-    pose RoboKudo answered with.
+    A textured object RoboKudo posed stands in the world with the category
+    :mod:`semantic_digital_twin` knows, where it was seen, its bottom on the table.
     """
     world = simulated_run.world
     demonstration = simulated_run.demonstration
@@ -336,14 +345,14 @@ def test_seen_textured_object_stands_in_the_world_where_it_was_seen(
     [table] = demonstration.surfaces
     [fanta] = [
         annotation
-        for annotation in world.get_semantic_annotations_by_type(Drink)
+        for annotation in world.get_semantic_annotations_by_type(Food)
         if annotation.name.name == TexturedObject.SODA_FANTA_CAN_ZERO
     ]
     expected_position = world.transform(
         Pose.from_xyz_rpy(
             x=demonstration.look_target_distance,
             y=-demonstration.surface_width / 3,
-            z=table.height + demonstration.look_height_above_surface,
+            z=table.height - stand_in_mesh_bottom_height(),
             reference_frame=hsrb.root,
         ),
         world.root,
@@ -373,7 +382,13 @@ def test_seen_again_the_textured_object_is_moved_instead_of_duplicated(
     """
     world = simulated_run.world
     [hsrb] = world.get_semantic_annotations_by_type(HSRB)
-    robot_T_object = Pose.from_xyz_rpy(x=0.8, y=0.1, z=0.9, reference_frame=hsrb.root)
+    [table] = simulated_run.demonstration.surfaces
+    robot_T_object = Pose.from_xyz_rpy(
+        x=0.8,
+        y=0.1,
+        z=table.height - stand_in_mesh_bottom_height(),
+        reference_frame=hsrb.root,
+    )
     monkeypatch.setattr(TexturedObject, "mesh_file", StandInMesh.SODA)
     simulated_run.demonstration.place_textured_objects_in_world(
         world=world,
@@ -386,7 +401,7 @@ def test_seen_again_the_textured_object_is_moved_instead_of_duplicated(
     )
     fantas = [
         annotation
-        for annotation in world.get_semantic_annotations_by_type(Drink)
+        for annotation in world.get_semantic_annotations_by_type(Food)
         if annotation.name.name == TexturedObject.SODA_FANTA_CAN_ZERO
     ]
     assert len(fantas) == 1
@@ -426,6 +441,150 @@ def test_held_textured_object_stays_in_the_hand(
     )
     np.testing.assert_allclose(
         world.transform(fanta.global_pose, hand).to_np(), hand_T_fanta, atol=1e-6
+    )
+
+
+def test_tilted_object_is_stood_upright_on_the_table(
+    simulated_run: SimulatedRun, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """
+    An object posed tilted and hovering above the table stands upright on it, turned
+    only about the vertical as it was seen.
+    """
+    world = simulated_run.world
+    demonstration = simulated_run.demonstration
+    [hsrb] = world.get_semantic_annotations_by_type(HSRB)
+    [table] = demonstration.surfaces
+    monkeypatch.setattr(TexturedObject, "mesh_file", StandInMesh.SODA)
+    standing_pose = demonstration.compute_standing_pose(
+        seen_object_pose=SeenObjectPose(
+            class_name=TexturedObject.SODA_FANTA_CAN_ZERO,
+            robot_T_object=Pose.from_xyz_rpy(
+                x=1.0,
+                y=0.1,
+                z=table.height + 0.12,
+                roll=0.2,
+                pitch=-0.1,
+                yaw=0.5,
+                reference_frame=hsrb.root,
+            ),
+        ),
+        textured_object=TexturedObject.SODA_FANTA_CAN_ZERO,
+    )
+    np.testing.assert_allclose(
+        standing_pose.to_np(),
+        Pose.from_xyz_rpy(
+            x=1.0,
+            y=0.1,
+            z=table.height - stand_in_mesh_bottom_height(),
+            yaw=0.5,
+            reference_frame=hsrb.root,
+        ).to_np(),
+        atol=1e-6,
+    )
+
+
+def place_on_table(
+    *,
+    simulated_run: SimulatedRun,
+    textured_object: TexturedObject,
+    height_above_table: float,
+) -> None:
+    """
+    Puts ``textured_object`` into the world of ``simulated_run`` in front of the robot,
+    its origin ``height_above_table`` above the table.
+    """
+    world = simulated_run.world
+    [hsrb] = world.get_semantic_annotations_by_type(HSRB)
+    [table] = simulated_run.demonstration.surfaces
+    simulated_run.demonstration.place_textured_objects_in_world(
+        world=world,
+        seen_object_poses=[
+            SeenObjectPose(
+                class_name=textured_object,
+                robot_T_object=Pose.from_xyz_rpy(
+                    x=1.0,
+                    z=table.height + height_above_table,
+                    reference_frame=hsrb.root,
+                ),
+            )
+        ],
+    )
+
+
+def test_object_no_longer_seen_on_the_table_is_removed(
+    simulated_run: SimulatedRun, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """
+    A textured object on the table that the robot no longer sees there is removed.
+    """
+    monkeypatch.setattr(TexturedObject, "mesh_file", StandInMesh.SODA)
+    place_on_table(
+        simulated_run=simulated_run,
+        textured_object=TexturedObject.SUGAR_DOMINO_BOX,
+        height_above_table=0.1,
+    )
+    [table] = simulated_run.demonstration.surfaces
+    simulated_run.demonstration.remove_unseen_textured_objects(
+        world=simulated_run.world, seen_object_poses=[], viewed_surface=table
+    )
+    assert not simulated_run.world.is_kinematic_structure_entity_in_world_by_name(
+        TexturedObject.SUGAR_DOMINO_BOX
+    )
+
+
+def test_object_below_the_viewed_surface_stays(
+    simulated_run: SimulatedRun, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """
+    A textured object that does not stand on the surface the robot looks at stays,
+    though the robot does not see it.
+    """
+    monkeypatch.setattr(TexturedObject, "mesh_file", StandInMesh.SODA)
+    place_on_table(
+        simulated_run=simulated_run,
+        textured_object=TexturedObject.MUSTARD_FRENCHS_BOTTLE,
+        height_above_table=-0.4,
+    )
+    [table] = simulated_run.demonstration.surfaces
+    simulated_run.demonstration.remove_unseen_textured_objects(
+        world=simulated_run.world, seen_object_poses=[], viewed_surface=table
+    )
+    assert simulated_run.world.is_kinematic_structure_entity_in_world_by_name(
+        TexturedObject.MUSTARD_FRENCHS_BOTTLE
+    )
+
+
+def test_held_object_no_longer_seen_stays_in_the_hand(
+    simulated_run: SimulatedRun, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """
+    A textured object the robot holds stays, though the robot does not see it on the
+    table.
+    """
+    world = simulated_run.world
+    [hsrb] = world.get_semantic_annotations_by_type(HSRB)
+    [arm] = hsrb.all_arms
+    monkeypatch.setattr(TexturedObject, "mesh_file", StandInMesh.SODA)
+    place_on_table(
+        simulated_run=simulated_run,
+        textured_object=TexturedObject.MAYONNAISE_REMIA_BOTTLE,
+        height_above_table=0.1,
+    )
+    mayonnaise = world.get_kinematic_structure_entity_by_name(
+        TexturedObject.MAYONNAISE_REMIA_BOTTLE
+    )
+    with world.modify_world():
+        world.remove_connection(mayonnaise.parent_connection)
+        world.add_connection(
+            FixedConnection(parent=arm.end_effector.root, child=mayonnaise)
+        )
+    [table] = simulated_run.demonstration.surfaces
+    simulated_run.demonstration.remove_unseen_textured_objects(
+        world=world, seen_object_poses=[], viewed_surface=table
+    )
+    assert world.is_kinematic_structure_entity_in_world_by_name(
+        TexturedObject.MAYONNAISE_REMIA_BOTTLE
     )
 
 
