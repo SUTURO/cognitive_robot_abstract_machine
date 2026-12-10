@@ -14,8 +14,8 @@ from krrood.exceptions import DataclassException
 @dataclass(kw_only=True)
 class LaundryBasketNotFound(DataclassException):
     """
-    RoboKudo's doing-laundry engine found no laundry basket in any attempt of a real
-    run's search.
+    RoboKudo's doing-laundry engine found no laundry basket in any attempt of a run's
+    search.
     """
 
     attempts: int
@@ -31,7 +31,7 @@ class LaundryBasketNotFound(DataclassException):
 
     def suggest_correction(self) -> str:
         return (
-            "Stand the basket ahead of the robot, check that the engine runs and has "
+            "Stand the basket in front of the washing machine, check that the engine runs and has "
             "joined the world the controller serves, and that the camera sees the "
             "basket."
         )

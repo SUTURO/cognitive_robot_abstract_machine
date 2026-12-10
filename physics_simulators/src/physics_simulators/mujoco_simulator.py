@@ -551,47 +551,135 @@ class MujocoSimulator(BaseSimulator):
                 type=SimulatorCallbackResult.ResultType.FAILURE_WITHOUT_EXECUTION,
                 info=f"No vertex of flex {flex_name} within {radius} of the centre",
             )
-        body_P_world, body_quaternion_world = numpy.zeros(3), numpy.zeros(4)
-        mujoco.mju_negPose(
-            body_P_world, body_quaternion_world, world_P_body, world_quaternion_body
-        )
         for vertex_body_id in self._mj_model.flex_vertbodyid[vertices][pinned]:
-            body_P_vertex_body, body_quaternion_vertex_body = (
-                numpy.zeros(3),
-                numpy.zeros(4),
-            )
-            mujoco.mju_mulPose(
-                body_P_vertex_body,
-                body_quaternion_vertex_body,
-                body_P_world,
-                body_quaternion_world,
-                self._mj_data.xpos[vertex_body_id],
-                self._mj_data.xquat[vertex_body_id],
-            )
-            # a weld whose torque scale is zero holds the position alone; MuJoCo reads
-            # its data as the anchor, the relative pose and the torque scale
-            self._mj_spec.add_equality(
-                type=mujoco.mjtEq.mjEQ_WELD,
-                objtype=mujoco.mjtObj.mjOBJ_BODY,
-                name1=body_name,
-                name2=self._mj_model.body(vertex_body_id).name,
-                # MuJoCo keeps a constraint stable only if it responds no faster than in
-                # two time steps
-                solref=[2 * self._mj_model.opt.timestep, 1.0],
-                data=[
-                    0.0,
-                    0.0,
-                    0.0,
-                    *body_P_vertex_body,
-                    *body_quaternion_vertex_body,
-                    0.0,
-                ],
+            # a weld whose torque scale is zero holds the position alone
+            self._add_weld(
+                body_id=body_id, held_body_id=vertex_body_id, torque_scale=0.0
             )
         self._recompile()
         return SimulatorCallbackResult(
             type=SimulatorCallbackResult.ResultType.SUCCESS_AFTER_EXECUTION_ON_MODEL,
             info=f"Pinned {pinned.size} vertices of flex {flex_name} to {body_name}",
             result=pinned,
+        )
+
+    @BaseSimulator.simulator_callback
+    def weld_bodies(
+        self, *, body_name: str, held_body_name: str
+    ) -> SimulatorCallbackResult:
+        """
+        Weld a body to another where it lies now, so that it follows that body and turns
+        with it, as if held by it.
+
+        :param body_name: The name of the body holding the other.
+        :param held_body_name: The name of the body held.
+        :return: A SimulatorCallbackResult indicating the success or failure of the
+            operation
+        """
+        body_id = mujoco.mj_name2id(
+            m=self._mj_model, type=mujoco.mjtObj.mjOBJ_BODY, name=body_name
+        )
+        held_body_id = mujoco.mj_name2id(
+            m=self._mj_model, type=mujoco.mjtObj.mjOBJ_BODY, name=held_body_name
+        )
+        if body_id == -1 or held_body_id == -1:
+            return SimulatorCallbackResult(
+                type=SimulatorCallbackResult.ResultType.FAILURE_WITHOUT_EXECUTION,
+                info=f"Body {body_name} or body {held_body_name} not found",
+            )
+        # a weld whose torque scale is one holds the orientation as firmly as the
+        # position
+        self._add_weld(body_id=body_id, held_body_id=held_body_id, torque_scale=0.0)
+        self._recompile()
+        return SimulatorCallbackResult(
+            type=SimulatorCallbackResult.ResultType.SUCCESS_AFTER_EXECUTION_ON_MODEL,
+            info=f"Welded {held_body_name} to {body_name}",
+        )
+
+    @BaseSimulator.simulator_callback
+    def release_welded_bodies(self, *, body_name: str) -> SimulatorCallbackResult:
+        """
+        Remove every weld holding a body to another, so the bodies it held move by
+        their contacts alone again.
+
+        :param body_name: The name of the body holding the others.
+        :return: A SimulatorCallbackResult indicating the success or failure of the
+            operation
+        """
+        if (
+            mujoco.mj_name2id(
+                m=self._mj_model, type=mujoco.mjtObj.mjOBJ_BODY, name=body_name
+            )
+            == -1
+        ):
+            return SimulatorCallbackResult(
+                type=SimulatorCallbackResult.ResultType.FAILURE_WITHOUT_EXECUTION,
+                info=f"Body {body_name} not found",
+            )
+        welds = [
+            equality
+            for equality in self._mj_spec.equalities
+            if equality.type == mujoco.mjtEq.mjEQ_WELD and equality.name1 == body_name
+        ]
+        if not welds:
+            return SimulatorCallbackResult(
+                type=SimulatorCallbackResult.ResultType.SUCCESS_WITHOUT_EXECUTION,
+                info=f"Nothing is welded to {body_name}",
+            )
+        for weld in welds:
+            self._mj_spec.delete(weld)
+        self._recompile()
+        return SimulatorCallbackResult(
+            type=SimulatorCallbackResult.ResultType.SUCCESS_AFTER_EXECUTION_ON_MODEL,
+            info=f"Released {len(welds)} bodies welded to {body_name}",
+        )
+
+    def _add_weld(
+        self, *, body_id: int, held_body_id: int, torque_scale: float
+    ) -> None:
+        """
+        Add to the specification a weld holding a body where it lies now relative to
+        another, taking effect once the model is compiled anew.
+
+        :param body_id: The body holding the other.
+        :param held_body_id: The body held.
+        :param torque_scale: How firmly the weld holds the orientation, relative to the
+            position.
+        """
+        body_P_world, body_quaternion_world = numpy.zeros(3), numpy.zeros(4)
+        mujoco.mju_negPose(
+            body_P_world,
+            body_quaternion_world,
+            self._mj_data.xpos[body_id],
+            self._mj_data.xquat[body_id],
+        )
+        body_P_held_body, body_quaternion_held_body = numpy.zeros(3), numpy.zeros(4)
+        mujoco.mju_mulPose(
+            body_P_held_body,
+            body_quaternion_held_body,
+            body_P_world,
+            body_quaternion_world,
+            self._mj_data.xpos[held_body_id],
+            self._mj_data.xquat[held_body_id],
+        )
+        # MuJoCo reads a weld's data as the anchor, the relative pose and the torque
+        # scale
+        self._mj_spec.add_equality(
+            type=mujoco.mjtEq.mjEQ_WELD,
+            objtype=mujoco.mjtObj.mjOBJ_BODY,
+            name1=self._mj_model.body(body_id).name,
+            name2=self._mj_model.body(held_body_id).name,
+            # MuJoCo keeps a constraint stable only if it responds no faster than in two
+            # time steps
+            solref=[2 * self._mj_model.opt.timestep, 1.0],
+            data=[
+                0.0,
+                0.0,
+                0.0,
+                *body_P_held_body,
+                *body_quaternion_held_body,
+                torque_scale,
+            ],
         )
 
     @BaseSimulator.simulator_callback

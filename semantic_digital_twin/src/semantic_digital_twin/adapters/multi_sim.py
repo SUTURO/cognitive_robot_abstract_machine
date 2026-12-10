@@ -69,6 +69,8 @@ from semantic_digital_twin.exceptions import (
     SimulationAlreadyRunningError,
     SimulationNotStartedError,
     SnapshotDoesNotFitSimulationError,
+    WeldFailedError,
+    WeldReleaseFailedError,
 )
 from krrood_spatial_math.spatial_types import (
     HomogeneousTransformationMatrix,
@@ -5310,6 +5312,44 @@ class MujocoSim(MultiSim):
                     mujoco.mjtState.mjSTATE_INTEGRATION,
                 )
                 mujoco.mj_forward(self.simulator._mj_model, self.simulator._mj_data)
+
+    def weld(self, *, body: Body, held_body: Body) -> None:
+        """
+        Weld a body to another where it lies now, so that it follows that body and turns
+        with it, as if held by it, whatever its contacts do.
+
+        :param body: The body holding the other.
+        :param held_body: The body held.
+        :raises WeldFailedError: If the simulation lacks either body.
+        """
+        names = self.synchronizer.element_names
+        body_name, held_body_name = names.of(body), names.of(held_body)
+        result = self.simulator.weld_bodies(
+            body_name=body_name, held_body_name=held_body_name
+        )
+        if (
+            result.type
+            != SimulatorCallbackResult.ResultType.SUCCESS_AFTER_EXECUTION_ON_MODEL
+        ):
+            raise WeldFailedError(
+                body_name=body_name, held_body_name=held_body_name, reason=result.info
+            )
+
+    def release_welds(self, *, body: Body) -> None:
+        """
+        Release every body welded to a body, see :meth:`weld`, so it moves by its
+        contacts alone again.
+
+        :param body: The body holding the others.
+        :raises WeldReleaseFailedError: If the simulation lacks the body.
+        """
+        body_name = self.synchronizer.element_names.of(body)
+        result = self.simulator.release_welded_bodies(body_name=body_name)
+        if result.type not in (
+            SimulatorCallbackResult.ResultType.SUCCESS_WITHOUT_EXECUTION,
+            SimulatorCallbackResult.ResultType.SUCCESS_AFTER_EXECUTION_ON_MODEL,
+        ):
+            raise WeldReleaseFailedError(body_name=body_name, reason=result.info)
 
     @property
     def _physics_state_size(self) -> int:

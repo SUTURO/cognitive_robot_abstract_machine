@@ -816,6 +816,72 @@ class TestClothSimulation:
         assert simulator._mj_model.neq == equality_count
 
 
+class TestWelding:
+    """
+    A body welded to another follows it as if held by it.
+    """
+
+    file_path = os.path.join(resources_path, "box_beside_a_hand.xml")
+
+    @pytest.fixture
+    def simulator(self) -> Iterator[MujocoSimulator]:
+        """
+        :return: A started simulator of a free box beside a hand that stays where it is.
+        """
+        sim = MujocoSimulator(_headless=True, file_path=self.file_path)
+        sim.start(simulate_in_thread=False, render_in_thread=False)
+        sim.step()
+        yield sim
+        sim.stop()
+
+    def test_a_welded_body_stays_where_it_was_welded_instead_of_falling(
+        self, *, simulator: MujocoSimulator
+    ) -> None:
+        """
+        The box keeps its position and its orientation where it was welded to the hand,
+        away from and turned against the hand, instead of falling.
+        """
+        box = simulator._mj_data.body("box")
+        start_position, start_orientation = box.xpos.copy(), box.xquat.copy()
+
+        result = simulator.callbacks["weld_bodies"](
+            body_name="hand", held_body_name="box"
+        )
+        for _ in range(250):
+            simulator.step()
+
+        assert (
+            result.type
+            is SimulatorCallbackResult.ResultType.SUCCESS_AFTER_EXECUTION_ON_MODEL
+        )
+        # a weld is soft, so the weight of the box pulls it a few millimetres
+        assert numpy.allclose(box.xpos, start_position, atol=5e-3)
+        assert abs(numpy.dot(box.xquat, start_orientation)) == pytest.approx(
+            1.0, abs=1e-4
+        )
+
+    @pytest.mark.parametrize(
+        "body_name, held_body_name",
+        [("this_body_does_not_exist", "box"), ("hand", "this_body_does_not_exist")],
+    )
+    def test_welding_fails_without_either_body(
+        self, *, simulator: MujocoSimulator, body_name: str, held_body_name: str
+    ) -> None:
+        """
+        Welding reports a failure, and welds nothing, when either body is missing.
+        """
+        equality_count = simulator._mj_model.neq
+
+        result = simulator.callbacks["weld_bodies"](
+            body_name=body_name, held_body_name=held_body_name
+        )
+
+        assert (
+            result.type is SimulatorCallbackResult.ResultType.FAILURE_WITHOUT_EXECUTION
+        )
+        assert simulator._mj_model.neq == equality_count
+
+
 class TestOffscreenRenderingAvailability:
     """
     Whether offscreen rendering can be attempted depends on the process's OpenGL setup.

@@ -48,10 +48,12 @@ from coraplex.robot_plans.actions.core.pick_up import (
 from coraplex.robot_plans.actions.core.robot_body import (
     MoveFingersToWidthAction,
     ParkArmsAction,
+    SetGripperAction,
 )
 from coraplex.robot_plans.mixins import ReattachesBranches
 from cramph.composites import Sequence, StatementNode
-from cramph.node import StatechartNode
+from cramph.data_types import ObservationStateValue
+from cramph.node import StatechartNode, SucceedsOnObservingTrue
 from krrood.patterns.called_positionally import called_positionally
 from giskardpy.motion_statechart.tasks.drive_tasks import HolonomicBaseGoal
 from giskardpy.motion_statechart.monitors.overwrite_state_monitors import SetOdometry
@@ -65,6 +67,7 @@ from krrood.entity_query_language.core.variable import (
 from krrood.entity_query_language.factories import a, variable
 from krrood.entity_query_language.query.match import Match
 from krrood.patterns.subclass_safe_generic import SubClassSafeGeneric
+from semantic_digital_twin.datastructures.definitions import GripperState
 from semantic_digital_twin.reasoning.predicates import InsideOf
 from semantic_digital_twin.grasping.grasp_candidates import GraspCandidate
 from semantic_digital_twin.semantic_annotations.mixins import IsGraspable
@@ -80,7 +83,9 @@ from coraplex.plans.context_extensions import RobotAccess
 from cramph.context import StatechartContext
 
 if TYPE_CHECKING:
+    from semantic_digital_twin.adapters.multi_sim import MujocoSim
     from semantic_digital_twin.world import World
+    from semantic_digital_twin.world_description.world_entity import Body
 
 
 # %% perceiving before a grasp
@@ -588,3 +593,136 @@ class LetContactCarryTheBodies(ConfigurationTransformation[ReattachesBranches]):
 
     def apply(self, plan_node: ReattachesBranches) -> None:
         plan_node.reattaches_in_world_model = False
+
+
+# %% holding what a gripper took hold of in physics
+
+
+@dataclass(eq=False, repr=False, kw_only=True)
+class SimulationWeld(SucceedsOnObservingTrue, StatechartNode):
+    """
+    Statechart node that welds a body to another in a running physics simulation where
+    it lies now, so that the body follows the other whatever its contacts do.
+    """
+
+    simulation: MujocoSim
+    """
+    The running simulation the bodies are welded in.
+    """
+
+    body: Body
+    """
+    The body holding the other.
+    """
+
+    held_body: Body
+    """
+    The body held.
+    """
+
+    def on_tick(self) -> ObservationStateValue:
+        """
+        :meth:`StatechartNode.on_tick`, welding the bodies and observing true.
+        """
+        self.simulation.weld(body=self.body, held_body=self.held_body)
+        return ObservationStateValue.TRUE
+
+
+@dataclass(kw_only=True)
+class WeldWhatTheGripperTakes(SequentialInsertion[GraspingAction]):
+    """
+    Welds what a gripper closed on to its tool frame in a running physics simulation.
+
+    The weld comes right after the gripper closed, so the object is held whether or not
+    friction holds it; an object without collision geometry, which the simulation leaves
+    out, is not welded.
+    """
+
+    simulation: MujocoSim
+    """
+    The running simulation the plan is performed in.
+    """
+
+    @property
+    def position(self) -> InsertionPosition:
+        return InsertionPosition.AFTER
+
+    @called_positionally
+    def is_applicable(self, plan_node: GraspingAction) -> bool:
+        return plan_node.grasp_candidate.graspable.root.has_collision()
+
+    @called_positionally
+    def anchor(self, plan_node: GraspingAction) -> StatechartNode:
+        return plan_node
+
+    @called_positionally
+    def nodes_to_insert(self, plan_node: GraspingAction) -> list[StatechartNode]:
+        return [
+            SimulationWeld(
+                simulation=self.simulation,
+                body=plan_node.arm.end_effector.tool_frame,
+                held_body=plan_node.grasp_candidate.graspable.root,
+            )
+        ]
+
+
+@dataclass(eq=False, repr=False, kw_only=True)
+class SimulationWeldRelease(SucceedsOnObservingTrue, StatechartNode):
+    """
+    Statechart node that releases every body welded to a body in a running physics
+    simulation, see :class:`SimulationWeld`, so what it held falls by its contacts
+    alone.
+    """
+
+    simulation: MujocoSim
+    """
+    The running simulation the bodies are released in.
+    """
+
+    body: Body
+    """
+    The body letting go of what is welded to it.
+    """
+
+    def on_tick(self) -> ObservationStateValue:
+        """
+        :meth:`StatechartNode.on_tick`, releasing the welds and observing true.
+        """
+        self.simulation.release_welds(body=self.body)
+        return ObservationStateValue.TRUE
+
+
+@dataclass(kw_only=True)
+class ReleaseWhatTheGripperLetsGo(SequentialInsertion[SetGripperAction]):
+    """
+    Releases whatever :class:`WeldWhatTheGripperTakes` welded to a gripper's tool frame
+    right after the gripper opened, so what it held falls once the fingers let go.
+    """
+
+    simulation: MujocoSim
+    """
+    The running simulation the plan is performed in.
+    """
+
+    @property
+    def position(self) -> InsertionPosition:
+        return InsertionPosition.AFTER
+
+    @called_positionally
+    def is_applicable(self, plan_node: SetGripperAction) -> bool:
+        return (
+            plan_node.gripper_configuration.joint_state.state_type == GripperState.OPEN
+        )
+
+    @called_positionally
+    def anchor(self, plan_node: SetGripperAction) -> StatechartNode:
+        return plan_node
+
+    @called_positionally
+    def nodes_to_insert(self, plan_node: SetGripperAction) -> list[StatechartNode]:
+        return [
+            SimulationWeldRelease(
+                simulation=self.simulation,
+                body=plan_node.gripper_configuration.end_effector.tool_frame,
+            )
+        ]

@@ -58,6 +58,10 @@ from coraplex.robot_plans.plan_transformations import (
     OpenDrawerBeforePickUp,
     ParkArmsAroundPickAndPlaceSteps,
     ParkArmsBeforeFirstAction,
+    ReleaseWhatTheGripperLetsGo,
+    SimulationWeld,
+    SimulationWeldRelease,
+    WeldWhatTheGripperTakes,
 )
 from cramph.composites import (
     Parallel,
@@ -1821,3 +1825,116 @@ def test_an_object_without_collision_is_still_held_by_shutting_the_gripper(
 
     assert width_actions_of(plan) == []
     assert len(shutting_goals_of(plan)) == 1
+
+
+# %% welding what the gripper took hold of
+
+
+@dataclass(kw_only=True)
+class WeldRecordingSimulation:
+    """
+    A running simulation that records the welds it is asked for.
+    """
+
+    welds: list[tuple[Body, Body]] = field(default_factory=list)
+    """
+    The body holding and the body held of each weld, in order.
+    """
+
+    def weld(self, *, body: Body, held_body: Body) -> None:
+        """
+        Record the weld.
+        """
+        self.welds.append((body, held_body))
+
+    released_bodies: list[Body] = field(default_factory=list)
+    """
+    The bodies whose welds it was asked to release, in order.
+    """
+
+    def release_welds(self, *, body: Body) -> None:
+        """
+        Record the release.
+        """
+        self.released_bodies.append(body)
+
+
+def test_the_gripper_welds_what_it_closed_on_right_after_closing(
+    pr2_apartment_context,
+):
+    """
+    Right after the grasp, the object is welded to the tool frame of the arm that took
+    hold of it.
+    """
+    world, view, extensions = pr2_apartment_context
+    milk = world.get_semantic_annotations_by_type(Milk)[0]
+    simulation = WeldRecordingSimulation()
+
+    plan = rewritten(
+        pick_up_action(milk, view.right_arm),
+        extensions,
+        [WeldWhatTheGripperTakes(simulation=simulation)],
+    )
+
+    steps = steps_of(plan)
+    [grasp_index] = [
+        index for index, step in enumerate(steps) if isinstance(step, GraspingAction)
+    ]
+    weld = steps[grasp_index + 1]
+    assert isinstance(weld, SimulationWeld)
+    weld.on_tick()
+    assert simulation.welds == [(view.right_arm.end_effector.tool_frame, milk.root)]
+
+
+def test_the_gripper_releases_what_is_welded_to_it_right_after_opening_only(
+    pr2_apartment_context,
+):
+    """
+    Right after the gripper opens, the welds on its tool frame are released; closing it
+    releases nothing.
+    """
+    world, view, extensions = pr2_apartment_context
+    end_effector = view.right_arm.end_effector
+    opening, closing = [
+        SetGripperAction(
+            gripper_configuration=end_effector.default_configuration(state)
+        )
+        for state in (GripperState.OPEN, GripperState.CLOSE)
+    ]
+    simulation = WeldRecordingSimulation()
+
+    plan = rewritten(
+        Sequence(nodes=[opening, closing]),
+        extensions,
+        [ReleaseWhatTheGripperLetsGo(simulation=simulation)],
+    )
+
+    [opened, release, closed] = steps_of(plan)
+    assert (opened, closed) == (opening, closing)
+    assert isinstance(release, SimulationWeldRelease)
+    release.on_tick()
+    assert simulation.released_bodies == [end_effector.tool_frame]
+
+
+def test_an_object_the_simulation_leaves_out_is_not_welded(pr2_apartment_context):
+    """
+    A body without collision geometry is not part of the simulation, so a grasp on it
+    welds nothing.
+    """
+    world, view, extensions = pr2_apartment_context
+    with world.modify_world():
+        body = Body(name=PrefixedName("shapeless_laundry"))
+        world.add_connection(FixedConnection(parent=world.root, child=body))
+        laundry = Cloth(root=body)
+        world.add_semantic_annotation(laundry)
+
+    plan = rewritten(
+        GraspingAction(
+            grasp_candidate=GraspCandidate.from_body_origin(graspable=laundry),
+            arm=view.right_arm,
+        ),
+        extensions,
+        [WeldWhatTheGripperTakes(simulation=WeldRecordingSimulation())],
+    )
+
+    assert not any(isinstance(step, SimulationWeld) for step in steps_of(plan))
