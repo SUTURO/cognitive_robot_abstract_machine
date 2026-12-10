@@ -99,7 +99,7 @@ class NavigateAction(DrivesBase, GoalAction, HasPlanarGoalPoseParameter):
         return self.base_goal_type.moving_base_of(
             robot=self.robot,
             goal_pose=self.robot.mobile_base.pose_facing(heading=self.planar_goal_pose),
-            threshold=self.threshold,
+            threshold=0.1,
         )
 
 
@@ -489,12 +489,12 @@ class LocalizeAction(DrivesBase, SequentialAction):
     surroundings from more than one heading.
     """
 
-    turning_angle: float = 0.5
+    turning_angle: float = 0.3
     """
     How far the base turns to each side of the heading it starts from, in radians.
     """
 
-    sweep_count: int = 2
+    sweep_count: int = 1
     """
     How often the base sweeps from its left to its right.
     """
