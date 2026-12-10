@@ -42,6 +42,12 @@ class AnalysisEngineModule(StrEnum):
     Answers the queries of the General Purpose Service Robot task.
     """
 
+    DOING_LAUNDRY = "doing_laundry"
+    """
+    Finds laundry baskets, where to take hold of the laundry in them and the keypoints of
+    T-shirts, recording them in the world it shares.
+    """
+
 
 # %% The process
 
