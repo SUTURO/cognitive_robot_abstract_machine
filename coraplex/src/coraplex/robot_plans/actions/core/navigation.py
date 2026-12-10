@@ -99,7 +99,7 @@ class NavigateAction(DrivesBase, GoalAction, HasPlanarGoalPoseParameter):
         return self.base_goal_type.moving_base_of(
             robot=self.robot,
             goal_pose=self.robot.mobile_base.pose_facing(heading=self.planar_goal_pose),
-            threshold=0.1,
+            threshold=self.threshold,
         )
 
 
@@ -487,6 +487,12 @@ class LocalizeAction(DrivesBase, SequentialAction):
     :attr:`sweep_count` times, then turns it back to the heading it started from, so a
     localization matching range scans against a map, such as AMCL, sees the
     surroundings from more than one heading.
+    """
+
+    threshold: float = 0.1
+    """
+    How far the base may be from the pose each turn ends at, in meters and in radians,
+    to count as arrived.
     """
 
     turning_angle: float = 0.3
