@@ -180,14 +180,21 @@ class PumasNavigation(SucceedsOnObservingTrue, MotionStatechartNode):
 
     def on_tick(self) -> ObservationStateValue | None:
         """
-        Publish the goal of Pumas as soon as Pumas listens; the observation of
+        Publish the goal of Pumas as soon as Pumas listens, unless the base already
+        stands within :attr:`position_threshold` of it; the observation of
         :meth:`build_artifacts` decides whether the base arrived.
 
         :raises NavigationGoalNotHeard: If Pumas does not listen within
             :attr:`timeout`.
         :raises NavigationTimedOut: If the base does not arrive within :attr:`timeout`.
         """
-        if not self.goal_sent and self.goal_publisher.get_subscription_count() > 0:
+        # A goal sent while the base already counts as arrived would outrun the stop
+        # this node sends when it ends, and Pumas would drive on unstopped.
+        if (
+            not self.goal_sent
+            and self.base_distance_to_goal() > self.position_threshold
+            and self.goal_publisher.get_subscription_count() > 0
+        ):
             self.goal_publisher.publish(self.create_goal_message())
             self.goal_sent = True
         self.ticks_since_start += 1
@@ -230,6 +237,20 @@ class PumasNavigation(SucceedsOnObservingTrue, MotionStatechartNode):
         """
         return self.world.transform(
             target_frame=self.world.root, spatial_object=self.goal_position
+        )
+
+    def base_distance_to_goal(self) -> float:
+        """
+        :return: How far the base stands from :attr:`goal_position` on the floor now,
+            in meters.
+        """
+        map_P_goal = self.goal_position_in_map_frame()
+        map_T_base = self.world.compute_forward_kinematics(
+            self.world.root, self.drive.child
+        )
+        return math.hypot(
+            float(map_P_goal.x) - float(map_T_base.x),
+            float(map_P_goal.y) - float(map_T_base.y),
         )
 
     def goal_facing_travel_direction(self) -> Pose:
