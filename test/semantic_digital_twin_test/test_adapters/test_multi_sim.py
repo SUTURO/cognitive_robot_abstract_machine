@@ -1,3 +1,9 @@
+"""
+Tests for building simulations of a world with MultiSim and running them.
+"""
+
+from __future__ import annotations
+
 import logging
 import os
 from datetime import timedelta
@@ -1939,3 +1945,103 @@ def test_a_stepped_simulation_advances_exactly_the_requested_time(falling_box_wo
 
     fallen = 0.5 * 9.81 * duration.total_seconds() ** 2
     assert height == pytest.approx(1.0 - fallen, abs=0.01)
+
+
+# %% bodies added while the simulation runs
+
+
+def _add_free_body(*, world: World, name: str, parent: Body, collides: bool) -> Body:
+    """
+    :return: A body with a box hanging freely off ``parent`` half a metre above it,
+        colliding as the box only if ``collides``.
+    """
+    body = Body(name=PrefixedName(name))
+    geometry = ShapeCollection(
+        [
+            Box(
+                origin=HomogeneousTransformationMatrix(reference_frame=body),
+                scale=Scale(0.1, 0.1, 0.1),
+            )
+        ],
+        reference_frame=body,
+    )
+    body.visual = geometry
+    if collides:
+        body.collision = geometry
+    with world.modify_world():
+        world.add_connection(
+            Connection6DoF.create_with_dofs(
+                world=world,
+                parent=parent,
+                child=body,
+                parent_T_connection_expression=HomogeneousTransformationMatrix.from_xyz_rpy(
+                    z=0.5, reference_frame=parent
+                ),
+            )
+        )
+    return body
+
+
+def _is_body_in_simulation(multi_sim: MujocoSim, body: Body) -> bool:
+    """
+    :return: Whether the compiled MuJoCo model holds ``body``.
+    """
+    synchronizer = multi_sim.synchronizer
+    return (
+        mujoco.mj_name2id(
+            multi_sim.simulator._mj_model,
+            mujoco.mjtObj.mjOBJ_BODY,
+            synchronizer.element_names.of(body),
+        )
+        != -1
+    )
+
+
+def test_a_body_that_collides_with_nothing_is_left_out_of_a_running_simulation(
+    falling_box_world,
+):
+    """
+    A body added while the simulation runs that has no collision geometry, such as one
+    perception believes in, is left out of the physics, together with what hangs off it,
+    and keeps the pose the world gives it.
+    """
+    multi_sim = MujocoSim(world=falling_box_world, headless=headless)
+    multi_sim.start_stepped_simulation()
+    try:
+        belief = _add_free_body(
+            world=falling_box_world,
+            name="belief",
+            parent=falling_box_world.root,
+            collides=False,
+        )
+        held_by_belief = _add_free_body(
+            world=falling_box_world, name="held", parent=belief, collides=True
+        )
+        multi_sim.step_simulation(timedelta(milliseconds=500))
+
+        assert not _is_body_in_simulation(multi_sim, belief)
+        assert not _is_body_in_simulation(multi_sim, held_by_belief)
+        assert float(belief.global_pose.z) == pytest.approx(0.5)
+    finally:
+        stop_multisim_if_running(multi_sim)
+
+
+def test_a_body_that_collides_is_added_to_a_running_simulation(falling_box_world):
+    """
+    A body with collision geometry added while the simulation runs takes part in the
+    physics.
+    """
+    multi_sim = MujocoSim(world=falling_box_world, headless=headless)
+    multi_sim.start_stepped_simulation()
+    try:
+        body = _add_free_body(
+            world=falling_box_world,
+            name="added",
+            parent=falling_box_world.root,
+            collides=True,
+        )
+        multi_sim.step_simulation(timedelta(milliseconds=100))
+
+        assert _is_body_in_simulation(multi_sim, body)
+    finally:
+        stop_multisim_if_running(multi_sim)

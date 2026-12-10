@@ -4,6 +4,8 @@ BTests for :meth:`semantic_digital_twin.adapters.multi_sim.MujocoCamera.mount`.
 
 from __future__ import annotations
 
+from copy import deepcopy
+
 from dataclasses import dataclass
 from datetime import timedelta
 
@@ -13,6 +15,10 @@ from typing_extensions import Iterator
 
 from krrood_spatial_math.spatial_types import HomogeneousTransformationMatrix
 from semantic_digital_twin.adapters.multi_sim import MujocoCamera, MujocoSim
+from semantic_digital_twin.adapters.ros.messages import WorldModelSnapshot
+from semantic_digital_twin.adapters.world_entity_kwargs_tracker import (
+    WorldEntityWithIDKwargsTracker,
+)
 from semantic_digital_twin.datastructures.camera_model import (
     FieldOfViewCameraModel,
     PinholeCameraModel,
@@ -135,6 +141,62 @@ def test_mounted_camera_is_named_after_the_optical_frame(
     mujoco_camera = MujocoCamera.mount(camera=camera)
 
     assert mujoco_camera.name == camera.root.name.name
+
+
+# %% sharing a world holding a mounted camera
+
+
+@pytest.mark.parametrize("camera_resolution", [CameraResolution(width=160, height=120)])
+def test_a_world_holding_a_mounted_camera_is_copied_with_the_camera_on_its_body(
+    camera_facing_a_box: CameraFacingABox,
+) -> None:
+    """
+    Another process can take in a world whose camera was mounted, and the copied camera
+    is mounted on the copy of its optical frame.
+    """
+    camera = camera_facing_a_box.camera
+    MujocoCamera.mount(camera=camera)
+    world = camera.root._world
+    model_manager = world.get_world_model_manager()
+    snapshot = WorldModelSnapshot(
+        modifications=list(model_manager.model_modification_blocks),
+        ids=list(world.state.keys()),
+        states=list(world.state.positions),
+        stream_positions=[],
+    )
+
+    copy = World()
+    WorldModelSnapshot.apply_to_json_snapshot_to_world(
+        copy,
+        snapshot.to_json(),
+        **WorldEntityWithIDKwargsTracker.from_world(copy).create_kwargs(),
+    )
+
+    copied_optical_frame = copy.get_kinematic_structure_entity_by_id(camera.root.id)
+    [copied_camera] = copied_optical_frame.get_simulator_properties_of_type(
+        property_type=MujocoCamera
+    )
+    assert copied_camera.body is copied_optical_frame
+
+
+@pytest.mark.parametrize("camera_resolution", [CameraResolution(width=160, height=120)])
+def test_a_deep_copy_of_a_world_holding_a_mounted_camera_has_the_camera_on_its_body(
+    camera_facing_a_box: CameraFacingABox,
+) -> None:
+    """
+    A deep copy of a world, such as a plan takes to try a motion in, carries the mounted
+    camera on the copy of its optical frame.
+    """
+    camera = camera_facing_a_box.camera
+    MujocoCamera.mount(camera=camera)
+
+    copy = deepcopy(camera.root._world)
+
+    copied_optical_frame = copy.get_kinematic_structure_entity_by_id(camera.root.id)
+    [copied_camera] = copied_optical_frame.get_simulator_properties_of_type(
+        property_type=MujocoCamera
+    )
+    assert copied_camera.body is copied_optical_frame
 
 
 # %% what the mounted camera renders
