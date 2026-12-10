@@ -179,6 +179,13 @@ class HSRBGripper(
     """
 
     @classproperty
+    def maximum_opening_width(cls) -> float:
+        """
+        The widest the hand opens, between its fingertips, in metres.
+        """
+        return 0.137
+
+    @classproperty
     def squeeze(cls) -> float:
         """
         Half the hand's widest opening of 13.7 cm, so the fingers are sent shut: the
