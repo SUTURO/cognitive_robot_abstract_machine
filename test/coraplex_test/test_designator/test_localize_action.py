@@ -71,6 +71,10 @@ class BaseMotionRecorder(NoPacing):
 def test_turns_sweep_from_left_to_right_and_back_to_the_start(
     sweep_count: int, expected_turns: list[float]
 ) -> None:
+    """
+    Every sweep goes from the left side to the right one, and the last turn ends at the
+    heading the first one started from.
+    """
     action = LocalizeAction(turning_angle=0.3, sweep_count=sweep_count)
 
     assert action.turns == pytest.approx(expected_turns)
@@ -123,6 +127,9 @@ def test_the_base_turns_to_both_sides_on_the_spot_and_back(
 def test_a_turning_angle_out_of_range_is_rejected(
     hsr_apartment_context, turning_angle: float
 ) -> None:
+    """
+    The base has to turn to each side by more than nothing and less than a quarter turn.
+    """
     _, _, extensions = hsr_apartment_context
 
     with pytest.raises(TurningAngleOutOfRange):
@@ -133,6 +140,9 @@ def test_a_turning_angle_out_of_range_is_rejected(
 def test_a_sweep_count_below_one_is_rejected(
     hsr_apartment_context, sweep_count: int
 ) -> None:
+    """
+    A localization that never sweeps the base is refused.
+    """
     _, _, extensions = hsr_apartment_context
 
     with pytest.raises(SweepCountNotPositive):
