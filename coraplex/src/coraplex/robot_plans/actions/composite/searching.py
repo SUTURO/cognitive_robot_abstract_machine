@@ -294,6 +294,11 @@ class SearchSurfaceAction(SequentialAction, HasCameraParameter):
     be detected, in meters.
     """
 
+    detection_room: Room | None = None
+    """
+    The room the object has to be detected in, None to accept it wherever it is seen.
+    """
+
     obstacle_clearance: float = PathPlanningNavigateAction.obstacle_clearance
     """
     How much further than its radius the base keeps away from obstacles, in meters.
@@ -377,6 +382,7 @@ class SearchSurfaceAction(SequentialAction, HasCameraParameter):
                     technique=DetectionTechnique.TYPES,
                     object_sem_annotation=self.object_type,
                     detection_box=detection_box,
+                    detection_room=self.detection_room,
                     camera=camera,
                     accept_first_if_multiple=True,
                     trust_detected_orientation=False,
@@ -493,6 +499,12 @@ class SearchRoomAction(SequentialAction, HasCameraParameter):
     The room searched.
     """
 
+    detects_only_in_room: bool = False
+    """
+    Whether only an object detected in :attr:`room` counts, rather than one seen
+    wherever it is, such as through a door in another room.
+    """
+
     obstacle_clearance: float = PathPlanningNavigateAction.obstacle_clearance
     """
     How much further than its radius the base keeps away from obstacles on its way to
@@ -537,11 +549,13 @@ class SearchRoomAction(SequentialAction, HasCameraParameter):
 
     def create_steps(self) -> list[StatechartNode]:
         surfaces = self._open_surfaces()
+        detection_room = self.room if self.detects_only_in_room else None
         self.search_of_surface = {
             surface: SearchSurfaceAction(
                 object_type=self.object_type,
                 surface=surface,
                 floors=[self.room.floor],
+                detection_room=detection_room,
                 camera=self.camera,
                 obstacle_clearance=self.obstacle_clearance,
             )
@@ -552,6 +566,7 @@ class SearchRoomAction(SequentialAction, HasCameraParameter):
                 object_type=self.object_type,
                 surface=surface,
                 floors=[self.room.floor],
+                detection_room=detection_room,
                 camera=self.camera,
                 obstacle_clearance=self.obstacle_clearance,
                 earlier_action=self.search_of_surface[surface],
