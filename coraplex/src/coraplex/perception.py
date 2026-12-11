@@ -25,6 +25,7 @@ from rosidl_runtime_py.utilities import get_message
 from semantic_digital_twin.adapters.world_entity_kwargs_tracker import (
     WorldEntityWithIDKwargsTracker,
 )
+from semantic_digital_twin.reasoning.predicates import OverFloorPlan
 from semantic_digital_twin.reasoning.robot_predicates import VisibleTo
 from semantic_digital_twin.robots.robot_parts import AbstractRobot
 from semantic_digital_twin.semantic_annotations.mixins import (
@@ -44,6 +45,7 @@ from semantic_digital_twin.world_description.geometry import (
 from semantic_digital_twin.semantic_annotations.semantic_annotations import (
     Chair,
     Human,
+    Room,
 )
 from semantic_digital_twin.specifications.kinematic_structure_entities import (
     BodySpecification,
@@ -98,6 +100,9 @@ class PerceptionQueryField(StrEnum):
     CAMERA_ID = "camera_id"
     """The identity of the camera used for visibility."""
 
+    ROOM_ID = "room_id"
+    """The identity of the room the detected objects have to be in."""
+
 
 class RoboKudoMessageType(StrEnum):
     """ROS interface names of the RoboKudo query action."""
@@ -148,6 +153,12 @@ class PerceptionQuery(SubclassJSONSerializer):
     The camera used for visibility, or the robot's default camera if None.
     """
 
+    room: Room | None = field(default=None, kw_only=True)
+    """
+    The room whose floor plan a detected object has to stand over, None to accept it
+    wherever it is seen.
+    """
+
     def from_world(self) -> list[Body]:
         """
         Answer this query from the world model alone.
@@ -181,7 +192,8 @@ class PerceptionQuery(SubclassJSONSerializer):
     def to_json(self, **kwargs) -> dict[str, Any]:
         """
         Extend :meth:`~krrood.adapters.json_serializer.SubclassJSONSerializer.to_json`
-        with the query's fields; the robot and the camera are stored by identity.
+        with the query's fields; the robot, the camera and the room are stored by
+        identity.
         """
         result = super().to_json(**kwargs)
         result[PerceptionQueryField.SEMANTIC_ANNOTATION] = to_json(
@@ -194,16 +206,19 @@ class PerceptionQuery(SubclassJSONSerializer):
         )
         if self.camera is not None:
             result[PerceptionQueryField.CAMERA_ID] = to_json(self.camera.id, **kwargs)
+        if self.room is not None:
+            result[PerceptionQueryField.ROOM_ID] = to_json(self.room.id, **kwargs)
         return result
 
     @classmethod
     def _from_json(cls, *, data: dict[str, Any], **kwargs) -> Self:
         """
-        Rebuild a query written by :meth:`to_json`, with the robot and the camera of
-        the receiving world.
+        Rebuild a query written by :meth:`to_json`, with the robot, the camera and the
+        room of the receiving world.
         """
         tracker = WorldEntityWithIDKwargsTracker.from_kwargs(from_json_kwargs=kwargs)
         camera_id = data.get(PerceptionQueryField.CAMERA_ID)
+        room_id = data.get(PerceptionQueryField.ROOM_ID)
         return cls(
             semantic_annotation=from_json(
                 data[PerceptionQueryField.SEMANTIC_ANNOTATION], **kwargs
@@ -215,6 +230,7 @@ class PerceptionQuery(SubclassJSONSerializer):
                 PerceptionQueryField.TRUST_DETECTED_ORIENTATION, True
             ),
             camera=None if camera_id is None else tracker.get(key=from_json(camera_id)),
+            room=None if room_id is None else tracker.get(key=from_json(room_id)),
         )
 
 
@@ -470,11 +486,17 @@ class PerceptionInterface(ABC):
             taking the first one. When False, several candidates raise
             :class:`~coraplex.exceptions.UnidentifiedDetections` instead of being chosen
             between.
-        :return: The object this source saw, None when it saw nothing.
+        :return: The object this source saw, in the query's room if it names one, None
+            when it saw nothing there.
         :raises UnidentifiedDetections: If several candidates were seen and none of them
             may be picked.
         """
-        detections = self.look_for(query)
+        detections = [
+            detection
+            for detection in self.look_for(query)
+            if query.room is None
+            or OverFloorPlan(pose=detection.pose, floor=query.room.floor.root)()
+        ]
         if not detections:
             return None
         if len(detections) > 1 and not accept_first_if_multiple:
