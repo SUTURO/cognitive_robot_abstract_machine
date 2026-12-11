@@ -47,6 +47,7 @@ from coraplex.robot_plans.actions.core.pick_up import (
 )
 from coraplex.robot_plans.actions.core.robot_body import (
     MoveFingersToWidthAction,
+    MoveTorsoAction,
     ParkArmsAction,
 )
 from coraplex.robot_plans.mixins import ReattachesBranches
@@ -407,6 +408,59 @@ class GetReadyToDriveToPickUp(PlanTransformation[MoveAndPickUpAction]):
     def apply(self, plan_node: MoveAndPickUpAction) -> None:
         plan_node.insert_before(
             reference=plan_node.navigate, node=GetReadyToDriveAction()
+        )
+
+
+# %% lifting the hand above the surface before picking something up
+
+
+@dataclass(kw_only=True)
+class LiftHandAboveSupportBeforePickUp(PlanTransformation[MoveAndPickUpAction]):
+    """
+    Lets a move-and-pick-up raise the torso once the robot stands and faces the object,
+    to the lowest state that holds the hand above the bottom of the object, so that the
+    reach does not start below the edge of the surface the object stands on.
+    """
+
+    hand_clearance: float = 0.05
+    """
+    How far the lowest point of the hand is to be above the bottom of the object, in
+    meters.
+    """
+
+    @called_positionally
+    def is_applicable(self, plan_node: MoveAndPickUpAction) -> bool:
+        return True
+
+    @called_positionally
+    def apply(self, plan_node: MoveAndPickUpAction) -> None:
+        pick_up = plan_node.pick_up
+        end_effector = pick_up.arm.end_effector
+        world_root = end_effector._world.root
+        hand_bottom = (
+            end_effector.as_bounding_box_collection_in_frame(world_root)
+            .bounding_box()
+            .min_z
+        )
+        object_bottom = (
+            pick_up.grasp_candidate.graspable.root.collision.as_bounding_box_collection_in_frame(
+                world_root
+            )
+            .bounding_box()
+            .min_z
+        )
+        tool_frame_above_hand_bottom = (
+            float(end_effector.tool_frame.global_pose.z) - hand_bottom
+        )
+        plan_node.insert_before(
+            reference=pick_up,
+            node=MoveTorsoAction.from_body_height(
+                robot=plan_node.robot,
+                body=end_effector.tool_frame,
+                height=object_bottom
+                + self.hand_clearance
+                + tool_frame_above_hand_bottom,
+            ),
         )
 
 

@@ -345,7 +345,7 @@ class RobotDemonstration(ABC):
         :return: A world holding the scene and no robot.
         """
         scene = self.scene_specification().create_world()
-        self.populate_scene(scene)
+        self.populate_scene(world=scene)
         if not self.scene_joints_movable:
             self.replace_joints_with_fixed_connections(scene)
         # Without this the first drive over a floor adds its surface to the world. The
@@ -405,7 +405,7 @@ class RobotDemonstration(ABC):
         world = join_shared_world(
             self.ros_session.node, timeout_seconds=WORLD_FETCH_TIMEOUT_SECONDS
         )
-        if not self.is_scene_populated(world):
+        if not self.is_scene_populated(world=world):
             scene = self.build_scene()
             world.merge_world(
                 scene,
@@ -461,7 +461,7 @@ class RobotDemonstration(ABC):
             return
         if self.simulated_perception is not None:
             self.simulated_perception.mount_cameras(world=world)
-        self.simulation = self.build_simulation(world)
+        self.simulation = self.build_simulation(world=world)
         self.simulation.start_stepped_simulation()
         self.simulation.step_simulation(self.settling_duration)
         if self.simulated_perception is not None:
@@ -482,7 +482,7 @@ class RobotDemonstration(ABC):
             executor_type = partial(executor_type, simulation=self.simulation)
         executor = executor_type(
             context=StatechartContext.with_extensions(
-                world=world, extensions=self.build_context_extensions(world)
+                world=world, extensions=self.build_context_extensions(world=world)
             ),
             ros_node=self.ros_node,
             collision_avoidance=self.collision_avoidance,
@@ -513,7 +513,7 @@ class RobotDemonstration(ABC):
             world = self.acquire_world()
             self.start_simulation(world)
             for _ in range(self.repetitions):
-                self.perform_plan(world)
+                self.perform_plan(world=world)
         finally:
             self.tear_down()
         return world
@@ -525,7 +525,9 @@ class RobotDemonstration(ABC):
 
         :param world: The world the plan is performed in.
         """
-        self.execute_statechart(world, self.build_statechart)
+        self.execute_statechart(
+            world, lambda context: self.build_statechart(context=context)
+        )
 
     def execute_statechart(
         self,
