@@ -20,7 +20,6 @@ from coraplex.robot_plans.actions.core.navigation import NavigateAction
 from cramph.context import StatechartContext
 from cramph.statechart import Statechart
 from demo import IslandCornerDemonstration, main
-from krrood.patterns.called_positionally import called_positionally
 from krrood_spatial_math.spatial_types import Pose2D
 from semantic_digital_twin.world import World
 
@@ -40,18 +39,20 @@ class MapPointDemonstration(IslandCornerDemonstration):
     Where the base drives to, in the map frame of ``apartment_master1``, facing north.
     """
 
-    @called_positionally
-    def is_scene_populated(self, world: World) -> bool:
+    def is_scene_populated(self, *, world: World) -> bool:
         """
-        Always true, so the kitchen is never merged into the fetched world: the goal is
-        given in the map frame, and Pumas avoids obstacles on its own laser map.
+        Differs from :meth:`~demo.IslandCornerDemonstration.is_scene_populated` in
+        always returning True, so the kitchen is never merged into the fetched world:
+
+        the goal is given in the map frame, and Pumas avoids obstacles on its own laser
+        map.
         """
         return True
 
-    @called_positionally
-    def build_statechart(self, context: StatechartContext) -> Statechart:
+    def build_statechart(self, *, context: StatechartContext) -> Statechart:
         """
-        Drive to :attr:`map_goal`, given in the root of the fetched world, which is the
+        Differs from :meth:`~demo.IslandCornerDemonstration.build_statechart` in driving
+        only to :attr:`map_goal`, given in the root of the fetched world, which is the
         map frame.
         """
         statechart = Statechart(context=context)
