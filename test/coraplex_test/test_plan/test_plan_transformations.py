@@ -71,6 +71,9 @@ from giskardpy.motion_statechart.tasks.cartesian_tasks import (
     CartesianPose,
     CartesianPositionStraight,
 )
+from giskardpy.motion_statechart.ros2_nodes.hsr_gripper import (
+    HSRBGripperTrajectoryTask,
+)
 from giskardpy.motion_statechart.tasks.gripper import MoveFingers, MoveGripper
 from giskardpy.motion_statechart.tasks.joint_tasks import JointPositionList
 from krrood.entity_query_language.backends import EntityQueryLanguageGenerativeBackend
@@ -79,7 +82,7 @@ from krrood.entity_query_language.query.match import Match
 from krrood.exceptions import UnboundGenericParameter
 from semantic_digital_twin.datastructures.definitions import GripperState, TorsoState
 from semantic_digital_twin.grasping.grasp_candidates import GraspCandidate
-from semantic_digital_twin.robots.hsrb import HSRBGripper
+from semantic_digital_twin.robots.hsrb import HSRBGripper, HSRBJoint
 from semantic_digital_twin.robots.robot_parts import Arm, EndEffector
 from semantic_digital_twin.semantic_annotations.mixins import HasRootBody
 from semantic_digital_twin.semantic_annotations.semantic_annotations import (
@@ -1735,31 +1738,35 @@ def test_the_hsr_hand_is_sent_shut_in_a_physical_simulation(hsr_apartment_contex
     ]
 
 
-def test_the_real_hsr_hand_is_squeezed_as_its_executor_says(hsr_apartment_context):
+def test_the_real_hsr_opens_and_shuts_its_hand_on_a_grasp_through_its_trajectory_server(
+    hsr_apartment_context,
+):
     """
-    The real HSR's hand is closed with the squeeze its executor's adaptation gives.
+    On a grasp the real HSR opens and then shuts its hand through the trajectory server
+    of its gripper controller, since no velocity controller Giskard commands moves the
+    hand, so the grasp is not closed to the object's width.
     """
     world, view, extensions = hsr_apartment_context
     milk = world.get_semantic_annotations_by_type(Milk)[0]
-    executors = []
-
-    def kept_robot_executor(extensions):
-        executors.append(robot_executor(extensions))
-        return executors[-1]
+    arm = left_or_only_arm(view)
+    hand_motor = world.get_connection_by_name(HSRBJoint.HAND_MOTOR)
 
     plan = rewritten(
-        GraspingAction(grasp_candidate=grasp_of(milk), arm=left_or_only_arm(view)),
+        GraspingAction(grasp_candidate=grasp_of(milk), arm=arm),
         extensions,
-        executor_for=kept_robot_executor,
+        executor_for=robot_executor,
     )
 
-    [width_close] = [
-        adaptation
-        for adaptation in executors[0].plan_adaptations
-        if isinstance(adaptation, CloseFingersToObjectWidth)
-    ]
-    assert [action.squeeze for action in width_actions_of(plan)] == [
-        width_close.squeeze
+    assert width_actions_of(plan) == []
+    assert [
+        node.target_position
+        for node in plan.descendants
+        if isinstance(node, HSRBGripperTrajectoryTask)
+    ] == [
+        arm.end_effector.default_configuration(state).joint_state.target_value(
+            hand_motor
+        )
+        for state in (GripperState.OPEN, GripperState.CLOSE)
     ]
 
 
