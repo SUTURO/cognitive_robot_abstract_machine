@@ -2652,6 +2652,22 @@ def test_move_torso_runs_the_joint_goal_of_the_requested_state(
     )
 
 
+def test_move_torso_reaches_its_state_within_its_threshold(
+    multiple_robot_apartment_context,
+):
+    """
+    The torso counts as having reached its state within the threshold the action was
+    given.
+    """
+    _, robot, extensions = multiple_robot_apartment_context
+    action = MoveTorsoAction(torso_state=TorsoState.HIGH, threshold=0.001)
+
+    expand(action, extensions)
+
+    [joint_goal] = nodes_of_type(action, JointPositionList)
+    assert joint_goal.threshold == action.threshold
+
+
 def test_set_gripper_drives_the_gripper_it_names(multiple_robot_apartment_context):
     """
     Setting a gripper drives that gripper, with one goal.

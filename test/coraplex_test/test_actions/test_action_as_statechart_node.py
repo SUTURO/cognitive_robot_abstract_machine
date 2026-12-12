@@ -502,7 +502,10 @@ def test_action_parameters_leave_out_statechart_machinery(simple_pr2_context) ->
     """
     action = MoveTorsoAction(torso_state=TorsoState.HIGH)
 
-    assert action.designator_parameter == {"torso_state": TorsoState.HIGH}
+    assert action.designator_parameter == {
+        "torso_state": TorsoState.HIGH,
+        "threshold": action.threshold,
+    }
 
 
 @dataclass(eq=False, repr=False, kw_only=True)
@@ -524,9 +527,15 @@ def test_a_keyword_only_field_is_a_parameter() -> None:
 
 
 def test_the_name_of_an_action_is_not_a_parameter() -> None:
+    """
+    A name given to an action identifies its node and is left out of its parameters.
+    """
     action = MoveTorsoAction(torso_state=TorsoState.HIGH, name="lift")
 
-    assert action.designator_parameter == {"torso_state": TorsoState.HIGH}
+    assert action.designator_parameter == {
+        "torso_state": TorsoState.HIGH,
+        "threshold": action.threshold,
+    }
 
 
 # %% an action keeps its collision allowances in force while it runs
