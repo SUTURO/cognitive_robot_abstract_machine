@@ -121,7 +121,7 @@ Toya says the sentences with its own speech engine, see [`speech/README.md`](../
 
 | Who | What to implement | Where to return it |
 |---|---|---|
-| Sedef | `Perception` in `perception.py`: which objects stand on a surface, and which shelf layer suits an object | `create_perception` in `demonstration.py` |
+| Sedef | `Perception` in `perception.py`: which objects stand on a surface and the sentence about them, and which shelf layer suits an object and why | `create_perception` in `demonstration.py` |
 | Marc | `Manipulation` in `manipulation.py`: the steps for picking up and placing an object | `create_manipulation` in `demonstration.py` |
 
 The docstrings of the two interfaces say what the plan expects. The order of the plan is in `demonstration.py`, the
