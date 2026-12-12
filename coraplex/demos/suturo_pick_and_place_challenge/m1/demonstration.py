@@ -29,7 +29,12 @@ from typing_extensions import TYPE_CHECKING
 
 from demo_furniture_navigation import NavigationDemonstration
 from m1.manipulation import Manipulation, ManipulationPlaceholder, PlacementTarget
-from m1.perception import Perception, ShelfLayerContents, WorldModelPerception
+from m1.perception import (
+    Perception,
+    ShelfLayerChoice,
+    ShelfLayerContents,
+    WorldModelPerception,
+)
 from m1.scene import ChallengeObject, HasKitchenScene, KitchenScene
 from m1.stations import Station
 from speech.voice import LocalSpeakerVoice, LoggingVoice, RobotVoice, Voice
@@ -53,8 +58,8 @@ class Announcement(StrEnum):
     """
 
     DRIVING = "I will drive to the {furniture}."
-    SEEING_AND_PICKING_UP = "I see the {object} on the {furniture}. I will pick it up."
-    NOT_SEEING = "I do not see the {object} on the {furniture}."
+    PICKING_UP = "I will pick up the {object} from the {furniture}."
+    LEAVING_OUT = "I did not see the {object} on the {furniture}, so I will go on."
     PLACING = "I will put the {object} on the {furniture}."
     PLACING_NEXT_TO = (
         "I will put the {object} on the {furniture}, next to the {neighbour}."
@@ -309,6 +314,13 @@ class PlanRun:
     What each object the robot set down, or saw in the cupboard, stands on.
     """
 
+    first_seen_objects: dict[HasRootBody, list[ChallengeObject]] = field(
+        default_factory=dict
+    )
+    """
+    The objects the robot saw on each surface the first time it looked at it.
+    """
+
     @property
     def arm(self) -> Arm:
         """
@@ -333,7 +345,35 @@ class PlanRun:
         ):
             return
         self.drive_to_station(station=transport.destination)
-        support = self.find_support(transport=transport)
+        if transport.destination is Station.CUPBOARD:
+            choice = self.choose_shelf_layer(transport=transport)
+            self.place_object(
+                transport=transport, support=choice.layer, sentence=choice.description
+            )
+            return
+        furniture = self.world.get_semantic_annotation_by_name(
+            transport.destination.value.furniture
+        )
+        self.place_object(
+            transport=transport,
+            support=furniture,
+            sentence=transport.describe_placing(
+                neighbour=self.find_neighbour(transport=transport, support=furniture)
+            ),
+        )
+
+    def place_object(
+        self, *, transport: ObjectTransport, support: HasRootBody, sentence: str
+    ) -> None:
+        """
+        Says ``sentence`` and sets the held object down, next to its neighbour if that
+        stands on ``support``.
+
+        :param transport: The object the robot holds, the robot standing at its
+            destination.
+        :param support: What the object is set down on.
+        :param sentence: What the robot says right before.
+        """
         neighbour = self.find_neighbour(transport=transport, support=support)
         target = PlacementTarget(
             support=support,
@@ -343,7 +383,7 @@ class PlanRun:
                 else self.world.get_semantic_annotation_by_name(neighbour)
             ),
         )
-        self.voice.say(sentence=transport.describe_placing(neighbour=neighbour))
+        self.voice.say(sentence=sentence)
         self.run_steps(
             steps=self.manipulation.create_placing_steps(
                 held_object=self.world.get_semantic_annotation_by_name(
@@ -357,25 +397,17 @@ class PlanRun:
 
     def pick_up_object(self, *, transport: ObjectTransport) -> bool:
         """
-        Drives to the object, says whether the robot sees it there, and picks it up.
+        Picks the object up if the robot sees it, and says whether it does.
 
         :param transport: The object and where it stands.
         :return: Whether the robot saw the object and picked it up.
         """
-        self.drive_to_station(station=transport.source)
-        approach = transport.source.value
-        surface = self.world.get_semantic_annotation_by_name(approach.furniture)
-        seen_objects = self.look_at_surface(
-            surface=surface, torso_state=approach.viewing_torso_state
-        )
-        is_seen = transport.transported_object in seen_objects
-        announcement = (
-            Announcement.SEEING_AND_PICKING_UP if is_seen else Announcement.NOT_SEEING
-        )
+        is_seen = self.look_for_object(transport=transport)
+        announcement = Announcement.PICKING_UP if is_seen else Announcement.LEAVING_OUT
         self.voice.say(
             sentence=announcement.format(
                 object=transport.transported_object.spoken_name,
-                furniture=approach.furniture.spoken_name,
+                furniture=transport.source.value.furniture.spoken_name,
             )
         )
         if not is_seen:
@@ -390,18 +422,34 @@ class PlanRun:
         )
         return True
 
-    def find_support(self, *, transport: ObjectTransport) -> HasRootBody:
+    def look_for_object(self, *, transport: ObjectTransport) -> bool:
         """
-        Looks at the shelf layers first if the object goes into the cupboard.
+        Drives to where the object should stand and looks there, unless the robot
+        already missed the object the first time it looked.
 
-        :param transport: An object with a destination, the robot standing there.
-        :return: The shelf layer the perception chooses in the cupboard, else the
-            furniture at the destination.
+        :param transport: The object and where it should stand.
+        :return: Whether the robot sees the object.
         """
-        if transport.destination is not Station.CUPBOARD:
-            return self.world.get_semantic_annotation_by_name(
-                transport.destination.value.furniture
-            )
+        approach = transport.source.value
+        surface = self.world.get_semantic_annotation_by_name(approach.furniture)
+        if (
+            surface in self.first_seen_objects
+            and transport.transported_object not in self.first_seen_objects[surface]
+        ):
+            return False
+        self.drive_to_station(station=transport.source)
+        return transport.transported_object in self.look_at_surface(
+            surface=surface, torso_state=approach.viewing_torso_state
+        )
+
+    def choose_shelf_layer(self, *, transport: ObjectTransport) -> ShelfLayerChoice:
+        """
+        Looks at every shelf layer of the cupboard, from the top down.
+
+        :param transport: An object that goes into the cupboard, the robot standing
+            there.
+        :return: The shelf layer the perception chooses for the object, and why.
+        """
         scene = self.demonstration.scene
         layers_from_top = reversed(
             list(
@@ -479,6 +527,8 @@ class PlanRun:
         self, *, surface: HasRootBody, torso_state: TorsoState
     ) -> list[ChallengeObject]:
         """
+        Looks at ``surface``, and says what stands there if it is the first time.
+
         :param surface: The table or shelf layer the robot looks at.
         :param torso_state: How far the robot raises its torso for it.
         :return: The objects the robot sees on ``surface``.
@@ -499,7 +549,11 @@ class PlanRun:
                 ),
             ]
         )
-        return self.perception.see_objects(surface=surface)
+        observation = self.perception.see_objects(surface=surface)
+        if surface not in self.first_seen_objects:
+            self.first_seen_objects[surface] = observation.seen_objects
+            self.voice.say(sentence=observation.description)
+        return observation.seen_objects
 
     def run_steps(self, *, steps: list[StatechartNode | Match]) -> None:
         """
