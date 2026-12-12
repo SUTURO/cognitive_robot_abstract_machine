@@ -1,17 +1,23 @@
 """
 Actions that move a robot's base or point it at something: driving to a pose, along a
-planned path or by elevator, and looking or facing at a target.
+planned path or by elevator, turning on the spot for the localization, and looking or
+facing at a target.
 """
 
 from __future__ import annotations
 
 from abc import ABC
 from dataclasses import dataclass, field
+from itertools import pairwise
 
 import numpy as np
 
 from coraplex.exceptions import NoFloorBelowRobot, NotOnASingleLevelException
-from coraplex.robot_plans.actions.core.exceptions import NavigationGoalOutsideFreeSpace
+from coraplex.robot_plans.actions.core.exceptions import (
+    NavigationGoalOutsideFreeSpace,
+    SweepCountNotPositive,
+    TurningAngleOutOfRange,
+)
 from cramph.node import StatechartNode
 from coraplex.robot_plans.actions.base import (
     Action,
@@ -537,3 +543,62 @@ class ElevatorNavigation(ReattachesBranches, SequentialAction):
             nodes=nodes,
             name="ElevatorOpenAtTargetFloor",
         )
+
+
+# %% turning on the spot for the localization
+
+
+@dataclass(eq=False, repr=False, kw_only=True)
+class LocalizeAction(DrivesBase, SequentialAction):
+    """
+    Sweeps the robot's base on the spot from its left to its right
+    :attr:`sweep_count` times, then turns it back to the heading it started from, so a
+    localization matching range scans against a map, such as AMCL, sees the
+    surroundings from more than one heading.
+    """
+
+    threshold: float = 0.1
+    """
+    How far the base may be from the pose each turn ends at, in meters and in radians,
+    to count as arrived.
+    """
+
+    turning_angle: float = 0.3
+    """
+    How far the base turns to each side of the heading it starts from, in radians.
+    """
+
+    sweep_count: int = 1
+    """
+    How often the base sweeps from its left to its right.
+    """
+
+    @property
+    def turns(self) -> list[float]:
+        """
+        :return: The angles the base turns by, one after another, in radians, each
+            relative to the heading the base has as that turn begins: to its left, from
+            side to side, and back to the heading it started from.
+        """
+        sides = [self.turning_angle, -self.turning_angle] * self.sweep_count
+        headings = [0.0, *sides, 0.0]
+        return [end - start for start, end in pairwise(headings)]
+
+    def create_steps(self) -> list[StatechartNode]:
+        """
+        :raises TurningAngleOutOfRange: If :attr:`turning_angle` is not above zero and
+            below a quarter turn.
+        :raises SweepCountNotPositive: If :attr:`sweep_count` is below one.
+        """
+        if not 0 < self.turning_angle < np.pi / 2:
+            raise TurningAngleOutOfRange(turning_angle=self.turning_angle)
+        if self.sweep_count < 1:
+            raise SweepCountNotPositive(sweep_count=self.sweep_count)
+        return [
+            self.base_goal_type.moving_base_of(
+                robot=self.robot,
+                goal_pose=Pose.from_xyz_rpy(yaw=turn, reference_frame=self.robot.root),
+                threshold=self.threshold,
+            )
+            for turn in self.turns
+        ]
