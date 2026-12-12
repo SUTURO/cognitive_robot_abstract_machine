@@ -227,6 +227,18 @@ for plan in instruction_plans.plans:               # one plan per task of the in
       --reinstall-package llama-cpp-python --no-cache
   ```
 
+## Introductions
+
+`cramspeech.inference.introduction_model.IntroductionModel` reads a guest's name and favourite
+drink from an answer. It downloads its model from Hugging Face on first use
+(`Qwen/Qwen2.5-1.5B-Instruct-GGUF`, about 1 GB) into `~/.cache/huggingface/hub`, so it never
+lands in the repository. It knows the drinks in
+[`known_drinks.csv`](src/cramspeech/inference/resources/known_drinks.csv) and writes them as
+spelled there, and it accepts any other drink too.
+
+The [human-robot interaction demo](demo/human_robot_interaction/README.md) uses it: Toya
+welcomes guests and introduces them to each other, speaking through the robot over ROS.
+
 ## Testing on a laptop
 
 `cramspeech.piper.Speaker` says sentences on the laptop with a [Piper](https://github.com/OHF-Voice/piper1-gpl)

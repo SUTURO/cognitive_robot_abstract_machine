@@ -291,6 +291,63 @@ class RoboKudoQuery:
         )
 
 
+@dataclass(kw_only=True)
+class RoboKudoQuery:
+    """
+    A question to a RoboKudo pipeline, in the terms of the object designator its query
+    action takes.
+    """
+
+    object_type: str
+    """
+    What kind of thing to look for, such as ``human`` or ``object``.
+    """
+
+    attributes: list[str] = field(default_factory=list)
+    """
+    Properties the thing shows, such as a posture or a gesture.
+    """
+
+    colors: list[str] = field(default_factory=list)
+    """
+    Colors of the thing.
+    """
+
+    descriptions: list[str] = field(default_factory=list)
+    """
+    Words describing the thing further, such as an object class or a piece of clothing.
+    """
+
+    location: str = ""
+    """
+    Where to look, such as the name of a room. Empty means anywhere.
+    """
+
+    @classmethod
+    def from_semantic_annotation(
+        cls, *, semantic_annotation: type[SemanticAnnotation]
+    ) -> Self:
+        """
+        :param semantic_annotation: The kind of thing to look for, such as a human.
+        :return: The query for things of that kind, whose :attr:`object_type` is the
+            name of ``semantic_annotation`` in lower case.
+        """
+        return cls(object_type=semantic_annotation.__name__.lower())
+
+    def to_object_designator(self) -> ObjectDesignator:
+        """
+        :return: The object designator the query action of a pipeline takes for this
+            query.
+        """
+        return get_message(RoboKudoMessageType.OBJECT_DESIGNATOR)(
+            type=self.object_type,
+            attribute=self.attributes,
+            color=self.colors,
+            description=self.descriptions,
+            location=self.location,
+        )
+
+
 # %% detections
 
 
