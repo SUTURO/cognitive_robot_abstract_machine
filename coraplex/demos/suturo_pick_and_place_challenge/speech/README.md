@@ -1,49 +1,46 @@
 # Speech
 
-`SayAction` (`say_action.py`) sends each sentence in English as a goal of the `/talk_request_action` action
-(`tmc_voice_msgs/action/TalkRequest`) of the HSR's speech engine, and succeeds only once the sentence has been said: the
-robot does nothing else while it speaks. It lives here for now, until the same action arrives in coraplex through
-another team's pull request.
+How the robot says a sentence between two parts of its plan. Pick the class in `voice.py` that fits where the demo runs:
 
-| Where the demo runs | What says the sentences |
-|---|---|
-| Real robot (Toya) | the robot's own speech engine |
-| Simulation | `local_tts_node.py` from this folder, on your computer's speaker |
+| Class | What it does | Needs |
+|---|---|---|
+| `LocalSpeakerVoice` | says the sentence on your computer's speaker, for simulation | `spd-say` |
+| `RobotVoice` | says it with the speech engine of the real robot (Toya) | `tmc_voice_msgs` from the robot's workspace |
+| `LoggingVoice` | makes no sound | nothing |
 
-> **Warning:** a plan with a `SayAction` waits, before it starts, until a speech engine serves `/talk_request_action`.
-> In simulation, start `local_tts_node.py` first, or the demo waits forever at
-> `Waiting for action server /talk_request_action`.
+All three also log the sentence, and return only once it is said. Nothing else has to be started, neither on your computer
+nor on Toya. `ros_node` is the ROS node of your demo:
 
-## Hearing the robot in simulation
+```python
+from speech.voice import LocalSpeakerVoice
 
-> **Warning:** on the laptop of the robot, `ROS_DOMAIN_ID=5` puts every node into Toya's ROS network, so Toya says the
-> sentences of a simulated run too. For simulation only, run `export ROS_DOMAIN_ID=87` (any number but 5) in *both*
-> terminals first.
-
-Start the node in its own terminal, from the demo folder, with the workspace's virtual environment active, and leave it
-running while the demo runs:
-
-```bash
-source ~/libs/cram-suturo/cognitive_robot_abstract_machine/.venv/bin/activate
-cd ~/libs/cram-suturo/cognitive_robot_abstract_machine/coraplex/demos/suturo_pick_and_place_challenge
-python -m speech.local_tts_node
+voice = LocalSpeakerVoice(ros_node=ros_node)
+voice.say(sentence="I will drive to the dining table.")
 ```
 
-To try it out without a demo, send a sentence from a second terminal:
+`create_voice` in [`m1/demonstration.py`](../m1/demonstration.py) shows how to choose between them.
+
+## In simulation
+
+`spd-say` usually comes with Ubuntu Desktop, but not with Docker, WSL or Ubuntu Server. Without it, `LocalSpeakerVoice`
+warns once and only logs. To install it and to check that it is heard:
 
 ```bash
-ros2 action send_goal /talk_request_action tmc_voice_msgs/action/TalkRequest "{data: {language: 1, sentence: test}}"
+sudo apt install speech-dispatcher
+spd-say "hello"
 ```
-
-- It speaks English offline, one sentence at a time, in the order they arrive. Stop it with Ctrl+C.
-- It also says every sentence published on `/talk_request`.
-- It needs a sourced ROS 2 installation, `tmc_voice_msgs` from the robot's workspace (`hsr_core`) and `spd-say`. If
-  `which spd-say` prints nothing, install it with `sudo apt install speech-dispatcher`.
-- If nothing is heard, check that `spd-say "hello"` is heard on its own and that
-  `ros2 action info /talk_request_action` shows a server.
 
 ## On the real robot
 
-Do not run `local_tts_node.py` while the real robot is on the same ROS network. Your computer would then say every
-sentence as well, and two servers would answer `/talk_request_action`. Nothing has to be started on Toya: its speech
-engine already serves `/talk_request_action`.
+`RobotVoice` sends the sentence to the `/talk_request_action` action, which Toya's speech engine serves. If nothing
+answers, it waits 2 seconds, warns and leaves the sentence unsaid, so the demo goes on.
+
+`RobotVoice` from this folder has not been tried on Toya yet.
+
+## Tests
+
+From the root of the repository; they make no sound:
+
+```bash
+python -m pytest coraplex/demos/suturo_pick_and_place_challenge/speech/tests
+```

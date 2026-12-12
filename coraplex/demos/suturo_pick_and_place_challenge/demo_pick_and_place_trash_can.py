@@ -21,6 +21,7 @@ from abc import ABC, abstractmethod
 from dataclasses import dataclass, field
 from enum import Enum, StrEnum
 from importlib.util import find_spec
+from itertools import groupby
 from pathlib import Path
 
 import mujoco
@@ -122,7 +123,6 @@ from perception.robot.shelf_ontology import (
     Snack,
     Soda,
 )
-from speech.say_action import SayAction
 
 if TYPE_CHECKING:
     from coraplex.plans.executors import PlanExecutor
@@ -1212,7 +1212,7 @@ class RobotVoice(LoggingVoice):
 
 class Announcement(StrEnum):
     """
-    What the HSR says through :class:`SayAction` right before it starts an action, with
+    What the HSR says right before it starts an action, with
     ``{object_name}`` filled in with the spoken name of the object it handles.
     """
 
@@ -1873,6 +1873,7 @@ class DiscardingDemonstration(RobotDemonstration):
         survey.record_sighting(seen_object=discarded_object, world_object=muesli)
         self.execute_steps(
             world=world,
+            voice=voice,
             steps=self.create_discarding_steps(
                 world=world,
                 arm=arm,
@@ -2028,6 +2029,7 @@ class DiscardingDemonstration(RobotDemonstration):
             )
             self.execute_steps(
                 world=world,
+                voice=voice,
                 steps=[
                     MoveTorsoAction(torso_state=view.torso_state),
                     LookAtAction(
@@ -2062,7 +2064,7 @@ class DiscardingDemonstration(RobotDemonstration):
         arm: Arm,
         lining_up_pose: Pose2D,
         object_name: str,
-    ) -> list[StatechartNode | Match]:
+    ) -> list[StatechartNode | Match | str]:
         """
         :param cereal: The cereal the robot holds.
         :param front: The front of the layer the cereal is put on.
@@ -2080,9 +2082,7 @@ class DiscardingDemonstration(RobotDemonstration):
                     distance=self.shelf_standing_distance
                 )
             ),
-            SayAction(
-                sentence=Announcement.PLACING_ON_SHELF.about(object_name=object_name)
-            ),
+            Announcement.PLACING_ON_SHELF.about(object_name=object_name),
             a(PlaceAction)(
                 arm=arm,
                 graspable=cereal,
@@ -2098,7 +2098,7 @@ class DiscardingDemonstration(RobotDemonstration):
 
     def create_discarding_steps(
         self, *, world: World, arm: Arm, object_name: str
-    ) -> list[StatechartNode]:
+    ) -> list[StatechartNode | str]:
         """
         :param world: The world the plan is performed in.
         :param arm: The arm that carries the muesli.
@@ -2138,9 +2138,7 @@ class DiscardingDemonstration(RobotDemonstration):
                 object_name=object_name,
             ),
             NavigateAction(planar_goal_pose=dropping_pose),
-            SayAction(
-                sentence=Announcement.THROWING_AWAY.about(object_name=object_name)
-            ),
+            Announcement.THROWING_AWAY.about(object_name=object_name),
             PlaceAction(
                 arm=arm,
                 graspable=muesli,
@@ -2157,7 +2155,7 @@ class DiscardingDemonstration(RobotDemonstration):
         grasp: GraspCandidate,
         arm: Arm,
         object_name: str,
-    ) -> list[StatechartNode]:
+    ) -> list[StatechartNode | str]:
         """
         :param standing_pose: Where the robot's base stands at the table.
         :param backing_away_pose: Where the robot's base drives back to with the object,
@@ -2173,7 +2171,7 @@ class DiscardingDemonstration(RobotDemonstration):
             MoveTorsoAction(torso_state=TorsoState.LOW),
             ParkArmsAction(arms=[arm]),
             NavigateAction(planar_goal_pose=standing_pose),
-            SayAction(sentence=Announcement.PICKING_UP.about(object_name=object_name)),
+            Announcement.PICKING_UP.about(object_name=object_name),
             PickUpAction(
                 grasp_candidate=grasp,
                 arm=arm,
@@ -2228,20 +2226,30 @@ class DiscardingDemonstration(RobotDemonstration):
         )
 
     def execute_steps(
-        self, *, world: World, steps: list[StatechartNode | Match]
+        self, *, world: World, steps: list[StatechartNode | Match | str], voice: Voice
     ) -> None:
         """
-        Run ``steps`` one after the other as one statechart against ``world``.
+        Run ``steps`` one after the other against ``world``, those between two sentences
+        as one statechart.
 
         :param world: The world the plan is performed in.
-        :param steps: The steps to run.
+        :param steps: The steps to run, and the sentences the robot says between them.
+        :param voice: How the robot speaks.
         """
-        self.execute_statechart(
-            world,
-            lambda context: self.build_sequence_statechart(
-                context=context, steps=steps
-            ),
-        )
+        for is_sentence, group in groupby(
+            steps, key=lambda step: isinstance(step, str)
+        ):
+            if is_sentence:
+                for sentence in group:
+                    voice.say(sentence=sentence)
+                continue
+            actions = list(group)
+            self.execute_statechart(
+                world,
+                lambda context, actions=actions: self.build_sequence_statechart(
+                    context=context, steps=actions
+                ),
+            )
 
     @staticmethod
     def build_sequence_statechart(
