@@ -23,6 +23,7 @@ from std_msgs.msg import Float64MultiArray
 from krrood.patterns.subclass_safe_generic import SubClassSafeGeneric
 from semantic_digital_twin.adapters.ros import background_node
 from giskardpy.middleware.ros2.exceptions import UnknownMinimumVelocityJointError
+from giskardpy.motion_statechart.context import ExternalDriveControl
 from semantic_digital_twin.world import World
 from semantic_digital_twin.world_description.connections import (
     ActiveConnection1DOF,
@@ -494,6 +495,9 @@ class DriveVelocityCommandPublisher(CommandPublisher):
     """
     Publishes the velocity of a drive connection as a twist, expressed in the frame of
     the body the drive moves.
+
+    While :attr:`external_drive_control` releases the drive to another controller,
+    :meth:`publish` sends a single stop and then nothing.
     """
 
     world: World
@@ -526,9 +530,23 @@ class DriveVelocityCommandPublisher(CommandPublisher):
     Message format the controller on ``command_topic`` consumes.
     """
 
+    external_drive_control: ExternalDriveControl = field(
+        default_factory=ExternalDriveControl
+    )
+    """
+    Says when another controller moves :attr:`connection`. Left at its default, no
+    other controller ever does.
+    """
+
     velocity_reader: StateVelocityReader = field(init=False)
     """
     Reads the commanded velocities of the drivable axes, rotation last.
+    """
+
+    stopped_for_release: bool = field(init=False, default=False)
+    """
+    Whether the stop for the current release of :attr:`connection` to another
+    controller was sent.
     """
 
     twist: Twist = field(init=False, default_factory=Twist)
@@ -570,6 +588,12 @@ class DriveVelocityCommandPublisher(CommandPublisher):
         return [self.connection.x_velocity]
 
     def publish(self) -> None:
+        if self.connection in self.external_drive_control.released_drives:
+            if not self.stopped_for_release:
+                self.stop()
+                self.stopped_for_release = True
+            return
+        self.stopped_for_release = False
         velocities = self.velocity_reader.velocities()
         linear_velocities = self.minimum_linear_velocity.enforce_on_vector(
             velocities=velocities[:-1]

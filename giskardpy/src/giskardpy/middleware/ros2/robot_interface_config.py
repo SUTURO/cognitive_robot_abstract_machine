@@ -1,3 +1,8 @@
+"""
+How Giskard reads the state of a robot and sends it commands: standalone simulation, or
+a real robot reached over ROS 2.
+"""
+
 from __future__ import annotations
 
 from abc import ABC, abstractmethod
@@ -33,6 +38,7 @@ from semantic_digital_twin.adapters.ros.input_synchronization import (
 from giskardpy.middleware.ros2.motion_server import MotionServer
 from semantic_digital_twin.adapters.ros.ros_graph import RosGraph
 from giskardpy.middleware.ros2.server_config import GiskardServerConfig
+from giskardpy.motion_statechart.context import ExternalDriveControl
 from semantic_digital_twin.robots.robot_part_mixins import HasInputSource
 from semantic_digital_twin.robots.robot_parts import AbstractRobot
 from semantic_digital_twin.world import World
@@ -294,6 +300,9 @@ class ClosedLoopRobotInterfaceConfig(RobotInterfaceConfig, ABC):
                     magnitude=minimum_angular_velocity
                 ),
                 command_format=command_format,
+                external_drive_control=self.giskard.executor.context.require_extension(
+                    extension_type=ExternalDriveControl
+                ),
             )
         )
 

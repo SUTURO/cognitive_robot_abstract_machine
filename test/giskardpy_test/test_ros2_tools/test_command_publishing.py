@@ -1,3 +1,11 @@
+"""
+Tests of the publishers that send the commanded velocities to a robot's hardware
+interfaces.
+"""
+
+from __future__ import annotations
+
+
 from copy import deepcopy
 from dataclasses import dataclass, field
 from typing_extensions import Any
@@ -23,6 +31,7 @@ from giskardpy.middleware.ros2.command_publishing import (
     TwistStampedFormat,
 )
 from giskardpy.middleware.ros2.exceptions import UnknownMinimumVelocityJointError
+from giskardpy.motion_statechart.context import ExternalDriveControl
 from semantic_digital_twin.datastructures.prefixed_name import PrefixedName
 from krrood_spatial_math.spatial_types import Vector3
 from semantic_digital_twin.world import World
@@ -737,3 +746,66 @@ def test_differential_drive_is_raised_along_x_only(init_background_node):
 
     assert command.linear.x == pytest.approx(-0.05)
     assert command.linear.y == pytest.approx(0.0)
+
+
+# %% drives released to another controller
+
+
+def test_a_released_drive_is_stopped_once_and_then_left_alone(init_background_node):
+    """
+    A drive released to another controller gets a single stop and then nothing.
+    """
+    world = build_drive_world(OmniDrive)
+    drive = world.get_connection_by_name("brumbrum")
+    world.state[drive.x_velocity.id].velocity = 0.3
+    publisher = build_drive_publisher(world)
+    publisher.external_drive_control.released_drives.add(drive)
+    recorder = RecordingPublisher()
+    publisher.velocity_publisher = recorder
+
+    publisher.publish()
+    publisher.publish()
+
+    [stop] = recorder.published_messages
+    assert [stop.linear.x, stop.linear.y, stop.angular.z] == [0.0, 0.0, 0.0]
+
+
+def test_a_drive_given_back_is_commanded_again(init_background_node):
+    """
+    A drive given back to Giskard is commanded with its velocity again.
+    """
+    world = build_drive_world(OmniDrive)
+    drive = world.get_connection_by_name("brumbrum")
+    world.state[drive.x_velocity.id].velocity = 0.3
+    publisher = build_drive_publisher(world)
+    publisher.external_drive_control.released_drives.add(drive)
+    recorder = RecordingPublisher()
+    publisher.velocity_publisher = recorder
+    publisher.publish()
+
+    publisher.external_drive_control.released_drives.discard(drive)
+    publisher.publish()
+
+    assert recorder.published_message.linear.x == pytest.approx(0.3)
+
+
+def test_a_drive_released_again_is_stopped_again(init_background_node):
+    """
+    Every release of a drive is begun with a stop.
+    """
+    world = build_drive_world(OmniDrive)
+    drive = world.get_connection_by_name("brumbrum")
+    publisher = build_drive_publisher(world)
+    released_drives = publisher.external_drive_control.released_drives
+    recorder = RecordingPublisher()
+    publisher.velocity_publisher = recorder
+
+    released_drives.add(drive)
+    publisher.publish()
+    released_drives.discard(drive)
+    publisher.publish()
+    released_drives.add(drive)
+    publisher.publish()
+    publisher.publish()
+
+    assert len(recorder.published_messages) == 3
