@@ -1,0 +1,550 @@
+"""
+The high-level plan of the pick-and-place demonstration of milestone 1: where the robot
+drives, what it says, and in which order it handles the objects.
+
+What it sees comes from :class:`~m1.perception.Perception`, how it picks up and places
+objects from :class:`~m1.manipulation.Manipulation`.
+"""
+
+from __future__ import annotations
+
+import time
+from argparse import ArgumentParser
+from dataclasses import dataclass, field
+from datetime import timedelta
+from enum import StrEnum
+
+from coraplex.plans.context_extensions import RobotAccess
+from coraplex.robot_plans.actions.core.navigation import (
+    LookAtAction,
+    PathPlanningNavigateAction,
+)
+from coraplex.robot_plans.actions.core.robot_body import MoveTorsoAction, ParkArmsAction
+from cramph.composites import Sequence
+from cramph.statechart import Statechart
+from krrood.patterns.called_positionally import called_positionally
+from krrood_spatial_math.spatial_types import Pose
+from semantic_digital_twin.datastructures.definitions import TorsoState
+from typing_extensions import TYPE_CHECKING
+
+from demo_furniture_navigation import NavigationDemonstration
+from m1.manipulation import Manipulation, ManipulationPlaceholder, PlacementTarget
+from m1.perception import Perception, ShelfLayerContents, WorldModelPerception
+from m1.scene import ChallengeObject, HasKitchenScene, KitchenScene
+from m1.stations import Station
+from speech.voice import LocalSpeakerVoice, LoggingVoice, RobotVoice, Voice
+
+if TYPE_CHECKING:
+    from coraplex.plans.executors import PlanExecutor
+    from cramph.context import StatechartContext
+    from cramph.node import StatechartNode
+    from krrood.entity_query_language.query.match import Match
+    from semantic_digital_twin.robots.robot_parts import Arm
+    from semantic_digital_twin.semantic_annotations.mixins import HasRootBody
+    from semantic_digital_twin.world import World
+
+# %% what the robot says
+
+
+class Announcement(StrEnum):
+    """
+    What the robot says, with the spoken names of the object and the furniture it is
+    about left open.
+    """
+
+    DRIVING = "I will drive to the {furniture}."
+    SEEING_AND_PICKING_UP = "I see the {object} on the {furniture}. I will pick it up."
+    NOT_SEEING = "I do not see the {object} on the {furniture}."
+    PLACING = "I will put the {object} on the {furniture}."
+    PLACING_NEXT_TO = (
+        "I will put the {object} on the {furniture}, next to the {neighbour}."
+    )
+    THROWING_AWAY = "I will throw the {object} into the {furniture}."
+    ASKING_TO_OPEN = (
+        "Please open the {furniture} completely and pull out the rack for me."
+    )
+
+
+# %% what the robot does with the objects
+
+
+@dataclass(kw_only=True)
+class ObjectTransport:
+    """
+    An object the robot takes from one station to another.
+    """
+
+    transported_object: ChallengeObject
+    """
+    The object the robot takes.
+    """
+
+    source: Station
+    """
+    Where the robot picks the object up.
+    """
+
+    destination: Station | None
+    """
+    Where the robot sets the object down; ``None`` if it keeps holding it.
+    """
+
+    neighbour: ChallengeObject | None = None
+    """
+    The object at :attr:`destination` the object is set down next to, if any and if it
+    stands there.
+    """
+
+    def describe_placing(self, *, neighbour: ChallengeObject | None) -> str:
+        """
+        :param neighbour: The object the object is set down next to, if any.
+        :return: What the robot says right before it sets the object down at
+            :attr:`destination`.
+        """
+        announcement = Announcement.PLACING
+        if self.destination is Station.TRASH_CAN:
+            announcement = Announcement.THROWING_AWAY
+        if neighbour is not None:
+            announcement = Announcement.PLACING_NEXT_TO
+        return announcement.format(
+            object=self.transported_object.spoken_name,
+            furniture=self.destination.value.furniture.spoken_name,
+            neighbour="" if neighbour is None else neighbour.spoken_name,
+        )
+
+
+# %% the demonstration
+
+
+@dataclass(kw_only=True)
+class PickAndPlaceDemonstration(HasKitchenScene, NavigationDemonstration):
+    """
+    The HSR starts in the door, carries out :attr:`transports` one after the other, then
+    asks for the dishwasher to be opened and picks up the dishwasher tab.
+    """
+
+    ros_node_name: str = "hsr_pick_and_place_m1_demo"
+    """
+    Name of the node this demonstration registers.
+    """
+
+    scene: KitchenScene = field(default_factory=KitchenScene.create_challenge_setup)
+    """
+    The kitchen as the challenge sets it up.
+    """
+
+    transports: list[ObjectTransport] = field(
+        default_factory=lambda: [
+            ObjectTransport(
+                transported_object=ChallengeObject.FANTA,
+                source=Station.DINING_TABLE,
+                destination=Station.CUPBOARD,
+                neighbour=ChallengeObject.COLA,
+            ),
+            ObjectTransport(
+                transported_object=ChallengeObject.SOUP,
+                source=Station.DINING_TABLE,
+                destination=Station.CUPBOARD,
+            ),
+            ObjectTransport(
+                transported_object=ChallengeObject.CHIPS,
+                source=Station.DINING_TABLE,
+                destination=Station.TRASH_CAN,
+            ),
+            ObjectTransport(
+                transported_object=ChallengeObject.CEREAL,
+                source=Station.SMALL_TABLE,
+                destination=Station.DINING_TABLE,
+            ),
+            ObjectTransport(
+                transported_object=ChallengeObject.MILK,
+                source=Station.SMALL_TABLE,
+                destination=Station.DINING_TABLE,
+                neighbour=ChallengeObject.CEREAL,
+            ),
+        ]
+    )
+    """
+    What the robot does with the objects on the tables, in this order.
+    """
+
+    dishwasher_tab_transport: ObjectTransport = field(
+        default_factory=lambda: ObjectTransport(
+            transported_object=ChallengeObject.DISHWASHER_TAB,
+            source=Station.DISHWASHER_TAB,
+            destination=None,
+        )
+    )
+    """
+    What the robot does with the dishwasher tab once the dishwasher is open.
+    """
+
+    dishwasher_opening_time: timedelta = timedelta(seconds=10)
+    """
+    How long the robot waits for somebody to open the dishwasher after asking for it.
+    """
+
+    look_height_above_surface: float = 0.1
+    """
+    How high above a table top or shelf layer the robot looks, where the objects on it
+    are, in meters.
+    """
+
+    is_silent: bool = False
+    """
+    Whether the robot only logs its sentences instead of saying them out loud, which
+    takes it no time.
+    """
+
+    # %% the parts of the others
+
+    def create_perception(self, *, world: World) -> Perception:
+        """
+        :param world: The world the plan is performed in.
+        :return: What the robot sees through.
+        """
+        return WorldModelPerception(world=world)
+
+    def create_manipulation(self) -> Manipulation:
+        """
+        :return: How the robot picks up and places objects.
+        """
+        return ManipulationPlaceholder()
+
+    def create_voice(self) -> Voice:
+        """
+        :return: Only the log if :attr:`is_silent`, else the speaker of this computer in
+            a simulated run and the speech engine of the real HSR otherwise.
+        """
+        if self.is_silent:
+            return LoggingVoice(ros_node=self.ros_node)
+        if self.runs_in_simulation:
+            return LocalSpeakerVoice(ros_node=self.ros_node)
+        return RobotVoice(ros_node=self.ros_node)
+
+    # %% the plan
+
+    @called_positionally
+    def build_statechart(self, context: StatechartContext) -> Statechart:
+        """
+        Lower the torso and park the arm, the first part of the plan
+        :meth:`perform_plan` performs.
+        """
+        robot = context.require_extension(extension_type=RobotAccess).robot
+        return self.build_sequence_statechart(
+            context=context,
+            steps=[
+                MoveTorsoAction(torso_state=TorsoState.LOW),
+                ParkArmsAction(arms=robot.all_arms),
+            ],
+        )
+
+    @called_positionally
+    def perform_plan(self, world: World) -> None:
+        """
+        Does what :meth:`~coraplex.demonstrations.RobotDemonstration.perform_plan` does,
+        then carries out :attr:`transports`, asks for the dishwasher to be opened and
+        carries out :attr:`dishwasher_tab_transport`.
+        """
+        super().perform_plan(world)
+        run = PlanRun(
+            demonstration=self,
+            world=world,
+            perception=self.create_perception(world=world),
+            manipulation=self.create_manipulation(),
+            voice=self.create_voice(),
+        )
+        for transport in self.transports:
+            run.transport_object(transport=transport)
+        run.ask_to_open_dishwasher()
+        run.transport_object(transport=self.dishwasher_tab_transport)
+
+    @staticmethod
+    def build_sequence_statechart(
+        *, context: StatechartContext, steps: list[StatechartNode | Match]
+    ) -> Statechart:
+        """
+        :param context: The context the statechart runs in.
+        :param steps: The steps of the statechart.
+        :return: A statechart running ``steps`` one after the other.
+        """
+        statechart = Statechart(context=context)
+        statechart.add_node(node=Sequence(nodes=steps))
+        return statechart
+
+
+@dataclass(kw_only=True)
+class PlanRun:
+    """
+    One run of the plan of a :class:`PickAndPlaceDemonstration` in its world.
+    """
+
+    demonstration: PickAndPlaceDemonstration
+    """
+    The demonstration whose plan is performed.
+    """
+
+    world: World
+    """
+    The world the plan is performed in.
+    """
+
+    perception: Perception
+    """
+    What the robot sees through.
+    """
+
+    manipulation: Manipulation
+    """
+    How the robot picks up and places objects.
+    """
+
+    voice: Voice
+    """
+    How the robot speaks.
+    """
+
+    object_supports: dict[ChallengeObject, HasRootBody] = field(default_factory=dict)
+    """
+    What each object the robot set down, or saw in the cupboard, stands on.
+    """
+
+    @property
+    def arm(self) -> Arm:
+        """
+        The only arm of the robot.
+        """
+        [robot] = self.world.get_semantic_annotations_by_type(
+            self.demonstration.used_robot
+        )
+        [arm] = robot.all_arms
+        return arm
+
+    def transport_object(self, *, transport: ObjectTransport) -> None:
+        """
+        Picks an object up and sets it down at its destination, if it has one.
+
+        An object the robot does not see where it should stand is left out.
+
+        :param transport: The object, where it stands and where it goes.
+        """
+        if not self.pick_up_object(transport=transport) or (
+            transport.destination is None
+        ):
+            return
+        self.drive_to_station(station=transport.destination)
+        support = self.find_support(transport=transport)
+        neighbour = self.find_neighbour(transport=transport, support=support)
+        target = PlacementTarget(
+            support=support,
+            neighbour=(
+                None
+                if neighbour is None
+                else self.world.get_semantic_annotation_by_name(neighbour)
+            ),
+        )
+        self.voice.say(sentence=transport.describe_placing(neighbour=neighbour))
+        self.run_steps(
+            steps=self.manipulation.create_placing_steps(
+                held_object=self.world.get_semantic_annotation_by_name(
+                    transport.transported_object
+                ),
+                target=target,
+                arm=self.arm,
+            )
+        )
+        self.object_supports[transport.transported_object] = support
+
+    def pick_up_object(self, *, transport: ObjectTransport) -> bool:
+        """
+        Drives to the object, says whether the robot sees it there, and picks it up.
+
+        :param transport: The object and where it stands.
+        :return: Whether the robot saw the object and picked it up.
+        """
+        self.drive_to_station(station=transport.source)
+        approach = transport.source.value
+        surface = self.world.get_semantic_annotation_by_name(approach.furniture)
+        seen_objects = self.look_at_surface(
+            surface=surface, torso_state=approach.viewing_torso_state
+        )
+        is_seen = transport.transported_object in seen_objects
+        announcement = (
+            Announcement.SEEING_AND_PICKING_UP if is_seen else Announcement.NOT_SEEING
+        )
+        self.voice.say(
+            sentence=announcement.format(
+                object=transport.transported_object.spoken_name,
+                furniture=approach.furniture.spoken_name,
+            )
+        )
+        if not is_seen:
+            return False
+        self.run_steps(
+            steps=self.manipulation.create_picking_up_steps(
+                picked_object=self.world.get_semantic_annotation_by_name(
+                    transport.transported_object
+                ),
+                arm=self.arm,
+            )
+        )
+        return True
+
+    def find_support(self, *, transport: ObjectTransport) -> HasRootBody:
+        """
+        Looks at the shelf layers first if the object goes into the cupboard.
+
+        :param transport: An object with a destination, the robot standing there.
+        :return: The shelf layer the perception chooses in the cupboard, else the
+            furniture at the destination.
+        """
+        if transport.destination is not Station.CUPBOARD:
+            return self.world.get_semantic_annotation_by_name(
+                transport.destination.value.furniture
+            )
+        scene = self.demonstration.scene
+        layers_from_top = reversed(
+            list(
+                zip(scene.find_shelf_layers(world=self.world), scene.shelf_layer_views)
+            )
+        )
+        layer_contents = [
+            ShelfLayerContents(
+                layer=layer,
+                seen_objects=self.look_at_surface(
+                    surface=layer, torso_state=view.torso_state
+                ),
+            )
+            for layer, view in layers_from_top
+        ]
+        for contents in layer_contents:
+            self.object_supports |= dict.fromkeys(contents.seen_objects, contents.layer)
+        return self.perception.choose_shelf_layer(
+            stored_object=transport.transported_object, layer_contents=layer_contents
+        )
+
+    def find_neighbour(
+        self, *, transport: ObjectTransport, support: HasRootBody
+    ) -> ChallengeObject | None:
+        """
+        :param transport: An object with a destination.
+        :param support: What the object is set down on.
+        :return: The neighbour ``transport`` asks for if it stands on ``support``, else
+            ``None``.
+        """
+        if transport.neighbour is None or (
+            self.object_supports.get(transport.neighbour) is not support
+        ):
+            return None
+        return transport.neighbour
+
+    def ask_to_open_dishwasher(self) -> None:
+        """
+        Drives before the dishwasher, asks for it to be opened and waits for
+        :attr:`PickAndPlaceDemonstration.dishwasher_opening_time`.
+        """
+        self.drive_to_station(station=Station.DISHWASHER)
+        self.voice.say(
+            sentence=Announcement.ASKING_TO_OPEN.format(
+                furniture=Station.DISHWASHER.value.furniture.spoken_name
+            )
+        )
+        time.sleep(self.demonstration.dishwasher_opening_time.total_seconds())
+
+    def drive_to_station(self, *, station: Station) -> None:
+        """
+        Says where the robot drives and drives there around the furniture, its torso
+        low.
+
+        :param station: Where the robot drives.
+        """
+        self.voice.say(
+            sentence=Announcement.DRIVING.format(
+                furniture=station.value.furniture.spoken_name
+            )
+        )
+        self.run_steps(
+            steps=[
+                MoveTorsoAction(torso_state=TorsoState.LOW),
+                PathPlanningNavigateAction(
+                    planar_goal_pose=station.value.compute_standing_pose(
+                        world=self.world
+                    ),
+                    obstacle_clearance=self.demonstration.obstacle_clearance,
+                ),
+            ]
+        )
+
+    def look_at_surface(
+        self, *, surface: HasRootBody, torso_state: TorsoState
+    ) -> list[ChallengeObject]:
+        """
+        :param surface: The table or shelf layer the robot looks at.
+        :param torso_state: How far the robot raises its torso for it.
+        :return: The objects the robot sees on ``surface``.
+        """
+        box = surface.root.collision.as_bounding_box_collection_in_frame(
+            self.world.root
+        ).bounding_box()
+        self.run_steps(
+            steps=[
+                MoveTorsoAction(torso_state=torso_state),
+                LookAtAction(
+                    look_target=Pose.from_xyz_rpy(
+                        x=(box.min_x + box.max_x) / 2,
+                        y=(box.min_y + box.max_y) / 2,
+                        z=box.max_z + self.demonstration.look_height_above_surface,
+                        reference_frame=self.world.root,
+                    )
+                ),
+            ]
+        )
+        return self.perception.see_objects(surface=surface)
+
+    def run_steps(self, *, steps: list[StatechartNode | Match]) -> None:
+        """
+        Runs ``steps`` one after the other as one statechart.
+
+        :param steps: The steps to run, at least one.
+        """
+        self.demonstration.execute_statechart(
+            self.world,
+            lambda context: self.demonstration.build_sequence_statechart(
+                context=context, steps=steps
+            ),
+        )
+
+
+# %% running the demonstration
+
+
+def main(
+    *,
+    executor_type: type[PlanExecutor],
+    collision_avoidance: bool = True,
+    headless: bool = False,
+) -> World:
+    """
+    Run the demonstration, silently if the command line says ``--silent``.
+
+    :param executor_type: The executor running the plan, which decides whether it drives
+        the real robot or simulates it.
+    :param collision_avoidance: Whether the statechart avoids collisions.
+    :param headless: Whether the physics runs without a viewer.
+    :return: The world the HSR handled the objects in.
+    """
+    parser = ArgumentParser(
+        description="The pick-and-place demonstration of milestone 1."
+    )
+    parser.add_argument(
+        "--silent",
+        action="store_true",
+        help="only log what the robot says, without saying it out loud",
+    )
+    arguments = parser.parse_args()
+    return PickAndPlaceDemonstration(
+        executor_type=executor_type,
+        is_silent=arguments.silent,
+        collision_avoidance=collision_avoidance,
+        headless=headless,
+    ).run()
