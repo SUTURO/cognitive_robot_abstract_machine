@@ -9,22 +9,23 @@ Run it from this folder::
 
 from __future__ import annotations
 
-from dataclasses import dataclass, replace
+from dataclasses import dataclass
 
 from coraplex.demonstrations import RobotDemonstration
 from coraplex.plans.context_extensions import RobotAccess
 from coraplex.plans.executors import PhysicallySimulatedPlanExecutor, PlanExecutor
 from coraplex.robot_plans.actions.core.container import OpenAction
+from coraplex.robot_plans.actions.core.navigation import NavigateAction
 from coraplex.robot_plans.actions.core.robot_body import ParkArmsAction
 from cramph.composites import Sequence
 from cramph.context import ContextExtension, StatechartContext
 from cramph.statechart import Statechart
 from krrood_spatial_math.spatial_types import (
     Pose,
+    Pose2D,
     RotationMatrix,
     Vector3,
 )
-from semantic_digital_twin.datastructures.definitions import StaticJointState
 from semantic_digital_twin.grasping.grasp_candidates import GraspCandidate
 from semantic_digital_twin.predefined_maps.kitchen_environment import (
     KitchenEnvironment,
@@ -44,7 +45,8 @@ from semantic_digital_twin.world import World
 @dataclass(kw_only=True)
 class LaundryDemonstration(RobotDemonstration):
     """
-    The robot opens the cracked open door of the washing machine by reaching behind it.
+    The robot drives to the washing machine and opens its cracked open door by reaching
+    behind it.
     """
 
     door_crack_angle: float = 0.2
@@ -57,7 +59,7 @@ class LaundryDemonstration(RobotDemonstration):
     standing_distance: float = 0.9
     """
     How far in front of the centre of the washing machine's footprint the robot's base
-    starts, facing the machine, in meters.
+    stops, facing the machine, in meters.
     """
 
     def scene_specification(self) -> WorldSpecification:
@@ -65,29 +67,6 @@ class LaundryDemonstration(RobotDemonstration):
 
     def robot_specification(self) -> RobotSpecification:
         return RobotSpecification(self.used_robot)
-
-    def build_simulated_world(self) -> World:
-        """
-        :meth:`RobotDemonstration.build_simulated_world`, with the robot starting
-        :attr:`standing_distance` in front of the washing machine, facing it, and its
-        arms parked, so the robot does not start with an outstretched arm inside the
-        furniture.
-        """
-        world = self.build_scene()
-        standing_pose = Pose.from_xyz_rpy(
-            x=-self.standing_distance,
-            reference_frame=self._washing_machine(world=world).root,
-        )
-        robot = replace(
-            self.robot_specification(),
-            localization_pose=world.transform(
-                standing_pose, world.root
-            ).homogeneous_matrix,
-        ).spawn(world)
-        # Tiago starts in a T pose otherwise
-        for arm in robot.all_arms:
-            arm.get_joint_state_by_type(StaticJointState.PARK).apply_to(world)
-        return world
 
     def is_scene_populated(self, world: World) -> bool:
         return bool(world.get_semantic_annotations_by_type(WashingMachine))
@@ -108,7 +87,7 @@ class LaundryDemonstration(RobotDemonstration):
 
     def build_statechart(self, context: StatechartContext) -> Statechart:
         """
-        Park the arms and open the door with the arm whose wrist is closest to the door
+        Park the arms, drive to the washing machine and open the door with the arm whose wrist is closest to the door
         handle, by reaching over the rim of the door ring at its grip recess, the
         fingers closing across the ring so one of them ends up behind the door.
         """
@@ -134,12 +113,19 @@ class LaundryDemonstration(RobotDemonstration):
                 reference_frame=handle,
             ),
         )
+        standing_pose = world.transform(
+            Pose.from_xyz_rpy(
+                x=-self.standing_distance, reference_frame=washing_machine.root
+            ),
+            world.root,
+        )
         statechart = Statechart(context=context)
         statechart.add_node(
             node=Sequence(
                 nodes=[
                     ParkArmsAction(arms=robot.all_arms),
-                    OpenAction(grasp=grasp, arm=arm),
+                    NavigateAction(planar_goal_pose=Pose2D.from_pose(standing_pose)),
+                    OpenAction(grasp_candidate=grasp, arm=arm),
                     ParkArmsAction(arms=robot.all_arms),
                 ]
             )
