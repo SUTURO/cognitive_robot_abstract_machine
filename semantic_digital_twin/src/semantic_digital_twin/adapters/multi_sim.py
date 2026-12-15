@@ -1,3 +1,8 @@
+"""
+Conversion of worlds into MultiSim simulations, with their cameras, lights and MuJoCo
+properties.
+"""
+
 from __future__ import annotations
 
 import logging
@@ -6,7 +11,15 @@ import hashlib
 import os
 import tempfile
 from pathlib import Path
-from typing_extensions import Generic, Any, ClassVar, Iterator, TypeVar
+from typing_extensions import (
+    Generic,
+    Any,
+    ClassVar,
+    Iterator,
+    Self,
+    TypeVar,
+    TYPE_CHECKING,
+)
 
 import time
 from datetime import timedelta
@@ -29,10 +42,12 @@ from physics_simulators.base_simulator import (
     SimulatorCallbackResult,
     SimulatorConstraints,
 )
+from krrood.adapters.json_field import JSONField
+from krrood.adapters.json_serializer import ExternalClassJSONSerializer
 from krrood.exceptions import UnboundGenericParameter
-from krrood.ormatic.utils import classproperty
+from krrood.patterns.classproperty import classproperty
 from krrood.patterns.subclass_safe_generic import SubClassSafeGeneric
-from krrood.utils import recursive_subclasses
+from krrood.utils import get_full_class_name, recursive_subclasses
 from scipy.spatial.transform import Rotation
 from trimesh.visual import TextureVisuals
 
@@ -40,6 +55,7 @@ from semantic_digital_twin.callbacks.callback import (
     ModelChangeCallback,
     StateChangeCallback,
 )
+from semantic_digital_twin.datastructures.camera_model import PinholeCameraModel
 from semantic_digital_twin.datastructures.prefixed_name import PrefixedName
 from semantic_digital_twin.datastructures.unique_entity_names import UniqueEntityNames
 from semantic_digital_twin.exceptions import (
@@ -79,7 +95,10 @@ from semantic_digital_twin.world_description.geometry import (
     MeshFileFormat,
     Color,
 )
-from semantic_digital_twin.world_description.contact import ContactParameters
+from semantic_digital_twin.world_description.contact import (
+    ContactFriction,
+    ContactParameters,
+)
 from semantic_digital_twin.world_description.world_entity import (
     Region,
     Body,
@@ -102,6 +121,13 @@ from semantic_digital_twin.world_description.world_modification import (
     AddActuatorModification,
     AddConnectionModification,
 )
+
+if TYPE_CHECKING:
+    from rclpy.node import Node
+    from semantic_digital_twin.datastructures.camera_model import (
+        FieldOfViewCameraModel,
+    )
+    from semantic_digital_twin.robots.robot_parts import Camera
 
 logger = logging.getLogger(__name__)
 
@@ -166,6 +192,70 @@ class MujocoActuatorProperty(StrEnum):
     """
 
 
+class MujocoContactDimensionality(IntEnum):
+    """
+    The dimensions MuJoCo resolves a contact in, its ``condim``, which decide which
+    friction coefficients of the contact act. MuJoCo resolves a contact in
+    :attr:`SLIDING` unless told otherwise, and in the more dimensions of its two geoms.
+
+    For more information, see:
+    https://mujoco.readthedocs.io/en/stable/modeling.html#contact
+    """
+
+    FRICTIONLESS = 1
+    """
+    Only the push along the contact normal; no friction acts.
+    """
+
+    SLIDING = 3
+    """
+    Sliding friction acts; the bodies are free to turn against each other.
+    """
+
+    SLIDING_AND_TORSIONAL = 4
+    """
+    Sliding and torsional friction act, so the bodies also resist turning around the
+    contact normal.
+    """
+
+    SLIDING_TORSIONAL_AND_ROLLING = 6
+    """
+    Sliding, torsional and rolling friction act, so the bodies also resist rolling over
+    each other.
+    """
+
+    @classmethod
+    def from_friction(cls, *, friction: ContactFriction) -> MujocoContactDimensionality:
+        """
+        :param friction: The friction a geom offers.
+        :return: The fewest dimensions in which every coefficient of `friction` that is
+            not zero acts.
+        """
+        if friction.rolling != 0:
+            return cls.SLIDING_TORSIONAL_AND_ROLLING
+        if friction.torsional != 0:
+            return cls.SLIDING_AND_TORSIONAL
+        if friction.sliding != 0:
+            return cls.SLIDING
+        return cls.FRICTIONLESS
+
+    def acting_friction(self, *, friction: ContactFriction) -> ContactFriction:
+        """
+        :param friction: The coefficients a geom declares.
+        :return: The coefficients of `friction` that act in these dimensions, the others
+            zero.
+        """
+        return ContactFriction(
+            sliding=friction.sliding if self >= self.SLIDING else 0.0,
+            torsional=(
+                friction.torsional if self >= self.SLIDING_AND_TORSIONAL else 0.0
+            ),
+            rolling=(
+                friction.rolling if self >= self.SLIDING_TORSIONAL_AND_ROLLING else 0.0
+            ),
+        )
+
+
 class GeomVisibilityAndCollisionType(IntEnum):
     """
     Enumeration of geometric visibility and collision attributes.
@@ -221,9 +311,9 @@ class MultiSimCamera(SimulatorAdditionalProperty):
     The name of the camera.
     """
 
-    body: Any = None
+    body: Body | None = None
     """
-    The body that the camera is attached to. This can be set to the name of the body or a reference to the body object itself.
+    The body the camera is attached to.
     """
 
 
@@ -1060,6 +1150,42 @@ class MujocoCamera(MultiSimCamera):
     Orientation of the camera frame.
     """
 
+    @classproperty
+    def quaternion_in_optical_frame(cls) -> list[float]:
+        """
+        The :attr:`quaternion` of a camera on an optical frame that looks along it.
+
+        MuJoCo cameras look along their negative z axis with positive y up, optical
+        frames along positive z with positive y down.
+
+        :return: The quaternion orientation with the scalar component first.
+        """
+        return Rotation.from_euler("x", numpy.pi).as_quat(scalar_first=True).tolist()
+
+    @classmethod
+    def mount(cls, *, camera: Camera[FieldOfViewCameraModel]) -> Self:
+        """
+        Attach a MuJoCo camera that renders what ``camera`` sees to its optical frame,
+        named after that frame. Only a simulation built afterwards contains it.
+
+        :param camera: The semantic camera whose images to render.
+        :return: The attached MuJoCo camera.
+        """
+        pinhole = PinholeCameraModel.from_field_of_view(
+            resolution=camera.resolution, field_of_view=camera.field_of_view
+        )
+        resolution = [float(camera.resolution.width), float(camera.resolution.height)]
+        mujoco_camera = cls(
+            name=camera.root.name.name,
+            body=camera.root,
+            quaternion=cls.quaternion_in_optical_frame,
+            resolution=resolution,
+            focal_pixel=[pinhole.focal_length_x, pinhole.focal_length_y],
+            sensor_size=resolution,
+        )
+        camera.root.add_simulator_property(mujoco_camera)
+        return mujoco_camera
+
     @staticmethod
     def _look_at_rotation(
         camera_position: Point3, target_position: Point3
@@ -1191,6 +1317,46 @@ class MujocoLight(MultiSimLight):
     """
     Radius of the light's bulb, used for soft shadows.
     """
+
+
+# %% json of MuJoCo's enums
+
+
+class MujocoEnumJSONKey(StrEnum):
+    """
+    The keys of a serialized MuJoCo enum member besides its type.
+    """
+
+    VALUE = "value"
+    """
+    The integer MuJoCo gives the member.
+    """
+
+
+@dataclass
+class MujocoEnumJSONSerializer(ExternalClassJSONSerializer[None]):
+    """
+    Json serializer for the enums MuJoCo defines, such as :class:`mujoco.mjtLimited`,
+    so that the simulator properties carrying them can be synchronized.
+
+    The enums are bound from C and share no Python base class, which is why T is set to
+    None and they are recognized by the module that defines them.
+    """
+
+    @classmethod
+    def to_json(cls, *, instance: Any, **kwargs) -> dict[str, Any]:
+        return {
+            JSONField.TYPE: get_full_class_name(instance.__class__),
+            MujocoEnumJSONKey.VALUE: int(instance),
+        }
+
+    @classmethod
+    def from_json(cls, *, data: dict[str, Any], clazz: type, **kwargs: Any) -> Any:
+        return clazz(data[MujocoEnumJSONKey.VALUE])
+
+    @classmethod
+    def matches_generic_type(cls, *, clazz: type) -> bool:
+        return clazz.__module__ == mujoco.mjtLimited.__module__
 
 
 @dataclass
@@ -1987,14 +2153,10 @@ The type of wheeled drive a realisation realises.
 @dataclass
 class MujocoWheeledDriveJoints(MujocoConnectionJoints[DriveType], ABC):
     """
-    A wheeled drive. If servos drive the degrees of freedom it is commanded with, it is
-    built as a slide along x, a slide along y and a hinge about z, all in the drive's
-    ``odom`` frame: the servos push its base across the floor at the commanded
-    velocity, and the positions the joints reach are the drive's odometry. Otherwise it
-    is built as no joint at all and its base stays where it is built.
+    A wheeled drive whose commanded degrees of freedom move its base in the ``odom``
+    frame and provide odometry. Without servos its base remains fixed.
 
-    The joints hold the base at its height, so no floor can carry it; the bodies the
-    drive carries do not collide with any :class:`Floor`, which would only drag them.
+    The drive holds the base at its height; carried bodies do not collide with floors.
     """
 
     @classproperty
@@ -2085,7 +2247,7 @@ class MujocoWheeledDriveJoints(MujocoConnectionJoints[DriveType], ABC):
         carried_bodies = self.carried_bodies
         for floor in self.world.get_semantic_annotations_by_type(Floor):
             for body in carried_bodies:
-                builder.exclude_contact(body, floor.root)
+                builder.exclude_contact(body_a=body, body_b=floor.root)
 
     def home_joint_positions(self) -> list[float]:
         return [self.world.state[axis.measured.id].position for axis in self.axes]
@@ -2461,11 +2623,11 @@ class MultiSimBuilder(ABC):
         self.element_names = SimulatorModelNames()
         self._start_build(file_path=file_path)
 
-        for body in world.bodies_topologically_sorted:
-            self.build_body(body=body)
-
-        for region in world.regions:
-            self.build_region(region=region)
+        for entity in world.kinematic_structure_entities_topologically_sorted:
+            if isinstance(entity, Body):
+                self.build_body(body=entity)
+            elif isinstance(entity, Region):
+                self.build_region(region=entity)
 
         for connection in world.connections_topologically_sorted:
             self._build_connection(connection=connection)
@@ -2637,6 +2799,12 @@ class MujocoBuilder(MultiSimBuilder):
 
     spec: mujoco.MjSpec = field(default=mujoco.MjSpec())
 
+    region_opacity: float = 0.2
+    """
+    How opaque the shapes of a region are drawn, whatever the opacity of their own color,
+    so what lies inside a region stays visible.
+    """
+
     minimum_mass: float = 1e-3
     """
     The mass, in kilograms, every body weighs at least, so that a frame without an
@@ -2752,6 +2920,9 @@ class MujocoBuilder(MultiSimBuilder):
         geom_props = MujocoGeomConverter.convert(
             shape, visible=is_visible, collidable=is_collidable
         )
+        if isinstance(parent, Region):
+            *color, _ = geom_props[MujocoGeomConverter.rgba_str]
+            geom_props[MujocoGeomConverter.rgba_str] = [*color, self.region_opacity]
         parent_body_spec = self.body_spec_of(parent)
         if geom_props["type"] == mujoco.mjtGeom.mjGEOM_MESH:
             if not self._parse_geom(geom_props=geom_props):
@@ -2772,6 +2943,9 @@ class MujocoBuilder(MultiSimBuilder):
         contact = shape.get_simulator_property_of_type(ContactParameters)
         if contact is not None:
             geom_props["friction"] = contact.friction.to_list()
+            geom_props["condim"] = MujocoContactDimensionality.from_friction(
+                friction=contact.friction
+            )
             if contact.stiffness is not None:
                 geom_props["solref"] = contact.stiffness.to_list()
             if contact.impedance is not None:
@@ -2824,8 +2998,11 @@ class MujocoBuilder(MultiSimBuilder):
         copy_file_path = Path(
             self._asset_file_path_for(mesh_file_path, suffix=f".{MeshFileFormat.OBJ}")
         )
+        mesh = trimesh.load(mesh_file_path, force="mesh")
+        if isinstance(mesh.visual, TextureVisuals):
+            mesh.visual.material.name = copy_file_path.stem
         text, resources = trimesh.exchange.obj.export_obj(
-            trimesh.load(mesh_file_path, force="mesh"),
+            mesh,
             return_texture=True,
             mtl_name=copy_file_path.with_suffix(".mtl").name,
         )
@@ -3151,6 +3328,12 @@ class MujocoBuilder(MultiSimBuilder):
                 entity_type=mujoco.mjtObj.mjOBJ_CAMERA,
                 action="add",
             )
+        width, height = camera_props["resolution"]
+        offscreen_framebuffer = self.spec.visual.global_
+        offscreen_framebuffer.offwidth = max(offscreen_framebuffer.offwidth, int(width))
+        offscreen_framebuffer.offheight = max(
+            offscreen_framebuffer.offheight, int(height)
+        )
 
     def _build_light(self, light: MultiSimLight):
         """
@@ -3255,9 +3438,9 @@ class MujocoBuilder(MultiSimBuilder):
         if pair in excluded:
             return
         excluded.add(pair)
-        self.exclude_contact(body_a, body_b)
+        self.exclude_contact(body_a=body_a, body_b=body_b)
 
-    def exclude_contact(self, body_a: Body, body_b: Body) -> None:
+    def exclude_contact(self, *, body_a: Body, body_b: Body) -> None:
         """
         Tell MuJoCo never to check the two bodies for contact with each other.
 
@@ -4023,8 +4206,10 @@ class MujocoServoCommands:
     """
 
 
-@dataclass(eq=False)
+@dataclass(eq=False, kw_only=True)
 class MujocoSynchronizer(MultiSimSynchronizer):
+    """Synchronize a semantic world with a MuJoCo simulation."""
+
     simulator: MujocoSimulator
     entity_converter: type[EntityConverter] = field(default=MujocoConverter)
     entity_spawner: type[EntitySpawner] = field(default=MujocoEntitySpawner)
@@ -4793,6 +4978,8 @@ class MujocoSimulationSnapshot:
 
 
 class MujocoSim(MultiSim):
+    """Simulate a semantic world with MuJoCo."""
+
     simulator_class: ClassVar[type[BaseSimulator]] = MujocoSimulator
     synchronizer_class: ClassVar[type[MultiSimSynchronizer]] = MujocoSynchronizer
     builder_class: ClassVar[type[MultiSimBuilder]] = MujocoBuilder
@@ -4889,3 +5076,44 @@ class MujocoSim(MultiSim):
         return mujoco.mj_stateSize(
             self.simulator._mj_model, mujoco.mjtState.mjSTATE_INTEGRATION
         )
+
+
+# %% perception in a simulation
+
+
+@dataclass(kw_only=True)
+class SimulatedPerception(ABC):
+    """
+    The perception of a robot in a :class:`MujocoSim`: cameras the simulation renders,
+    and what perceives through them.
+    """
+
+    @abstractmethod
+    def mount_cameras(self, *, world: World) -> None:
+        """
+        Attach the cameras to ``world``, before the simulation of ``world`` is built.
+
+        :param world: The world holding the robot whose cameras are perceived through.
+        """
+
+    @abstractmethod
+    def start_perceiving(self, *, simulation: MujocoSim, ros_node: Node) -> None:
+        """
+        Start perceiving through the cameras of :meth:`mount_cameras`.
+
+        :param simulation: The running simulation of the world the cameras were mounted
+            in.
+        :param ros_node: The node to communicate through.
+        """
+
+    @abstractmethod
+    def capture_frame(self) -> None:
+        """
+        Deliver what the cameras see now, so the next query is answered about it.
+        """
+
+    @abstractmethod
+    def stop_perceiving(self) -> None:
+        """
+        Stop what :meth:`start_perceiving` started; does nothing if it never ran.
+        """

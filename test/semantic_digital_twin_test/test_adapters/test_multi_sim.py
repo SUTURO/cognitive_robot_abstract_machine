@@ -1,3 +1,9 @@
+"""
+Tests of building worlds for MuJoCo and simulating them through MultiSim.
+"""
+
+from __future__ import annotations
+
 import logging
 import os
 from datetime import timedelta
@@ -60,6 +66,7 @@ from semantic_digital_twin.adapters.multi_sim import (
     MujocoSim,
     MujocoActuator,
     MujocoBuilder,
+    MujocoContactDimensionality,
     MujocoGeom,
     MujocoLight,
     MujocoSynchronizer,
@@ -657,6 +664,58 @@ def test_contact_declarations_and_gravity_compensation_survive_a_round_trip(tmp_
         GravityCompensation(fraction=0.5)
     )
     assert parsed_shape.get_simulator_property_of_type(ContactParameters) == contact
+
+
+def test_a_shape_with_contact_parameters_resolves_all_of_its_friction(tmp_path):
+    """
+    MuJoCo ignores the torsional and rolling friction of a contact resolved in fewer
+    dimensions, which would leave a held object free to pivot between the fingers.
+    """
+    world = World()
+    with world.modify_world():
+        root = Body(name=PrefixedName("root"))
+        world.add_body(root)
+        link = Body(
+            name=PrefixedName("link"),
+            collision=ShapeCollection([Box(scale=Scale(1, 1, 1))]),
+        )
+        ContactParameters.create_for_grasped_object().apply_to([link])
+        world.add_kinematic_structure_entity(link)
+        world.add_connection(FixedConnection(parent=root, child=link))
+
+    builder = MujocoBuilder()
+    builder.build_world(world=world, file_path=str(tmp_path / "scene.xml"))
+
+    [geom] = [
+        geom
+        for body in builder.spec.bodies
+        for geom in body.geoms
+        if body.name == "link"
+    ]
+    assert geom.condim == MujocoContactDimensionality.SLIDING_TORSIONAL_AND_ROLLING
+
+
+def test_a_parsed_geom_resolves_its_contacts_in_the_dimensions_it_declared(tmp_path):
+    scene = os.path.join(
+        os.path.dirname(os.path.abspath(__file__)),
+        "dataset",
+        "contact_dimensionality_scene.xml",
+    )
+    declared = mujoco.MjSpec.from_file(scene)
+    builder = MujocoBuilder()
+    builder.build_world(
+        world=MJCFParser(scene).create_world(), file_path=str(tmp_path / "scene.xml")
+    )
+
+    assert {
+        body.name: [geom.condim for geom in body.geoms]
+        for body in builder.spec.bodies
+        if body.geoms
+    } == {
+        body.name: [geom.condim for geom in body.geoms]
+        for body in declared.bodies
+        if body.geoms
+    }
 
 
 def test_a_simulated_body_weighs_what_its_inertial_says_not_what_its_shapes_would():
@@ -1825,6 +1884,49 @@ def test_a_textured_mesh_written_as_glb_keeps_its_texture(tmp_path):
 
     [texture] = builder.spec.textures
     assert Image.open(texture.file).convert("RGB").getpixel((0, 0)) == texture_color
+
+
+def test_textured_glb_meshes_in_one_directory_each_keep_their_own_texture(tmp_path):
+    """
+    Two GLB meshes whose materials have no name, lying in one directory, are each
+    textured with their own image in the scene MuJoCo loads.
+    """
+    texture_colors = {"milk_carton": (250, 250, 250), "cereal_box": (200, 120, 0)}
+    shared_directory = tmp_path / "objects"
+    shared_directory.mkdir()
+    world = World()
+    with world.modify_world():
+        root = Body(name=PrefixedName(name="root"))
+        world.add_body(body=root)
+        for mesh_name, texture_color in texture_colors.items():
+            written_file = _textured_tetrahedron_as_glb(
+                tmp_path, texture_color=texture_color
+            )
+            glb_file = shared_directory / f"{mesh_name}.{MeshFileFormat.GLB}"
+            os.replace(written_file, glb_file)
+            body = Body(
+                name=PrefixedName(name=mesh_name),
+                visual=ShapeCollection(
+                    shapes=[Mesh(filename=str(glb_file), scale=Scale(x=1, y=1, z=1))]
+                ),
+            )
+            world.add_kinematic_structure_entity(kinematic_structure_entity=body)
+            world.add_connection(connection=FixedConnection(parent=root, child=body))
+    builder = MujocoBuilder()
+    scene_file = tmp_path / "scene.xml"
+
+    builder.build_world(world=world, file_path=str(scene_file))
+
+    model = mujoco.MjModel.from_xml_path(str(scene_file))
+    rendered_colors = {}
+    for mesh_name in texture_colors:
+        [geom] = builder.spec.body(mesh_name).geoms
+        texture_id = model.mat_texid[model.material(geom.material).id][
+            mujoco.mjtTextureRole.mjTEXROLE_RGB
+        ]
+        texture_pixels = model.tex_data[model.tex_adr[texture_id] :]
+        rendered_colors[mesh_name] = tuple(int(value) for value in texture_pixels[:3])
+    assert rendered_colors == texture_colors
 
 
 # %% stepped simulation
