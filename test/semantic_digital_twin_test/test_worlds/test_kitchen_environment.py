@@ -343,3 +343,72 @@ def test_dining_table_leg_reaches_from_floor_to_plate(
     leg = collision_world_bounds(kitchen_world, f"dining_table_leg_{leg_index}")
 
     assert np.allclose(leg[:, 2], [0.0, plate[0, 2]], atol=1e-6)
+
+
+# %% walls
+
+
+def test_wall_beside_the_refrigerator_return_meets_it(
+    kitchen_world: World,
+) -> None:
+    """
+    No gap is left between the refrigerator wall return and the wall that runs on to the
+    door.
+    """
+    wall_return = collision_world_bounds(kitchen_world, "south_wall2")
+    wall = collision_world_bounds(kitchen_world, "south_wall3")
+
+    assert wall[0, 1] <= wall_return[0, 1]
+
+
+def test_lower_door_jamb_stands_at_its_measured_position(
+    kitchen: KitchenEnvironment, kitchen_world: World
+) -> None:
+    """
+    The lower jamb of the door lies at its measured position and the wall below it ends
+    there.
+    """
+    jamb = collision_world_bounds(kitchen_world, "south_wall4")
+    wall = collision_world_bounds(kitchen_world, "south_wall3")
+
+    assert np.isclose(
+        jamb[:, 1].mean(), kitchen.measurements.south_door_lower_jamb_center_y
+    )
+    assert np.isclose(wall[1, 1], jamb[1, 1])
+
+
+def test_curved_corner_matches_its_measured_circle(
+    kitchen: KitchenEnvironment, kitchen_world: World
+) -> None:
+    """
+    The curved wall corner is centred on its measured centre with its measured radius.
+    """
+    bounds = collision_world_bounds(kitchen_world, "north_west_wall_body")
+
+    assert np.allclose(
+        bounds[:, :2].mean(axis=0),
+        [
+            kitchen.measurements.curved_corner_center_x,
+            kitchen.measurements.curved_corner_center_y,
+        ],
+    )
+    assert np.isclose(
+        np.ptp(bounds[:, 0]) / 2, kitchen.measurements.curved_corner_radius
+    )
+
+
+@pytest.mark.parametrize(("wall_name", "axis"), [("west_wall", 0), ("north_wall", 1)])
+def test_wall_runs_into_the_curved_corner(
+    kitchen: KitchenEnvironment, kitchen_world: World, wall_name: str, axis: int
+) -> None:
+    """
+    The west wall and the window wall both reach past the curved corner's rim, so no gap
+    is left beside it.
+    """
+    wall = collision_world_bounds(kitchen_world, wall_name)
+    corner_center = [
+        kitchen.measurements.curved_corner_center_x,
+        kitchen.measurements.curved_corner_center_y,
+    ][axis]
+
+    assert wall[1, axis] > corner_center - kitchen.measurements.curved_corner_radius
