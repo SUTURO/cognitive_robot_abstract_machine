@@ -26,7 +26,6 @@ from cramph.statechart import Statechart
 from krrood.patterns.called_positionally import called_positionally
 from krrood_spatial_math.spatial_types import Pose
 from rclpy.action import ActionClient
-from robokudo.annotators.detected_objects_announcer import RobotVoiceInput
 from robokudo.annotators.exceptions import RobotVoiceMessagesUnavailable
 from robokudo_msgs.msg import ObjectDesignator
 from rosidl_runtime_py.utilities import get_action, get_message
@@ -34,7 +33,7 @@ from semantic_digital_twin.datastructures.definitions import TorsoState
 from semantic_digital_twin.predefined_maps.kitchen_environment import (
     KitchenEnvironment,
 )
-from semantic_digital_twin.robots.hsrb import HSRB
+from semantic_digital_twin.robots.hsrb import HSRB, HSRBSpeechEngine
 from semantic_digital_twin.robots.robot_parts import AbstractRobot
 from semantic_digital_twin.semantic_annotations.semantic_annotations import Sofa
 from semantic_digital_twin.specifications.connections import (
@@ -474,8 +473,10 @@ class SayWhatIsSeenDemonstration(RobotDemonstration):
             sourced.
         """
         self.ros_node.get_logger().info(sentence)
-        if find_spec(RobotVoiceInput.MESSAGE.split("/")[0]) is None:
-            raise RobotVoiceMessagesUnavailable(message_type=RobotVoiceInput.MESSAGE)
+        if find_spec(HSRBSpeechEngine.message_type.split("/")[0]) is None:
+            raise RobotVoiceMessagesUnavailable(
+                message_type=HSRBSpeechEngine.message_type
+            )
         talk_request_type = get_action(RobotVoiceAction.INTERFACE)
         talk_request_client = ActionClient(
             self.ros_node, talk_request_type, RobotVoiceAction.SERVER
@@ -488,7 +489,7 @@ class SayWhatIsSeenDemonstration(RobotDemonstration):
             )
             talk_request_client.destroy()
             return
-        voice_message_type = get_message(RobotVoiceInput.MESSAGE)
+        voice_message_type = get_message(HSRBSpeechEngine.message_type)
         talk_request_client.send_goal(
             talk_request_type.Goal(
                 data=voice_message_type(
