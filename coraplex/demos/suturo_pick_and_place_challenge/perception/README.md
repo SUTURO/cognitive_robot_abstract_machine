@@ -1,6 +1,6 @@
 # Perception demos
 
-The YOLO weights `ultimate_model_v8_1.26.2.pt` are in `models/`.
+The YOLO weights `ultimate_model_v26_1.26.5.pt` are in `models/`.
 
 ## `robot/` – on the real HSR
 

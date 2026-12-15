@@ -16,10 +16,10 @@ class ModelFile(PathEnumeration):
     The YOLO weights in the ``models`` folder next to the perception demos.
     """
 
-    ULTIMATE_MODEL_V8 = (
-        Path(__file__).resolve().parents[2] / "models" / "ultimate_model_v8_1.26.2.pt"
+    ULTIMATE_MODEL_V26 = (
+        Path(__file__).resolve().parents[2] / "models" / "ultimate_model_v26_1.26.5.pt"
     )
     """
-    The SUTURO YOLO model with 148 classes of household objects, such as ``cup_small``
+    The SUTURO YOLO model with 152 classes of household objects, such as ``cup_small``
     and ``muesli_koelln_box_honeynut``.
     """

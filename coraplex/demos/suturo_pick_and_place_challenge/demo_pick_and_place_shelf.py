@@ -20,7 +20,7 @@ from __future__ import annotations
 import re
 from abc import ABC, abstractmethod
 from dataclasses import dataclass, field
-from enum import Enum, StrEnum
+from enum import StrEnum
 from importlib.util import find_spec
 from itertools import groupby
 from pathlib import Path
@@ -75,14 +75,10 @@ from semantic_digital_twin.semantic_annotations.semantic_annotations import (
     Bowl,
     Cereal,
     Cup,
-    Cutlery,
     DiningTable,
     Floor,
     Food,
-    Mug,
-    Plate,
     Pringles,
-    Produce,
     ShelfLayer,
     TrashCan,
 )
@@ -110,13 +106,10 @@ from typing_extensions import TYPE_CHECKING, Iterable
 from exceptions import ObjectToDiscardNotSeen, ObjectToShelveNotSeen
 from perception.robot.shelf_ontology import (
     BreakfastCereal,
-    BreakfastMilk,
-    Condiment,
-    Drink,
-    PantryFood,
+    DetectedObjectCategory,
+    MilkDrink,
     ShelfMatch,
     ShelfNeighbour,
-    Snack,
     Soda,
 )
 
@@ -849,134 +842,6 @@ class SurveyedArea:
         ]
 
 
-# %% the categories of the classes the YOLO model detects
-
-
-@dataclass(kw_only=True, frozen=True)
-class ClassNameCategory:
-    """
-    The category in the ontology of the classes whose names begin alike.
-    """
-
-    class_name_prefixes: tuple[str, ...]
-    """
-    The beginnings of the names of the classes in :attr:`category`.
-    """
-
-    category: type[IsGraspable]
-    """
-    The category of the classes.
-    """
-
-
-class DetectedObjectCategory(Enum):
-    """
-    The categories in the ontology of the classes the YOLO model detects.
-    """
-
-    BREAKFAST_CEREAL = ClassNameCategory(
-        class_name_prefixes=("cereal_", "muesli_"), category=BreakfastCereal
-    )
-    BREAKFAST_MILK = ClassNameCategory(
-        class_name_prefixes=("milk_", "buttermilk_", "sojadrink_"),
-        category=BreakfastMilk,
-    )
-    DRINK = ClassNameCategory(
-        class_name_prefixes=("soda_", "juice_", "water_", "icetea_", "energy"),
-        category=Drink,
-    )
-    SNACK = ClassNameCategory(
-        class_name_prefixes=(
-            "chips_",
-            "candy_",
-            "cracker_",
-            "wafer_",
-            "honeywafers_",
-            "liquorice_",
-            "marshmallow_",
-            "trail_mix",
-        ),
-        category=Snack,
-    )
-    CONDIMENT = ClassNameCategory(
-        class_name_prefixes=(
-            "mayonnaise_",
-            "mustard_",
-            "ketchup_",
-            "salt_",
-            "seasalt_",
-            "mill_salt",
-            "oregano_",
-            "sauce_",
-        ),
-        category=Condiment,
-    )
-    PANTRY_FOOD = ClassNameCategory(
-        class_name_prefixes=(
-            "tomatosoup_",
-            "soup_",
-            "corn_",
-            "fish_tuna",
-            "pottedmeat_",
-            "sausage_",
-            "vegetables_",
-            "pasta_",
-            "spaghetti_",
-            "rice_",
-            "sugar_",
-            "pancakemix_",
-            "gelatine_",
-            "pudding_",
-            "groundcoffee_",
-            "cappuccinopowder_",
-            "tea_",
-            "teabag_",
-            "sprinkles_",
-        ),
-        category=PantryFood,
-    )
-    PRODUCE = ClassNameCategory(
-        class_name_prefixes=(
-            "apple",
-            "banana",
-            "cucumber",
-            "grapes",
-            "lemon",
-            "orange",
-            "peach",
-            "pear",
-            "plum",
-            "strawberry",
-            "tangerine",
-            "zucchini",
-        ),
-        category=Produce,
-    )
-    CUP = ClassNameCategory(class_name_prefixes=("cup_",), category=Cup)
-    MUG = ClassNameCategory(class_name_prefixes=("mug_",), category=Mug)
-    BOWL = ClassNameCategory(class_name_prefixes=("bowl_",), category=Bowl)
-    PLATE = ClassNameCategory(class_name_prefixes=("plate_", "saucer_"), category=Plate)
-    CUTLERY = ClassNameCategory(
-        class_name_prefixes=("fork_", "knife_", "spoon_"), category=Cutlery
-    )
-
-    @classmethod
-    def categorize(cls, *, class_name: str) -> type[IsGraspable]:
-        """
-        :param class_name: A class the YOLO model detects.
-        :return: The category of ``class_name``, or :class:`IsGraspable` if no member
-            names it.
-        """
-        return next(
-            (
-                member.value.category
-                for member in cls
-                if class_name.startswith(member.value.class_name_prefixes)
-            ),
-            IsGraspable,
-        )
-
-
 # %% the perception the robot sees through
 
 
@@ -1467,7 +1332,7 @@ class ShelvingDemonstration(RobotDemonstration):
             [],
             [
                 ObjectPlacement(
-                    annotation_type=BreakfastMilk,
+                    annotation_type=MilkDrink,
                     body_name=SceneBody.MILK,
                     mesh_file=SceneFile.MILK,
                     spot=SpotOnSurface(x=0.0, y=0.2),

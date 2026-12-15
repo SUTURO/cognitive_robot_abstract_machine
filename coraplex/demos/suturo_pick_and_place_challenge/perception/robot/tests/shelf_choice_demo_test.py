@@ -17,22 +17,26 @@ import pytest
 from coraplex.perception import RoboKudoQuerying
 from coraplex.plans.executors import KinematicallySimulatedPlanExecutor
 from semantic_digital_twin.robots.hsrb import HSRB
-from semantic_digital_twin.semantic_annotations.mixins import IsGraspable
-from semantic_digital_twin.semantic_annotations.semantic_annotations import Food
+from semantic_digital_twin.semantic_annotations.semantic_annotations import (
+    Apple,
+    Cereal,
+    Cup,
+    Fork,
+    Milk,
+)
 from semantic_digital_twin.world import World
+from ultralytics import YOLO
 
 import shelf_choice_demo as demo
 import table_demo
 from perception_m1_robokudo.textured_objects import TexturedObject
+from perception_m1_robokudo.yolo_weights import ModelFile
 from shelf_ontology import (
-    BreakfastCereal,
-    BreakfastFood,
-    BreakfastMilk,
     DetectedObjectCategory,
     Drink,
+    ObjectCategory,
     ShelfMatch,
     ShelfNeighbour,
-    SolidFood,
 )
 from surfaces import HorizontalRegion, LocatedObject, ShelfContents
 
@@ -41,23 +45,108 @@ from .table_demo_test import StandInMesh, designator_in_front
 # %% the categories
 
 
-def test_muesli_is_breakfast_cereal() -> None:
+@pytest.mark.parametrize(
+    ("class_name", "object_category"),
+    [
+        (TexturedObject.MILK_MILSANI_PACK_LACTOSEFREE, ObjectCategory.DRINKS),
+        (TexturedObject.SODA_FANTA_CAN_ZERO, ObjectCategory.DRINKS),
+        ("soda_cocacocla_can_zero", ObjectCategory.DRINKS),
+        (TexturedObject.MUESLI_VITALIS_BOX_NUTMIX, ObjectCategory.FOOD),
+        (TexturedObject.TOMATOSOUP_CAMPBELLI_CAN, ObjectCategory.FOOD),
+        (TexturedObject.MAYONNAISE_REMIA_BOTTLE, ObjectCategory.FOOD),
+        (TexturedObject.CHIPS_STACKED_CAN_ORIGINAL, ObjectCategory.SNACKS),
+        ("apple", ObjectCategory.PRODUCE),
+        ("grapes", ObjectCategory.PRODUCE),
+        ("cucumber", ObjectCategory.PRODUCE),
+        ("cup_small", ObjectCategory.TABLEWARE),
+        ("fork_dinner_redgrip", ObjectCategory.CUTLERY),
+        ("pot_silver", ObjectCategory.COOKWARE),
+        ("dishwashertab_somat_pack", ObjectCategory.CLEANING_SUPPLIES),
+        ("sponge", ObjectCategory.CLEANING_SUPPLIES),
+        ("rubikscube", ObjectCategory.TOYS),
+        ("hammer_woodgrip", ObjectCategory.TOOLS),
+        ("vase_curved_blackblue", ObjectCategory.DECORATIONS),
+    ],
+)
+def test_detected_class_is_in_its_rulebook_category(
+    class_name: str, object_category: ObjectCategory
+) -> None:
     """
-    Muesli is categorized as breakfast cereal by its class name.
+    Each detected class is in the category of the RoboCup@Home rulebook it is stored
+    with.
     """
     assert (
-        DetectedObjectCategory.categorize(
-            class_name=TexturedObject.MUESLI_VITALIS_BOX_NUTMIX
+        ObjectCategory.from_annotation_type(
+            annotation_type=DetectedObjectCategory.categorize(class_name=class_name)
         )
-        is BreakfastCereal
+        is object_category
     )
 
 
-def test_unknown_class_is_only_graspable() -> None:
+def test_lemonade_is_a_drink_not_a_lemon() -> None:
     """
-    A class no category names is only graspable.
+    Lemonade, whose class name begins like the lemon's, is a drink.
     """
-    assert DetectedObjectCategory.categorize(class_name="rubikscube") is (IsGraspable)
+    assert (
+        DetectedObjectCategory.categorize(class_name="lemonade_vilsa_bottle_lime")
+        is Drink
+    )
+
+
+@pytest.mark.parametrize(
+    ("class_name", "shared_world_annotation_type"),
+    [
+        (TexturedObject.MILK_MILSANI_PACK_LACTOSEFREE, Milk),
+        (TexturedObject.MUESLI_VITALIS_BOX_NUTMIX, Cereal),
+        ("apple", Apple),
+        ("cup_small", Cup),
+        ("fork_dinner_redgrip", Fork),
+    ],
+)
+def test_shared_world_knows_the_most_specific_annotation_type(
+    class_name: str, shared_world_annotation_type: type
+) -> None:
+    """
+    An object goes into the shared world as the most specific class
+    :mod:`semantic_digital_twin` defines for it.
+    """
+    assert (
+        DetectedObjectCategory.categorize_in_semantic_digital_twin(
+            class_name=class_name
+        )
+        is shared_world_annotation_type
+    )
+
+
+def test_unknown_class_has_no_category() -> None:
+    """
+    A class no member names is in no category.
+    """
+    assert (
+        ObjectCategory.from_annotation_type(
+            annotation_type=DetectedObjectCategory.categorize(class_name="spaceship")
+        )
+        is None
+    )
+
+
+@pytest.mark.skipif(
+    not ModelFile.ULTIMATE_MODEL_V26.exists(),
+    reason="The YOLO weights are copied into the models folder by hand",
+)
+def test_every_class_the_weights_detect_has_a_category() -> None:
+    """
+    Every class the YOLO weights detect is in a category of the rulebook.
+    """
+    class_names = YOLO(str(ModelFile.ULTIMATE_MODEL_V26)).names.values()
+    assert [
+        class_name
+        for class_name in class_names
+        if ObjectCategory.from_annotation_type(
+            annotation_type=DetectedObjectCategory.categorize(class_name=class_name)
+        )
+        is None
+    ] == []
 
 
 # %% what is said about a shelf layer
@@ -130,109 +219,168 @@ def build_shelf_contents(
     ]
 
 
-def test_shelf_with_breakfast_food_is_chosen_for_the_muesli() -> None:
+def test_milk_goes_to_the_drinks_not_to_the_cereal() -> None:
     """
-    The muesli goes onto the shelf layer with the milk, both breakfast food.
+    The milk goes onto the shelf layer with the Fanta, both drinks, not onto the lower
+    one with the muesli.
     """
     choice = demo.ShelfChoiceDemonstration.choose_shelf(
         all_shelf_contents=build_shelf_contents(
             class_names_per_shelf=[
-                ["soda_fanta_can_zero"],
-                ["milk_ja_pack", "cup_small"],
+                [TexturedObject.SODA_FANTA_CAN_ZERO],
+                [TexturedObject.MUESLI_VITALIS_BOX_NUTMIX],
+            ]
+        ),
+        stored_class_name=TexturedObject.MILK_MILSANI_PACK_LACTOSEFREE,
+    )
+    assert choice == ShelfMatch(
+        shelf_number=1,
+        same_category_neighbour=ShelfNeighbour(
+            spoken_name=LocatedObject.to_spoken_name(
+                class_name=TexturedObject.SODA_FANTA_CAN_ZERO
+            ),
+            category=Drink,
+        ),
+        shelf_is_empty=False,
+    )
+
+
+def test_muesli_goes_to_the_food_not_to_the_snacks() -> None:
+    """
+    The muesli goes onto the shelf layer with the tomato soup, both food, not onto the
+    lower one with the chips, a snack.
+    """
+    choice = demo.ShelfChoiceDemonstration.choose_shelf(
+        all_shelf_contents=build_shelf_contents(
+            class_names_per_shelf=[
+                [TexturedObject.TOMATOSOUP_CAMPBELLI_CAN],
+                [TexturedObject.CHIPS_STACKED_CAN_ORIGINAL],
+                [TexturedObject.MILK_MILSANI_PACK_LACTOSEFREE],
             ]
         ),
         stored_class_name=TexturedObject.MUESLI_VITALIS_BOX_NUTMIX,
     )
-    assert choice == ShelfMatch(
-        shelf_number=2,
-        closest_neighbour=ShelfNeighbour(
-            spoken_name="milk ja pack", category=BreakfastMilk
+    assert (choice.shelf_number, choice.same_category_neighbour.spoken_name) == (
+        1,
+        LocatedObject.to_spoken_name(
+            class_name=TexturedObject.TOMATOSOUP_CAMPBELLI_CAN
         ),
-        shared_categories=[BreakfastFood, Food],
-        shelf_is_empty=False,
     )
 
 
-def test_shelf_with_a_drink_is_chosen_for_the_fanta() -> None:
+def test_apple_goes_to_the_grapes() -> None:
     """
-    The Fanta goes onto the shelf layer with the cola, both drinks.
+    The apple goes onto the shelf layer with the grapes, both loose produce, not onto
+    the lower one with the packed food.
     """
     choice = demo.ShelfChoiceDemonstration.choose_shelf(
         all_shelf_contents=build_shelf_contents(
             class_names_per_shelf=[
-                ["cereal_jumbo_box_special"],
-                ["soda_jumbo_bottle_cola"],
-                [],
+                ["grapes"],
+                [TexturedObject.TOMATOSOUP_CAMPBELLI_CAN],
+            ]
+        ),
+        stored_class_name="apple",
+    )
+    assert choice.shelf_number == 1
+
+
+def test_neighbour_of_the_same_category_is_found_among_others() -> None:
+    """
+    A shelf layer holding an object of the same category among others is chosen.
+    """
+    choice = demo.ShelfChoiceDemonstration.choose_shelf(
+        all_shelf_contents=build_shelf_contents(
+            class_names_per_shelf=[
+                ["cup_small", "soda_cocacocla_can_zero"],
                 [],
             ]
         ),
         stored_class_name=TexturedObject.SODA_FANTA_CAN_ZERO,
     )
-    assert choice == ShelfMatch(
-        shelf_number=2,
-        closest_neighbour=ShelfNeighbour(
-            spoken_name="soda jumbo bottle cola", category=Drink
-        ),
-        shared_categories=[Drink, Food],
-        shelf_is_empty=False,
+    assert (choice.shelf_number, choice.same_category_neighbour.spoken_name) == (
+        1,
+        LocatedObject.to_spoken_name(class_name="soda_cocacocla_can_zero"),
     )
 
 
-def test_shelf_with_solid_food_is_chosen_for_the_mayonnaise() -> None:
+def test_of_unrelated_shelves_the_lower_preferred_one_is_chosen() -> None:
     """
-    The mayonnaise goes onto the shelf layer with the cereal, both solid food, not onto
-    the lower one with the cola, a drink.
+    If no shelf layer holds an object of the same category, the lower of the preferred
+    shelf layers is chosen.
+    """
+    choice = demo.ShelfChoiceDemonstration.choose_shelf(
+        all_shelf_contents=build_shelf_contents(
+            class_names_per_shelf=[["cup_small"], ["rubikscube"], ["pot_silver"], []]
+        ),
+        stored_class_name=TexturedObject.SODA_FANTA_CAN_ZERO,
+    )
+    assert (choice.shelf_number, choice.same_category_neighbour) == (3, None)
+
+
+def test_of_unrelated_preferred_shelves_an_empty_one_is_chosen() -> None:
+    """
+    If no shelf layer holds an object of the same category, an empty preferred shelf
+    layer is chosen before a lower preferred one holding only objects of other
+    categories.
+    """
+    choice = demo.ShelfChoiceDemonstration.choose_shelf(
+        all_shelf_contents=build_shelf_contents(
+            class_names_per_shelf=[["cup_small"], [], ["rubikscube"], ["pot_silver"]]
+        ),
+        stored_class_name=TexturedObject.SODA_FANTA_CAN_ZERO,
+    )
+    assert choice == ShelfMatch(
+        shelf_number=2, same_category_neighbour=None, shelf_is_empty=True
+    )
+
+
+def test_same_category_on_a_preferred_shelf_is_chosen_first() -> None:
+    """
+    Of the shelf layers holding an object of the same category, a preferred one is
+    chosen before the lowest.
     """
     choice = demo.ShelfChoiceDemonstration.choose_shelf(
         all_shelf_contents=build_shelf_contents(
             class_names_per_shelf=[
-                ["cereal_jumbo_box_special"],
-                ["soda_jumbo_bottle_cola"],
                 [],
+                ["soda_cocacocla_can_zero"],
                 [],
+                ["water_jumbo_bottle"],
             ]
         ),
-        stored_class_name=TexturedObject.MAYONNAISE_REMIA_BOTTLE,
+        stored_class_name=TexturedObject.SODA_FANTA_CAN_ZERO,
     )
-    assert choice == ShelfMatch(
-        shelf_number=1,
-        closest_neighbour=ShelfNeighbour(
-            spoken_name="cereal jumbo box special", category=BreakfastCereal
-        ),
-        shared_categories=[SolidFood, Food],
-        shelf_is_empty=False,
-    )
+    assert choice.shelf_number == 2
 
 
-def test_of_unrelated_shelves_the_lowest_is_chosen() -> None:
+def test_same_category_wins_over_a_preferred_shelf() -> None:
     """
-    If no shelf layer holds a related object, the lowest is chosen.
+    A shelf layer holding an object of the same category is chosen even if it is not
+    a preferred one.
     """
     choice = demo.ShelfChoiceDemonstration.choose_shelf(
         all_shelf_contents=build_shelf_contents(
-            class_names_per_shelf=[["cup_small"], ["rubikscube"]]
+            class_names_per_shelf=[[], [], [], ["soda_cocacocla_can_zero"]]
         ),
         stored_class_name=TexturedObject.SODA_FANTA_CAN_ZERO,
     )
-    assert (choice.shelf_number, choice.closest_neighbour) == (2, None)
+    assert choice.shelf_number == 4
 
 
-def test_of_unrelated_shelves_an_empty_one_is_chosen() -> None:
+def test_object_without_a_category_is_put_apart() -> None:
     """
-    If no shelf layer holds a related object, an empty one is chosen before a lower one
-    holding only unrelated objects.
+    An object in no category goes onto an empty shelf layer, even beside objects that
+    are in no category either.
     """
     choice = demo.ShelfChoiceDemonstration.choose_shelf(
         all_shelf_contents=build_shelf_contents(
-            class_names_per_shelf=[[], ["rubikscube"]]
+            class_names_per_shelf=[[], ["spaceship"], [], []]
         ),
-        stored_class_name=TexturedObject.SODA_FANTA_CAN_ZERO,
+        stored_class_name="spaceship",
     )
     assert choice == ShelfMatch(
-        shelf_number=1,
-        closest_neighbour=None,
-        shared_categories=[],
-        shelf_is_empty=True,
+        shelf_number=3, same_category_neighbour=None, shelf_is_empty=True
     )
 
 
@@ -241,32 +389,31 @@ def test_choice_of_an_empty_shelf_says_it_is_empty() -> None:
     The choice of an empty shelf layer says that it is empty.
     """
     choice = ShelfMatch(
-        shelf_number=3,
-        closest_neighbour=None,
-        shared_categories=[],
-        shelf_is_empty=True,
+        shelf_number=3, same_category_neighbour=None, shelf_is_empty=True
     )
     assert choice.explain_choice(stored_spoken_name="soda fanta can zero") == (
         "I would put the soda fanta can zero on shelf 3, which is empty, "
-        "since nothing on the shelves is related to it."
+        "since nothing on the shelves is in its category."
     )
 
 
-def test_choice_is_explained_by_the_most_specific_shared_category() -> None:
+def test_choice_is_explained_by_the_shared_category() -> None:
     """
-    The choice is explained by the most specific category shared with the neighbour.
+    The choice is explained by the category the object shares with its neighbour, as
+    the rulebook names it.
     """
     choice = ShelfMatch(
         shelf_number=2,
-        closest_neighbour=ShelfNeighbour(
-            spoken_name="milk ja pack", category=BreakfastMilk
+        same_category_neighbour=ShelfNeighbour(
+            spoken_name="soda fanta can zero", category=Drink
         ),
-        shared_categories=[BreakfastFood, Food],
         shelf_is_empty=False,
     )
-    assert choice.explain_choice(stored_spoken_name="muesli vitalis box nutmix") == (
-        "I would put the muesli vitalis box nutmix on shelf 2, "
-        "because it shares the category breakfast food with the milk ja pack there."
+    assert choice.explain_choice(
+        stored_spoken_name="milk milsani pack lactosefree"
+    ) == (
+        "I would put the milk milsani pack lactosefree on shelf 2, next to the soda "
+        f"fanta can zero, because both are {ObjectCategory.DRINKS.value.spoken_name}."
     )
 
 
