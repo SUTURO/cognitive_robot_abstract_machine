@@ -515,7 +515,7 @@ class HSRBNeck(
     ) -> Self:
         return cls(
             root=robot_root._world.get_body_in_branch_by_name(
-                robot_root, "head_pan_link"
+                robot_root, "torso_lift_link"
             ),
             tip=robot_root._world.get_body_in_branch_by_name(
                 robot_root, "head_tilt_link"
@@ -544,7 +544,7 @@ class HSRBTorso(Torso, HasOneArm[HSRBArm], HasNeck[HSRBNeck], ServoedRobotPart):
         torso_joint = self.active_connections
         torso_low = JointState.from_mapping(
             name=PrefixedName("torso_low", prefix=self.name.name),
-            mapping=dict(zip(torso_joint, [0.0])),
+            mapping=dict(zip(torso_joint, [0.015])),
             state_type=TorsoState.LOW,
         )
 
@@ -556,7 +556,7 @@ class HSRBTorso(Torso, HasOneArm[HSRBArm], HasNeck[HSRBNeck], ServoedRobotPart):
 
         torso_high = JointState.from_mapping(
             name=PrefixedName("torso_high", prefix=self.name.name),
-            mapping=dict(zip(torso_joint, [0.32])),
+            mapping=dict(zip(torso_joint, [0.25])),
             state_type=TorsoState.HIGH,
         )
 
