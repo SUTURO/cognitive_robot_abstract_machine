@@ -241,8 +241,6 @@ class PickAndPlaceDemonstration(HasKitchenScene, NavigationDemonstration):
             world=world,
             perception=self.create_perception(world=world),
             manipulation=self.create_manipulation(world=world),
-            voice=self.create_voice(),
-            manipulation=self.create_manipulation(),
         )
         for transport in self.transports:
             run.transport_object(transport=transport)
