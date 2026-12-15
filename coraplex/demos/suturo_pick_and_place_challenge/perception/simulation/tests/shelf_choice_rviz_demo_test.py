@@ -1,6 +1,6 @@
 """
 Tests of the shelf choice RViz demo in kinematic simulation: the choice of the shelf
-layer and where the milk ends up.
+layer and where the milk ends up, next to the other drinks.
 
 Run it from the ``suturo_pick_and_place_challenge`` folder, with ROS 2 and the ROS
 workspace sourced::
@@ -13,10 +13,9 @@ from __future__ import annotations
 from dataclasses import dataclass, field
 
 import pytest
-from semantic_digital_twin.semantic_annotations.semantic_annotations import Food
 from semantic_digital_twin.world import World
 
-from perception.robot.shelf_ontology import BreakfastCereal, BreakfastFood
+from perception.robot.shelf_ontology import Soda
 from perception.robot.surfaces import HorizontalRegion, LocatedObject, ShelfContents
 from perception.simulation import shelf_choice_rviz_demo as demo
 
@@ -78,44 +77,44 @@ def scene() -> SimulatedRun:
 # %% choosing the shelf layer
 
 
-def test_milk_is_put_next_to_the_cereal(scene: SimulatedRun) -> None:
+def test_milk_is_put_next_to_the_soda(scene: SimulatedRun) -> None:
     """
-    The milk is chosen to go onto the shelf layer with the cereal.
+    The milk is chosen to go onto the shelf layer with the soda, both drinks, rather
+    than next to the cereal.
     """
     choice = scene.demonstration.choose_shelf(world=scene.world)
-    cereal_layer_number = len(scene.demonstration.shelf_objects) - next(
+    soda_layer_number = len(scene.demonstration.shelf_objects) - next(
         layer_index
         for layer_index, objects in enumerate(scene.demonstration.shelf_objects)
-        if any(placement.annotation_type is BreakfastCereal for placement in objects)
+        if any(placement.annotation_type is Soda for placement in objects)
     )
-    assert (
-        choice.shelf_number,
-        choice.closest_neighbour.spoken_name,
-        choice.shared_categories,
-    ) == (cereal_layer_number, demo.SceneBody.CEREAL, [BreakfastFood, Food])
+    assert (choice.shelf_number, choice.same_category_neighbour.spoken_name) == (
+        soda_layer_number,
+        demo.SceneBody.SODA,
+    )
 
 
 # %% where the milk ends up
 
 
-def test_milk_ends_on_the_shelf_layer_with_the_cereal(
+def test_milk_ends_on_the_shelf_layer_with_the_soda(
     simulated_run: SimulatedRun,
 ) -> None:
     """
-    The milk ends standing on the shelf layer with the cereal.
+    The milk ends standing on the shelf layer with the soda.
     """
     world = simulated_run.world
-    [cereal_layer] = [
+    [soda_layer] = [
         shelf_layer
         for shelf_layer in simulated_run.demonstration.shelf_layers(
             cupboard=simulated_run.demonstration.cupboard(world=world)
         )
         if any(
-            neighbour.name.name == demo.SceneBody.CEREAL
+            neighbour.name.name == demo.SceneBody.SODA
             for neighbour in shelf_layer.objects
         )
     ]
-    layer_box = cereal_layer.root.collision.as_bounding_box_collection_in_frame(
+    layer_box = soda_layer.root.collision.as_bounding_box_collection_in_frame(
         world.root
     ).bounding_box()
     milk = world.get_kinematic_structure_entity_by_name(demo.SceneBody.MILK)
@@ -150,12 +149,12 @@ def test_robot_says_each_shelf_from_the_top_then_its_choice(
             [
                 [
                     LocatedObject(
-                        class_name=demo.SceneBody.SODA, region=HorizontalRegion.LEFT
+                        class_name=demo.SceneBody.CEREAL, region=HorizontalRegion.LEFT
                     )
                 ],
                 [
                     LocatedObject(
-                        class_name=demo.SceneBody.CEREAL, region=HorizontalRegion.LEFT
+                        class_name=demo.SceneBody.SODA, region=HorizontalRegion.LEFT
                     )
                 ],
                 [

@@ -682,14 +682,14 @@ def test_each_sentence_is_said_to_its_end_before_the_next(
 
 
 @pytest.mark.skipif(
-    not ModelFile.ULTIMATE_MODEL_V8.exists(),
+    not ModelFile.ULTIMATE_MODEL_V26.exists(),
     reason="The YOLO weights are git-ignored and copied into the models folder by hand",
 )
 def test_weights_detect_every_textured_object() -> None:
     """
     The YOLO weights detect every textured object.
     """
-    class_names = set(YOLO(str(ModelFile.ULTIMATE_MODEL_V8)).names.values())
+    class_names = set(YOLO(str(ModelFile.ULTIMATE_MODEL_V26)).names.values())
     assert set(TexturedObject) <= class_names
 
 

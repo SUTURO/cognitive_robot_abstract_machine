@@ -78,7 +78,7 @@ from throw_trash_rviz_demo import FloorToTrashCanDemonstration
 
 from perception.robot.shelf_ontology import (
     BreakfastCereal,
-    BreakfastMilk,
+    MilkDrink,
     ShelfMatch,
     ShelfNeighbour,
     Soda,
@@ -220,7 +220,7 @@ class ShelfChoiceRvizDemonstration(RobotDemonstration):
     table_objects: list[ObjectPlacement] = field(
         default_factory=lambda: [
             ObjectPlacement(
-                annotation_type=BreakfastMilk,
+                annotation_type=MilkDrink,
                 body_name=SceneBody.MILK,
                 mesh_file=SceneFile.MILK,
                 surface_T_object=Pose2D.from_xy_yaw(x=0.25),
@@ -251,17 +251,17 @@ class ShelfChoiceRvizDemonstration(RobotDemonstration):
             ],
             [
                 ObjectPlacement(
-                    annotation_type=BreakfastCereal,
-                    body_name=SceneBody.CEREAL,
-                    mesh_file=SceneFile.CEREAL,
+                    annotation_type=Soda,
+                    body_name=SceneBody.SODA,
+                    mesh_file=SceneFile.SODA,
                     surface_T_object=Pose2D.from_xy_yaw(y=0.2),
                 )
             ],
             [
                 ObjectPlacement(
-                    annotation_type=Soda,
-                    body_name=SceneBody.SODA,
-                    mesh_file=SceneFile.SODA,
+                    annotation_type=BreakfastCereal,
+                    body_name=SceneBody.CEREAL,
+                    mesh_file=SceneFile.CEREAL,
                     surface_T_object=Pose2D.from_xy_yaw(y=0.2),
                 )
             ],

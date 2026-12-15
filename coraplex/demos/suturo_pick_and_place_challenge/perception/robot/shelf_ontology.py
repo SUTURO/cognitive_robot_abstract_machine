@@ -1,92 +1,45 @@
 """
-The categories the perception demos add to the ontology, the category of each class the
-YOLO model detects, and the choice of the shelf layer whose objects are closest in the
-ontology to an object to put away.
+The categories objects are stored by, as the RoboCup@Home rulebook names them, the class
+in the ontology of each class the YOLO model detects, and the choice of the shelf layer
+holding objects of the same category as an object to put away.
 """
 
 from __future__ import annotations
 
-import re
 from dataclasses import dataclass
 from enum import Enum
 
 import semantic_digital_twin
 from semantic_digital_twin.semantic_annotations.mixins import IsGraspable
 from semantic_digital_twin.semantic_annotations.semantic_annotations import (
+    Apple,
+    Banana,
     Bowl,
     Cereal,
+    Cookware,
     Cup,
     Cutlery,
     Food,
+    Fork,
+    Fruit,
+    Knife,
     Milk,
     Mug,
+    Orange,
     Plate,
     Produce,
+    Spoon,
+    Tableware,
+    Vegetable,
 )
 
-# %% the categories the shelf demos add to the ontology
-
-
-@dataclass(eq=False, kw_only=True)
-class BreakfastFood(Food):
-    """
-    Food eaten at breakfast, which is stored together.
-    """
-
-
-@dataclass(eq=False, kw_only=True)
-class SolidFood(Food):
-    """
-    Food that is eaten rather than drunk.
-    """
+# %% the classes the ontology of semantic_digital_twin lacks
 
 
 @dataclass(eq=False, kw_only=True)
 class Drink(Food):
     """
-    Food that is drunk rather than eaten.
-    """
-
-
-@dataclass(eq=False, kw_only=True)
-class Snack(SolidFood):
-    """
-    Food eaten between meals, such as chips and sweets.
-    """
-
-
-@dataclass(eq=False, kw_only=True)
-class Condiment(SolidFood):
-    """
-    Food that seasons other food, such as sauces, mustard and salt.
-    """
-
-
-@dataclass(eq=False, kw_only=True)
-class PantryFood(SolidFood):
-    """
-    Food kept in stock for cooking, such as pasta, rice and canned food.
-    """
-
-
-@dataclass(eq=False, kw_only=True)
-class BreakfastCereal(Cereal, BreakfastFood, SolidFood):
-    """
-    Cereal or muesli, eaten with milk at breakfast.
-    """
-
-
-@dataclass(eq=False, kw_only=True)
-class BreakfastMilk(Milk, BreakfastFood):
-    """
-    Milk or a milk drink, poured over cereal at breakfast.
-    """
-
-
-@dataclass(eq=False, kw_only=True)
-class FreshProduce(Produce, SolidFood):
-    """
-    Fruit or vegetables.
+    Food that is drunk rather than eaten, such as soda, juice, water and milk.
     """
 
 
@@ -97,41 +50,182 @@ class Soda(Drink):
     """
 
 
-# %% the categories of the detected classes
+@dataclass(eq=False, kw_only=True)
+class MilkDrink(Milk, Drink):
+    """
+    Milk, or a drink made and kept like it, such as buttermilk or soy drink.
+    """
+
+
+@dataclass(eq=False, kw_only=True)
+class PantryFood(Food):
+    """
+    Food kept in stock in its packaging, such as cereal, canned food, pasta, sauces and
+    spices.
+    """
+
+
+@dataclass(eq=False, kw_only=True)
+class BreakfastCereal(Cereal, PantryFood):
+    """
+    Cereal or muesli, poured into a bowl to eat.
+    """
+
+
+@dataclass(eq=False, kw_only=True)
+class Snack(Food):
+    """
+    Food eaten between meals, such as chips, crackers and sweets.
+    """
+
+
+@dataclass(eq=False, kw_only=True)
+class CleaningSupply(IsGraspable):
+    """
+    Something to clean with, such as a sponge, a cleanser or a dishwasher tab.
+    """
+
+
+@dataclass(eq=False, kw_only=True)
+class Toy(IsGraspable):
+    """
+    Something to play with, such as a ball or a Rubik's cube.
+    """
+
+
+@dataclass(eq=False, kw_only=True)
+class HandTool(IsGraspable):
+    """
+    A tool held in the hand for work about the house, such as a hammer or a marker.
+    """
+
+
+@dataclass(eq=False, kw_only=True)
+class Decoration(IsGraspable):
+    """
+    Something that adorns a room, such as a vase or a candle.
+    """
+
+
+@dataclass(eq=False, kw_only=True)
+class KitchenSupply(IsGraspable):
+    """
+    Something used up in the kitchen that is not eaten, such as freezer bags or coffee
+    filters.
+    """
+
+
+# %% the categories of the rulebook
+
+
+@dataclass(kw_only=True, frozen=True)
+class StorageCategory:
+    """
+    A category objects are stored by, which every object in it is an instance of.
+    """
+
+    annotation_type: type[IsGraspable]
+    """
+    The class in the ontology every object of the category is an instance of.
+    """
+
+    spoken_name: str
+    """
+    The category in the plural, as the robot says it, such as "drinks".
+    """
+
+
+class ObjectCategory(Enum):
+    """
+    The categories objects are stored by, as the RoboCup@Home rulebook names them: an
+    object goes next to the objects of its category.
+    """
+
+    DRINKS = StorageCategory(annotation_type=Drink, spoken_name="drinks")
+    FOOD = StorageCategory(annotation_type=PantryFood, spoken_name="food")
+    SNACKS = StorageCategory(annotation_type=Snack, spoken_name="snacks")
+    PRODUCE = StorageCategory(
+        annotation_type=Produce, spoken_name="fruits and vegetables"
+    )
+    TABLEWARE = StorageCategory(annotation_type=Tableware, spoken_name="tableware")
+    CUTLERY = StorageCategory(annotation_type=Cutlery, spoken_name="cutlery")
+    COOKWARE = StorageCategory(annotation_type=Cookware, spoken_name="cookware")
+    CLEANING_SUPPLIES = StorageCategory(
+        annotation_type=CleaningSupply, spoken_name="cleaning supplies"
+    )
+    TOYS = StorageCategory(annotation_type=Toy, spoken_name="toys")
+    TOOLS = StorageCategory(annotation_type=HandTool, spoken_name="tools")
+    DECORATIONS = StorageCategory(annotation_type=Decoration, spoken_name="decorations")
+    KITCHEN_SUPPLIES = StorageCategory(
+        annotation_type=KitchenSupply, spoken_name="kitchen supplies"
+    )
+
+    @classmethod
+    def from_annotation_type(
+        cls, *, annotation_type: type[IsGraspable]
+    ) -> ObjectCategory | None:
+        """
+        :param annotation_type: The class of an object in the ontology.
+        :return: The category of the most specific class ``annotation_type`` is a
+            subclass of that a member names, such as :attr:`CUTLERY` rather than
+            :attr:`TABLEWARE` for a fork; ``None`` if no member names one.
+        """
+        return next(
+            (
+                member
+                for ancestor in annotation_type.__mro__
+                for member in cls
+                if member.value.annotation_type is ancestor
+            ),
+            None,
+        )
+
+
+# %% the classes of the detected objects
 
 
 @dataclass(kw_only=True, frozen=True)
 class ClassNameCategory:
     """
-    The category in the ontology of the classes whose names begin alike.
+    The class in the ontology of the detected classes whose names begin alike.
     """
 
     class_name_prefixes: tuple[str, ...]
     """
-    The beginnings of the names of the classes in :attr:`category`.
+    The beginnings of the names of the detected classes.
     """
 
     category: type[IsGraspable]
     """
-    The category of the classes.
+    The class in the ontology of the detected classes.
     """
 
 
 class DetectedObjectCategory(Enum):
     """
-    The categories in the ontology of the classes the YOLO model detects.
+    The classes in the ontology of the classes the YOLO model detects.
+
+    .. note:: A detected class belongs to the first member one of whose prefixes it
+        begins with, so a member comes before those whose prefixes begin its own.
     """
 
-    BREAKFAST_CEREAL = ClassNameCategory(
-        class_name_prefixes=("cereal_", "muesli_"), category=BreakfastCereal
-    )
-    BREAKFAST_MILK = ClassNameCategory(
+    MILK_DRINK = ClassNameCategory(
         class_name_prefixes=("milk_", "buttermilk_", "sojadrink_"),
-        category=BreakfastMilk,
+        category=MilkDrink,
     )
     DRINK = ClassNameCategory(
-        class_name_prefixes=("soda_", "juice_", "water_", "icetea_", "energy"),
+        class_name_prefixes=(
+            "soda_",
+            "juice_",
+            "water_",
+            "icetea_",
+            "energy",
+            "lemonade_",
+        ),
         category=Drink,
+    )
+    BREAKFAST_CEREAL = ClassNameCategory(
+        class_name_prefixes=("cereal_", "muesli_"), category=BreakfastCereal
     )
     SNACK = ClassNameCategory(
         class_name_prefixes=(
@@ -143,21 +237,10 @@ class DetectedObjectCategory(Enum):
             "liquorice_",
             "marshmallow_",
             "trail_mix",
+            "granolabar_",
+            "chocolatewaffles_",
         ),
         category=Snack,
-    )
-    CONDIMENT = ClassNameCategory(
-        class_name_prefixes=(
-            "mayonnaise_",
-            "mustard_",
-            "ketchup_",
-            "salt_",
-            "seasalt_",
-            "mill_salt",
-            "oregano_",
-            "sauce_",
-        ),
-        category=Condiment,
     )
     PANTRY_FOOD = ClassNameCategory(
         class_name_prefixes=(
@@ -180,40 +263,96 @@ class DetectedObjectCategory(Enum):
             "tea_",
             "teabag_",
             "sprinkles_",
+            "crispbread_",
+            "mayonnaise_",
+            "mustard_",
+            "ketchup_",
+            "sauce_",
+            "salt_",
+            "seasalt_",
+            "mill_salt",
+            "oregano_",
         ),
         category=PantryFood,
     )
-    PRODUCE = ClassNameCategory(
+    APPLE = ClassNameCategory(class_name_prefixes=("apple",), category=Apple)
+    BANANA = ClassNameCategory(class_name_prefixes=("banana",), category=Banana)
+    ORANGE = ClassNameCategory(class_name_prefixes=("orange",), category=Orange)
+    FRUIT = ClassNameCategory(
         class_name_prefixes=(
-            "apple",
-            "banana",
-            "cucumber",
             "grapes",
             "lemon",
-            "orange",
             "peach",
             "pear",
             "plum",
             "strawberry",
             "tangerine",
-            "zucchini",
         ),
-        category=FreshProduce,
+        category=Fruit,
+    )
+    VEGETABLE = ClassNameCategory(
+        class_name_prefixes=("cucumber", "zucchini"), category=Vegetable
     )
     CUP = ClassNameCategory(class_name_prefixes=("cup_",), category=Cup)
     MUG = ClassNameCategory(class_name_prefixes=("mug_",), category=Mug)
     BOWL = ClassNameCategory(class_name_prefixes=("bowl_",), category=Bowl)
     PLATE = ClassNameCategory(class_name_prefixes=("plate_", "saucer_"), category=Plate)
-    CUTLERY = ClassNameCategory(
-        class_name_prefixes=("fork_", "knife_", "spoon_"), category=Cutlery
+    TABLEWARE = ClassNameCategory(
+        class_name_prefixes=("wineglass_", "pitcher_", "tray_"), category=Tableware
+    )
+    FORK = ClassNameCategory(class_name_prefixes=("fork_",), category=Fork)
+    KNIFE = ClassNameCategory(class_name_prefixes=("knife_",), category=Knife)
+    SPOON = ClassNameCategory(class_name_prefixes=("spoon_",), category=Spoon)
+    COOKWARE = ClassNameCategory(
+        class_name_prefixes=("pot_", "skillet_", "spatula_"), category=Cookware
+    )
+    CLEANING_SUPPLY = ClassNameCategory(
+        class_name_prefixes=(
+            "bleachcleanser_",
+            "glasscleaner_",
+            "sponge",
+            "soap_",
+            "dishwashertab",
+        ),
+        category=CleaningSupply,
+    )
+    TOY = ClassNameCategory(
+        class_name_prefixes=(
+            "baseball",
+            "golfball",
+            "tennisball",
+            "softball",
+            "racquetball",
+            "soccerball_",
+            "rubikscube",
+            "woodblock",
+            "foambrick",
+        ),
+        category=Toy,
+    )
+    HAND_TOOL = ClassNameCategory(
+        class_name_prefixes=(
+            "clamp_",
+            "hammer_",
+            "screwdriver_",
+            "scissors_",
+            "marker_",
+        ),
+        category=HandTool,
+    )
+    DECORATION = ClassNameCategory(
+        class_name_prefixes=("candle_", "vase_"), category=Decoration
+    )
+    KITCHEN_SUPPLY = ClassNameCategory(
+        class_name_prefixes=("freezerbags", "coffeefilter_"), category=KitchenSupply
     )
 
     @classmethod
     def categorize(cls, *, class_name: str) -> type[IsGraspable]:
         """
         :param class_name: A class the YOLO model detects.
-        :return: The category of ``class_name``, or :class:`IsGraspable` if no member
-            names it.
+        :return: The class in the ontology of ``class_name``, or :class:`IsGraspable`
+            if no member names it.
         """
         return next(
             (
@@ -230,7 +369,7 @@ class DetectedObjectCategory(Enum):
     ) -> type[IsGraspable]:
         """
         :param class_name: A class the YOLO model detects.
-        :return: The most specific category of :meth:`categorize` that
+        :return: The most specific class of :meth:`categorize` that
             :mod:`semantic_digital_twin` defines, so that every process sharing the
             world, such as Giskard, knows it.
         """
@@ -257,15 +396,15 @@ class ShelfNeighbour:
 
     category: type[IsGraspable]
     """
-    The most specific category of the object in the ontology.
+    The most specific class of the object in the ontology.
     """
 
 
 @dataclass(kw_only=True)
 class ShelfMatch:
     """
-    How well an object fits onto a shelf layer: by the categories it shares with the
-    object on the layer it is closest to in the ontology.
+    Whether an object fits onto a shelf layer: whether an object of its
+    :class:`ObjectCategory` stands there.
     """
 
     shelf_number: int
@@ -273,16 +412,10 @@ class ShelfMatch:
     Which shelf layer it is, counted from 1 at the top.
     """
 
-    closest_neighbour: ShelfNeighbour | None
+    same_category_neighbour: ShelfNeighbour | None
     """
-    The object on the layer that shares the most categories with the object to put away;
-    ``None`` if no object on it shares any.
-    """
-
-    shared_categories: list[type[IsGraspable]]
-    """
-    The categories the object to put away shares with :attr:`closest_neighbour`, the
-    most specific first, :class:`IsGraspable` left out.
+    An object on the layer in the same category as the object to put away; ``None`` if
+    none is, or if the object to put away is in no category.
     """
 
     shelf_is_empty: bool
@@ -301,48 +434,50 @@ class ShelfMatch:
         """
         :param shelf_number: Which shelf layer it is, counted from 1 at the top.
         :param neighbours: The objects on the shelf layer.
-        :param stored_category: The category of the object to put away.
-        :return: How well the object to put away fits onto the shelf layer.
+        :param stored_category: The class in the ontology of the object to put away.
+        :return: Whether the object to put away fits onto the shelf layer.
         """
-        matches = [
-            cls(
-                shelf_number=shelf_number,
-                closest_neighbour=neighbour,
-                shared_categories=[
-                    category
-                    for category in stored_category.__mro__
-                    if issubclass(category, IsGraspable)
-                    and category is not IsGraspable
-                    and category in neighbour.category.__mro__
-                ],
-                shelf_is_empty=False,
-            )
-            for neighbour in neighbours
-        ]
-        best_match = max(
-            matches, key=lambda match: len(match.shared_categories), default=None
+        object_category = ObjectCategory.from_annotation_type(
+            annotation_type=stored_category
         )
-        if best_match is None or not best_match.shared_categories:
-            return cls(
-                shelf_number=shelf_number,
-                closest_neighbour=None,
-                shared_categories=[],
-                shelf_is_empty=not neighbours,
-            )
-        return best_match
+        same_category_neighbour = next(
+            (
+                neighbour
+                for neighbour in neighbours
+                if object_category is not None
+                and ObjectCategory.from_annotation_type(
+                    annotation_type=neighbour.category
+                )
+                is object_category
+            ),
+            None,
+        )
+        return cls(
+            shelf_number=shelf_number,
+            same_category_neighbour=same_category_neighbour,
+            shelf_is_empty=not neighbours,
+        )
 
     @classmethod
-    def select_best(cls, *, matches: list[ShelfMatch]) -> ShelfMatch:
+    def select_best(
+        cls,
+        *,
+        matches: list[ShelfMatch],
+        preferred_shelf_numbers: tuple[int, ...] = (2, 3),
+    ) -> ShelfMatch:
         """
-        :param matches: How well the object to put away fits onto each shelf layer.
-        :return: The match sharing the most categories; if none shares any, an empty
-            shelf layer before one holding only unrelated objects; of equally good ones,
-            the one of the lowest shelf layer.
+        :param matches: Whether the object to put away fits onto each shelf layer.
+        :param preferred_shelf_numbers: The shelf layers, counted from 1 at the top,
+            chosen before the others that fit as well.
+        :return: A match with an object of the same category; of equally good ones, a
+            preferred shelf layer, then an empty one before one holding only objects of
+            other categories, then the lowest.
         """
         return max(
             matches,
             key=lambda match: (
-                len(match.shared_categories),
+                match.same_category_neighbour is not None,
+                match.shelf_number in preferred_shelf_numbers,
                 match.shelf_is_empty,
                 match.shelf_number,
             ),
@@ -355,17 +490,17 @@ class ShelfMatch:
             layer.
         """
         shelf = f"shelf {self.shelf_number}"
-        if self.closest_neighbour is None:
+        if self.same_category_neighbour is None:
             emptiness = ", which is empty," if self.shelf_is_empty else ","
             return (
                 f"I would put the {stored_spoken_name} on {shelf}{emptiness} since "
-                f"nothing on the shelves is related to it."
+                f"nothing on the shelves is in its category."
             )
-        most_specific_category = re.sub(
-            r"(?<!^)(?=[A-Z])", " ", self.shared_categories[0].__name__
-        ).lower()
+        object_category = ObjectCategory.from_annotation_type(
+            annotation_type=self.same_category_neighbour.category
+        )
         return (
-            f"I would put the {stored_spoken_name} on {shelf}, because it shares the "
-            f"category {most_specific_category} with the "
-            f"{self.closest_neighbour.spoken_name} there."
+            f"I would put the {stored_spoken_name} on {shelf}, next to the "
+            f"{self.same_category_neighbour.spoken_name}, because both are "
+            f"{object_category.value.spoken_name}."
         )
