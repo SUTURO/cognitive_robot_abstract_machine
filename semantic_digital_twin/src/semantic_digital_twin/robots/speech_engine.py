@@ -20,7 +20,8 @@ from semantic_digital_twin.robots.robot_part_mixins import RobotPartMixin
 class SpeechEngine(ABC):
     """
     A speech engine running on a robot that says the sentences published to it on a ROS
-    topic.
+    topic, or sent to it as goals of a ROS action that finishes once the sentence is
+    said.
     """
 
     @classproperty
@@ -44,6 +45,29 @@ class SpeechEngine(ABC):
         :param message_class: The class of :attr:`message_type`.
         :param sentence: The English sentence to say.
         :return: The message that has the speech engine say `sentence`.
+        """
+
+    @classproperty
+    @abstractmethod
+    def action_name(cls) -> str:
+        """
+        The name the speech engine serves its action under.
+        """
+
+    @classproperty
+    @abstractmethod
+    def action_type(cls) -> str:
+        """
+        The ROS action type, such as ``example_interfaces/action/Fibonacci``.
+        """
+
+    @classmethod
+    @abstractmethod
+    def create_goal(cls, *, goal_class: type, sentence: str) -> Any:
+        """
+        :param goal_class: The goal class of :attr:`action_type`.
+        :param sentence: The English sentence to say.
+        :return: The goal that has the speech engine say `sentence`.
         """
 
 
