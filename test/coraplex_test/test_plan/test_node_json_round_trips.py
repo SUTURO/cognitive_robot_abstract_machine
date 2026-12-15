@@ -12,7 +12,7 @@ from dataclasses import dataclass, replace
 
 import pytest
 import rclpy
-from typing_extensions import Any, Callable
+from typing_extensions import Callable
 
 from coraplex import perception
 from coraplex.datastructures.enums import DetectionTechnique
@@ -82,16 +82,14 @@ from coraplex.robot_plans.actions.core.robot_body import (
 from coraplex.plans.executors import PlanExecutor
 from coraplex.robot_plans.actions.core.speech import (
     LogSentence,
-    PublishSentence,
+    SaySentence,
     TalkAction,
 )
-from krrood.patterns.classproperty import classproperty
 from cramph.context import ContextExtension, StatechartContext
 from cramph.executor import StatechartExecutor
 from cramph.node import StatechartNode
 from semantic_digital_twin.datastructures.definitions import GripperState, TorsoState
 from semantic_digital_twin.robots.robot_parts import AbstractRobot, Arm
-from semantic_digital_twin.robots.speech_engine import SpeechEngine
 from semantic_digital_twin.semantic_annotations.semantic_annotations import (
     Human,
     CuttingKnife,
@@ -126,6 +124,7 @@ from semantic_digital_twin.world_description.world_entity import Body, Region
 
 from ..test_designator.test_multi_robot_action_designator import _handle_annotation
 from ..test_tool_based_actions import _add_box_body, _attach_box_to_gripper
+from ..test_actions.test_talk_action import SpeechEngineCountingLetters
 from ..conftest import physically_simulated_executor
 from ...plan_running import robot_extensions, simulated_executor
 from ...statechart_json_round_trip import (
@@ -138,33 +137,13 @@ from ...statechart_json_round_trip import (
 # %% talking without the robot's speech engine
 
 
-@dataclass(eq=False, kw_only=True)
-class SpeechEngineReadingStrings(SpeechEngine):
-    """
-    A speech engine reading plain strings, whose message type every ROS installation
-    has, unlike the one of a real robot's speech engine.
-    """
-
-    @classproperty
-    def topic(cls) -> str:
-        return "round_trip_sentences"
-
-    @classproperty
-    def message_type(cls) -> str:
-        return "std_msgs/msg/String"
-
-    @classmethod
-    def create_message(cls, *, message_class: type, sentence: str) -> Any:
-        return message_class(data=sentence)
-
-
 def simulated_executor_with_ros_node(
     extensions: list[ContextExtension],
 ) -> PlanExecutor:
     """
     :param extensions: The context extensions of the plan.
     :return: A simulated executor whose nodes reach ROS through a node of their own, as
-        a node publishing to a speech engine needs.
+        a node sending sentences to a speech engine needs.
     """
     if not rclpy.ok():
         rclpy.init()
@@ -508,10 +487,12 @@ def _navigation_and_perception_cases() -> list[ActionRoundTripCase]:
             lambda world: [LogSentence(sentence="Hello.")],
         ),
         ActionRoundTripCase(
-            PublishSentence,
+            SaySentence,
             lambda world: [
-                PublishSentence(
-                    sentence="Hello.", speech_engine=SpeechEngineReadingStrings
+                SaySentence(
+                    sentence="Hello.",
+                    speech_engine=SpeechEngineCountingLetters,
+                    server_timeout=0.1,
                 )
             ],
             executor_for=simulated_executor_with_ros_node,
