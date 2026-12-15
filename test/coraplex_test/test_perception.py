@@ -67,12 +67,15 @@ from krrood.adapters.json_serializer import from_json, to_json
 from semantic_digital_twin.adapters.world_entity_kwargs_tracker import (
     WorldEntityWithIDKwargsTracker,
 )
+from semantic_digital_twin.datastructures.prefixed_name import PrefixedName
 from semantic_digital_twin.robots.hsrb import HSRB, HSRBHeadRGBDCamera
 from semantic_digital_twin.semantic_annotations.semantic_annotations import (
     Bowl,
     Chair,
+    Floor,
     Human,
     Milk,
+    Room,
 )
 from krrood_spatial_math.spatial_types import HomogeneousTransformationMatrix, Point3
 from krrood_spatial_math.spatial_types import Pose
@@ -368,6 +371,55 @@ def test_a_query_restores_its_camera_in_the_receiving_world(
     restored = from_json(to_json(query), **receiving_world_kwargs(receiving_world))
 
     assert restored.camera is receiving_world.get_world_entity_with_id_by_id(camera.id)
+
+
+# %% rooms
+
+
+def add_square_room(
+    world: World, *, center_x: float, center_y: float, half_width: float = 1.0
+) -> Room:
+    """
+    Add a room whose square floor is centred on a point of the floor plan.
+
+    :param world: The world to add the room to.
+    :param center_x: The x coordinate of the middle of the floor.
+    :param center_y: The y coordinate of the middle of the floor.
+    :param half_width: Half the width of the floor, in meters.
+    :return: The room.
+    """
+    with world.modify_world():
+        floor = Floor.create_with_new_body_from_polytope_in_world(
+            name="room_floor",
+            world=world,
+            floor_polytope=[
+                Point3(x_side * half_width, y_side * half_width, 0)
+                for x_side, y_side in ((-1, -1), (1, -1), (1, 1), (-1, 1))
+            ],
+            world_root_T_self=HomogeneousTransformationMatrix.from_xyz_rpy(
+                x=center_x, y=center_y
+            ),
+        )
+        room = Room(floor=floor, name=PrefixedName("room"))
+        world.add_semantic_annotation(room)
+    return room
+
+
+def test_a_query_restores_its_room_in_the_receiving_world(
+    pr2_apartment_context, whole_scene_region
+) -> None:
+    """
+    A serialized query resolves the room its objects have to be in against the receiving
+    world.
+    """
+    world, view, extensions = pr2_apartment_context
+    room = add_square_room(world, center_x=0, center_y=0)
+    receiving_world = deepcopy(world)
+    query = PerceptionQuery(Milk, whole_scene_region, view, world, room=room)
+
+    restored = from_json(to_json(query), **receiving_world_kwargs(receiving_world))
+
+    assert restored.room is receiving_world.get_world_entity_with_id_by_id(room.id)
 
 
 def test_world_perception_reports_the_pose_the_world_holds(
@@ -729,6 +781,41 @@ def test_robokudo_detection_moves_the_body_in_the_world(
 
     np.testing.assert_allclose(
         world.get_body_by_name("milk.stl").global_pose.position.to_np().flatten()[:3],
+        PERCEIVED_MILK_POSITION,
+        atol=1e-9,
+    )
+
+
+def test_robokudo_detection_outside_the_queried_room_is_not_an_answer(
+    pr2_apartment_context, whole_scene_region, rclpy_node, robokudo_query_server
+):
+    """
+    Asked for an object in a room, the milk the pipeline sees in another room is no
+    answer, so it is not moved there.
+    """
+    world, view, extensions = pr2_apartment_context
+    room = add_square_room(world, center_x=-5, center_y=-5)
+    query = PerceptionQuery(Milk, whole_scene_region, view, world, room=room)
+
+    assert RoboKudoPerception(ros_node=rclpy_node).detect(query) is None
+
+
+def test_robokudo_detection_in_the_queried_room_is_an_answer(
+    pr2_apartment_context, whole_scene_region, rclpy_node, robokudo_query_server
+):
+    """
+    Asked for an object in a room, the milk the pipeline sees in that room is the
+    answer.
+    """
+    world, view, extensions = pr2_apartment_context
+    perceived_x, perceived_y, _ = PERCEIVED_MILK_POSITION
+    room = add_square_room(world, center_x=perceived_x, center_y=perceived_y)
+    query = PerceptionQuery(Milk, whole_scene_region, view, world, room=room)
+
+    detection = RoboKudoPerception(ros_node=rclpy_node).detect(query)
+
+    np.testing.assert_allclose(
+        detection.pose.position.to_np().flatten()[:3],
         PERCEIVED_MILK_POSITION,
         atol=1e-9,
     )
