@@ -7,12 +7,14 @@ that starts later can send its goal to it instead of to the live server.
 
 from __future__ import annotations
 
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from datetime import timedelta
+from threading import Thread
 from time import monotonic, sleep
 
 import pytest
 from json_msgs.action import JsonAction
+from rclpy.executors import MultiThreadedExecutor
 from rclpy.action import (
     get_action_client_names_and_types_by_node,
     get_action_server_names_and_types_by_node,
@@ -166,6 +168,82 @@ def test_a_closed_action_client_refuses_to_send_a_goal(
 
     with pytest.raises(ActionClientClosedError):
         action_client.send_goal(goal=JsonAction.Goal())
+
+
+# %% closing an action client while another thread spins its node
+
+
+@dataclass(kw_only=True)
+class NodeSpunInBackground:
+    """
+    A node that a multi-threaded executor spins in a thread of its own, as a
+    demonstration spins its node while its plan closes the Giskard clients it is done
+    with.
+    """
+
+    node: Node
+    """
+    The node spun in the background.
+    """
+
+    wake_up_period: timedelta = timedelta(microseconds=500)
+    """
+    How often a timer wakes the executor, so that it keeps building wait sets.
+    """
+
+    executor: MultiThreadedExecutor = field(
+        init=False, default_factory=MultiThreadedExecutor
+    )
+    """
+    The executor spinning :attr:`node`.
+    """
+
+    spin_thread: Thread = field(init=False)
+    """
+    The thread the executor spins in, which ends if spinning raises.
+    """
+
+    def __post_init__(self) -> None:
+        self.node.create_timer(self.wake_up_period.total_seconds(), lambda: None)
+        self.executor.add_node(self.node)
+        self.spin_thread = Thread(target=self.executor.spin, daemon=True)
+        self.spin_thread.start()
+
+    def stop(self) -> None:
+        """
+        Stop spinning and destroy :attr:`node`.
+        """
+        self.executor.shutdown()
+        self.spin_thread.join()
+        self.node.destroy_node()
+
+
+@pytest.fixture()
+def node_spun_in_background(
+    closed_client_action_server: ActionServerHandler,
+) -> Iterator[NodeSpunInBackground]:
+    """
+    A node spun in the background, with a server for the action of its clients.
+    """
+    spun_node = NodeSpunInBackground(node=Node("node_spun_in_background"))
+    yield spun_node
+    spun_node.stop()
+
+
+@pytest.mark.parametrize("closed_client_count", [100])
+def test_closing_action_clients_keeps_their_node_spinning(
+    node_spun_in_background: NodeSpunInBackground,
+    closed_client_action_server: ActionServerHandler,
+    closed_client_count: int,
+) -> None:
+    for _ in range(closed_client_count):
+        GiskardActionClient(
+            node_handle=node_spun_in_background.node,
+            action_type=JsonAction,
+            action_name=closed_client_action_server.action_name,
+        ).close()
+
+    assert node_spun_in_background.spin_thread.is_alive()
 
 
 # %% closing a Giskard and its client
