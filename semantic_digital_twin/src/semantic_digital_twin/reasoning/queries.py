@@ -354,8 +354,41 @@ def drive_to_free_space(
     )
 
 
-# world = KitchenEnvironment().create_world()
-# robot = world.get_semantic_annotation_by_name("trash_can")
+# if __name__ == "__main__":
+#     from krrood_spatial_math.spatial_types import HomogeneousTransformationMatrix
+#     from semantic_digital_twin.robots.hsrb import HSRB
+#     from semantic_digital_twin.semantic_annotations.semantic_annotations import TrashCan
+#     from semantic_digital_twin.world_description.geometry import Scale
+#     from semantic_digital_twin.specifications.robots import RobotSpecification
+#     from semantic_digital_twin.specifications.worlds import WorldSpecification
 #
+#     world = WorldSpecification(
+#         world_source=KitchenEnvironment(),
+#         robots=[
+#             RobotSpecification(
+#                 semantic_annotation_type=HSRB,
+#                 odometry_T_robot_start=HomogeneousTransformationMatrix.from_xyz_rpy(
+#                     x=1.6, y=2.0
+#                 ),
+#             )
+#         ],
+#     ).create_world()
+#     [robot] = world.get_semantic_annotations_by_type(HSRB)
+#     kitchen = world.get_semantic_annotations_by_type(Kitchen)[0]
 #
-# print(drive_to_free_space(robot= robot, goal=world.get_semantic_annotations_by_type(Kitchen)[0]))
+#     kitchen_middle = (
+#         kitchen.as_bounding_box_collection_in_frame(world.root).bounding_box().center
+#     )
+#     middle_trash_can = world.get_semantic_annotation_by_name("middle_trash_can")
+#     print(middle_trash_can.root.global_pose.position)
+#
+#     print(
+#         drive_to_free_space(
+#             robot=robot,
+#             goal=kitchen,
+#             margin=0.1,
+#         )
+#     )
+
+
+# reachabilty_cost_map
