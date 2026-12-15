@@ -40,6 +40,7 @@ from coraplex.robot_plans.plan_transformations import (
     CloseFingersToObjectWidth,
     DetectWithRoboKudo,
     LetContactCarryTheBodies,
+    TalkThroughTheSpeechEngine,
     WriteTheOdometryInsteadOfCommandingAPose,
 )
 from coraplex.robot_plans.robot_specific_plan_transformations import (
@@ -636,13 +637,15 @@ class RealRobotPlanExecutor(PlanExecutor):
             DriveTheHSRBHandThroughItsTrajectoryServer(),
             CloseFingersToObjectWidth(),
             DetectWithRoboKudo(),
+            TalkThroughTheSpeechEngine(),
         ],
         kw_only=True,
     )
     """
     The plan transformations adapting every plan to the real robot: grippers that no
     velocity controller Giskard commands move through their own action servers, fingers
-    close to the width of the object they grasp, and objects are detected by RoboKudo.
+    close to the width of the object they grasp, objects are detected by RoboKudo and
+    sentences are said by the robot's speech engine.
     """
 
     def compile(self, *, statechart: Statechart) -> None:
