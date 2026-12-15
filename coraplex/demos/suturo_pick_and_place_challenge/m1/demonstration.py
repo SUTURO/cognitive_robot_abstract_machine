@@ -9,7 +9,6 @@ objects from :class:`~m1.manipulation.Manipulation`.
 from __future__ import annotations
 
 import time
-from argparse import ArgumentParser
 from dataclasses import dataclass, field
 from datetime import timedelta
 from enum import StrEnum
@@ -20,6 +19,7 @@ from coraplex.robot_plans.actions.core.navigation import (
     PathPlanningNavigateAction,
 )
 from coraplex.robot_plans.actions.core.robot_body import MoveTorsoAction, ParkArmsAction
+from coraplex.robot_plans.actions.core.speech import TalkAction
 from cramph.composites import Sequence
 from cramph.statechart import Statechart
 from krrood.patterns.called_positionally import called_positionally
@@ -37,7 +37,6 @@ from m1.perception import (
 )
 from m1.scene import ChallengeObject, HasKitchenScene, KitchenScene
 from m1.stations import Station
-from speech.voice import LocalSpeakerVoice, LoggingVoice, RobotVoice, Voice
 
 if TYPE_CHECKING:
     from coraplex.plans.executors import PlanExecutor
@@ -195,12 +194,6 @@ class PickAndPlaceDemonstration(HasKitchenScene, NavigationDemonstration):
     are, in meters.
     """
 
-    is_silent: bool = False
-    """
-    Whether the robot only logs its sentences instead of saying them out loud, which
-    takes it no time.
-    """
-
     # %% the parts of the others
 
     def create_perception(self, *, world: World) -> Perception:
@@ -215,17 +208,6 @@ class PickAndPlaceDemonstration(HasKitchenScene, NavigationDemonstration):
         :return: How the robot picks up and places objects.
         """
         return ManipulationPlaceholder()
-
-    def create_voice(self) -> Voice:
-        """
-        :return: Only the log if :attr:`is_silent`, else the speaker of this computer in
-            a simulated run and the speech engine of the real HSR otherwise.
-        """
-        if self.is_silent:
-            return LoggingVoice(ros_node=self.ros_node)
-        if self.runs_in_simulation:
-            return LocalSpeakerVoice(ros_node=self.ros_node)
-        return RobotVoice(ros_node=self.ros_node)
 
     # %% the plan
 
@@ -257,7 +239,6 @@ class PickAndPlaceDemonstration(HasKitchenScene, NavigationDemonstration):
             world=world,
             perception=self.create_perception(world=world),
             manipulation=self.create_manipulation(),
-            voice=self.create_voice(),
         )
         for transport in self.transports:
             run.transport_object(transport=transport)
@@ -302,11 +283,6 @@ class PlanRun:
     manipulation: Manipulation
     """
     How the robot picks up and places objects.
-    """
-
-    voice: Voice
-    """
-    How the robot speaks.
     """
 
     object_supports: dict[ChallengeObject, HasRootBody] = field(default_factory=dict)
@@ -383,15 +359,17 @@ class PlanRun:
                 else self.world.get_semantic_annotation_by_name(neighbour)
             ),
         )
-        self.voice.say(sentence=sentence)
         self.run_steps(
-            steps=self.manipulation.create_placing_steps(
-                held_object=self.world.get_semantic_annotation_by_name(
-                    transport.transported_object
+            steps=[
+                TalkAction(sentence=sentence),
+                *self.manipulation.create_placing_steps(
+                    held_object=self.world.get_semantic_annotation_by_name(
+                        transport.transported_object
+                    ),
+                    target=target,
+                    arm=self.arm,
                 ),
-                target=target,
-                arm=self.arm,
-            )
+            ]
         )
         self.object_supports[transport.transported_object] = support
 
@@ -404,21 +382,25 @@ class PlanRun:
         """
         is_seen = self.look_for_object(transport=transport)
         announcement = Announcement.PICKING_UP if is_seen else Announcement.LEAVING_OUT
-        self.voice.say(
+        talking = TalkAction(
             sentence=announcement.format(
                 object=transport.transported_object.spoken_name,
                 furniture=transport.source.value.furniture.spoken_name,
             )
         )
         if not is_seen:
+            self.run_steps(steps=[talking])
             return False
         self.run_steps(
-            steps=self.manipulation.create_picking_up_steps(
-                picked_object=self.world.get_semantic_annotation_by_name(
-                    transport.transported_object
+            steps=[
+                talking,
+                *self.manipulation.create_picking_up_steps(
+                    picked_object=self.world.get_semantic_annotation_by_name(
+                        transport.transported_object
+                    ),
+                    arm=self.arm,
                 ),
-                arm=self.arm,
-            )
+            ]
         )
         return True
 
@@ -492,10 +474,14 @@ class PlanRun:
         :attr:`PickAndPlaceDemonstration.dishwasher_opening_time`.
         """
         self.drive_to_station(station=Station.DISHWASHER)
-        self.voice.say(
-            sentence=Announcement.ASKING_TO_OPEN.format(
-                furniture=Station.DISHWASHER.value.furniture.spoken_name
-            )
+        self.run_steps(
+            steps=[
+                TalkAction(
+                    sentence=Announcement.ASKING_TO_OPEN.format(
+                        furniture=Station.DISHWASHER.value.furniture.spoken_name
+                    )
+                )
+            ]
         )
         time.sleep(self.demonstration.dishwasher_opening_time.total_seconds())
 
@@ -506,13 +492,13 @@ class PlanRun:
 
         :param station: Where the robot drives.
         """
-        self.voice.say(
-            sentence=Announcement.DRIVING.format(
-                furniture=station.value.furniture.spoken_name
-            )
-        )
         self.run_steps(
             steps=[
+                TalkAction(
+                    sentence=Announcement.DRIVING.format(
+                        furniture=station.value.furniture.spoken_name
+                    )
+                ),
                 MoveTorsoAction(torso_state=TorsoState.LOW),
                 PathPlanningNavigateAction(
                     planar_goal_pose=station.value.compute_standing_pose(
@@ -552,7 +538,7 @@ class PlanRun:
         observation = self.perception.see_objects(surface=surface)
         if surface not in self.first_seen_objects:
             self.first_seen_objects[surface] = observation.seen_objects
-            self.voice.say(sentence=observation.description)
+            self.run_steps(steps=[TalkAction(sentence=observation.description)])
         return observation.seen_objects
 
     def run_steps(self, *, steps: list[StatechartNode | Match]) -> None:
@@ -579,7 +565,7 @@ def main(
     headless: bool = False,
 ) -> World:
     """
-    Run the demonstration, silently if the command line says ``--silent``.
+    Run the demonstration.
 
     :param executor_type: The executor running the plan, which decides whether it drives
         the real robot or simulates it.
@@ -587,18 +573,8 @@ def main(
     :param headless: Whether the physics runs without a viewer.
     :return: The world the HSR handled the objects in.
     """
-    parser = ArgumentParser(
-        description="The pick-and-place demonstration of milestone 1."
-    )
-    parser.add_argument(
-        "--silent",
-        action="store_true",
-        help="only log what the robot says, without saying it out loud",
-    )
-    arguments = parser.parse_args()
     return PickAndPlaceDemonstration(
         executor_type=executor_type,
-        is_silent=arguments.silent,
         collision_avoidance=collision_avoidance,
         headless=headless,
     ).run()
