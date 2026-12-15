@@ -1,6 +1,6 @@
 """
 Runs the pick-and-place demonstration of milestone 1 in MuJoCo, the robot's sentences
-said on this computer's speaker unless ``--silent`` is given::
+written to the log::
 
     python run_simulation.py
 """

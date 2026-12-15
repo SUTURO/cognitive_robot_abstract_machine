@@ -16,7 +16,7 @@ from rclpy import Future
 from rclpy.action import ActionClient
 from rclpy.action.client import ClientGoalHandle
 from rclpy.node import Node
-from typing_extensions import Callable, Any
+from typing_extensions import TYPE_CHECKING, Any, Callable
 
 from giskardpy.middleware.ros2.event_loop_manager import get_event_loop
 from giskardpy.middleware.ros2.exceptions import (
@@ -30,6 +30,76 @@ from giskardpy.middleware.ros2.utils.asynio_utils import wait_until_not_none
 from krrood.adapters.exceptions import JSONSerializationError
 from krrood.adapters.json_serializer import from_json
 from krrood.patterns.called_positionally import called_positionally
+
+if TYPE_CHECKING:
+    from rclpy._rclpy_pybind11 import WaitSet
+
+
+# %% destroying an action client while its node spins
+
+
+class ConcurrentlyDestroyableActionClient(ActionClient):
+    """
+    An :class:`~rclpy.action.ActionClient` that can be destroyed while an executor spins
+    its node in another thread.
+
+    Once destroyed, it takes no part in the wait sets the executor builds, and receives
+    nothing more.
+    """
+
+    def __init__(self, node: Node, action_type: Any, action_name: str) -> None:
+        # Set before the base class registers the client with its node, from when on
+        # the executor may use them.
+        self._destruction_lock = threading.Lock()
+        """
+        Keeps the client from being destroyed while the executor uses its handle.
+        """
+        self._is_destroyed = False
+        """
+        Whether :meth:`destroy` was called.
+        """
+        super().__init__(node, action_type, action_name)
+
+    def destroy(self) -> None:
+        """
+        Does what :meth:`~rclpy.action.ActionClient.destroy` does, unless the client is
+        already destroyed.
+        """
+        with self._destruction_lock:
+            if self._is_destroyed:
+                return
+            self._is_destroyed = True
+            super().destroy()
+
+    def add_to_wait_set(self, wait_set: WaitSet) -> None:
+        """
+        Does what :meth:`~rclpy.action.ActionClient.add_to_wait_set` does, unless the
+        client is destroyed.
+        """
+        with self._destruction_lock:
+            if self._is_destroyed:
+                return
+            super().add_to_wait_set(wait_set)
+
+    def is_ready(self, wait_set: WaitSet) -> bool:
+        """
+        Does what :meth:`~rclpy.action.ActionClient.is_ready` does; a destroyed client
+        is never ready.
+        """
+        with self._destruction_lock:
+            if self._is_destroyed:
+                return False
+            return super().is_ready(wait_set)
+
+    def take_data(self) -> dict[str, Any]:
+        """
+        Does what :meth:`~rclpy.action.ActionClient.take_data` does; a destroyed client
+        takes nothing.
+        """
+        with self._destruction_lock:
+            if self._is_destroyed:
+                return {}
+            return super().take_data()
 
 
 # %% action client
@@ -99,7 +169,9 @@ class GiskardActionClient:
     The first error the feedback callback of the current goal raised.
     """
 
-    _client: ActionClient | None = field(init=False, default=None)
+    _client: ConcurrentlyDestroyableActionClient | None = field(
+        init=False, default=None
+    )
     """
     The rclpy action client, ``None`` once :meth:`close` withdrew it.
     """
@@ -112,7 +184,7 @@ class GiskardActionClient:
     """
 
     def __post_init__(self) -> None:
-        self._client = ActionClient(
+        self._client = ConcurrentlyDestroyableActionClient(
             node=self.node_handle,
             action_type=self.action_type,
             action_name=self.action_name,
