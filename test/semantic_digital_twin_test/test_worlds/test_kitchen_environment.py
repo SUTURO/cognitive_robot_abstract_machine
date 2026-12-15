@@ -13,6 +13,7 @@ from semantic_digital_twin.semantic_annotations.semantic_annotations import (
     Cooktop,
     CounterTop,
     KitchenIsland,
+    ShelfLayer,
 )
 from semantic_digital_twin.world import World
 
@@ -131,3 +132,283 @@ def test_the_island_worktop_still_carries_its_cooktop() -> None:
     assert worktop.get_objects_of_type(Cooktop) == [
         world.get_semantic_annotation_by_name("sideboard_cooktop")
     ]
+
+
+# %% fixtures
+
+
+@pytest.fixture(scope="module")
+def kitchen() -> KitchenEnvironment:
+    """
+    The environment whose world the tests build.
+    """
+    return KitchenEnvironment()
+
+
+@pytest.fixture(scope="module")
+def kitchen_world(
+    kitchen: KitchenEnvironment,
+) -> World:
+    """
+    The world of the kitchen with its default measurements.
+    """
+    return kitchen.create_world()
+
+
+def collision_world_bounds(world: World, body_name: str) -> np.ndarray:
+    """
+    Return a body's collision mesh bounds in the world root frame.
+    """
+    body = world.get_body_by_name(body_name)
+    mesh = body.collision.combined_mesh.copy()
+    mesh.apply_transform(world.compute_forward_kinematics_np(world.root, body))
+    return mesh.bounds
+
+
+# %% cupboard
+
+
+def test_cupboard_has_no_doors_by_default(kitchen_world: World) -> None:
+    """
+    By default the cupboard is open: it carries no door.
+    """
+    cupboard = kitchen_world.get_semantic_annotation_by_name("cupboard")
+
+    assert cupboard.doors == []
+
+
+def test_cupboard_keeps_its_shelf_layers(
+    kitchen: KitchenEnvironment,
+    kitchen_world: World,
+) -> None:
+    """
+    Removing the doors keeps all measured shelf layers inside the cupboard.
+    """
+    cupboard = kitchen_world.get_semantic_annotation_by_name("cupboard")
+
+    assert {shelf.name.name for shelf in cupboard.get_objects_of_type(ShelfLayer)} == {
+        f"cupboard_shelf_{index}"
+        for index in range(len(kitchen.measurements.cupboard_shelf_center_heights))
+    }
+
+
+def test_cupboard_with_doors_hinges_two_doors() -> None:
+    """
+    Asking for cupboard doors hinges both of them to the cupboard.
+    """
+    world = KitchenEnvironment(cupboard_has_doors=True).create_world()
+    cupboard = world.get_semantic_annotation_by_name("cupboard")
+
+    assert {door.name.name for door in cupboard.doors} == {
+        "cupboard_door_left",
+        "cupboard_door_right",
+    }
+
+
+def test_cupboard_plinth_is_solid_up_to_its_height(
+    kitchen: KitchenEnvironment,
+    kitchen_world: World,
+) -> None:
+    """
+    No gap is left under the lowest shelf layer.
+    """
+    bounds = collision_world_bounds(kitchen_world, "cupboard_plinth")
+
+    assert np.allclose(bounds[:, 2], [0.0, kitchen.cupboard_plinth_height])
+
+
+# %% placements
+
+
+def test_cupboard_stands_at_its_measured_centre(
+    kitchen: KitchenEnvironment,
+    kitchen_world: World,
+) -> None:
+    """
+    The cupboard carcass is centred on its measured position.
+    """
+    bounds = collision_world_bounds(kitchen_world, "cupboard")
+
+    assert np.allclose(
+        bounds[:, :2].mean(axis=0),
+        [
+            kitchen.measurements.cupboard_center_x,
+            kitchen.measurements.cupboard_center_y,
+        ],
+    )
+
+
+def test_kitchen_run_backs_onto_its_wall(
+    kitchen: KitchenEnvironment,
+    kitchen_world: World,
+) -> None:
+    """
+    The refrigerator and the worktop of the kitchen run stand against the wall behind
+    them.
+    """
+    wall_interior_y = kitchen.measurements.wall_interior_y
+
+    for body_name in ("refrigerator", "counter_top"):
+        bounds = collision_world_bounds(kitchen_world, body_name)
+        assert np.isclose(bounds[0, 1], wall_interior_y)
+
+
+def test_window_sill_starts_at_its_measured_edge(
+    kitchen: KitchenEnvironment,
+    kitchen_world: World,
+) -> None:
+    """
+    The sill edge facing the room lies at its measured position.
+    """
+    bounds = collision_world_bounds(kitchen_world, "north_window_2_sill")
+
+    assert np.isclose(
+        bounds[0, 0],
+        kitchen.measurements.window_wall.sill_front_x,
+    )
+
+
+@pytest.mark.parametrize(
+    "floor_name", ["kitchen_floor", "living_room_floor", "bathroom_floor"]
+)
+def test_floor_reaches_the_window_wall(
+    kitchen: KitchenEnvironment,
+    kitchen_world: World,
+    floor_name: str,
+) -> None:
+    """
+    No strip is left between a floor and the window wall.
+    """
+    bounds = collision_world_bounds(kitchen_world, floor_name)
+
+    assert np.isclose(bounds[1, 0], kitchen.measurements.window_wall.interior_x)
+
+
+def test_refrigerator_starts_at_its_measured_side(
+    kitchen: KitchenEnvironment,
+    kitchen_world: World,
+) -> None:
+    """
+    The refrigerator side facing the refrigerator wall lies at its measured position.
+    """
+    bounds = collision_world_bounds(kitchen_world, "refrigerator")
+
+    assert np.isclose(bounds[0, 0], kitchen.measurements.refrigerator_left_x)
+
+
+def test_coffee_table_stands_at_its_measured_centre(
+    kitchen: KitchenEnvironment,
+    kitchen_world: World,
+) -> None:
+    """
+    The coffee table top is centred on its measured position.
+    """
+    bounds = collision_world_bounds(kitchen_world, "coffee_table")
+
+    assert np.allclose(
+        bounds[:, :2].mean(axis=0),
+        [
+            kitchen.measurements.coffee_table_center_x,
+            kitchen.measurements.coffee_table_center_y,
+        ],
+    )
+
+
+# %% dining table
+
+
+def test_dining_table_surface_lies_at_its_measured_height(
+    kitchen: KitchenEnvironment,
+    kitchen_world: World,
+) -> None:
+    """
+    The top face of the dining table plate lies at its measured height.
+    """
+    bounds = collision_world_bounds(kitchen_world, "dining_table")
+
+    assert np.isclose(
+        bounds[1, 2],
+        kitchen.measurements.dining_table_surface_height,
+    )
+
+
+@pytest.mark.parametrize("leg_index", range(4))
+def test_dining_table_leg_reaches_from_floor_to_plate(
+    kitchen_world: World, leg_index: int
+) -> None:
+    """
+    A leg stands on the floor and ends at the underside of the plate.
+    """
+    plate = collision_world_bounds(kitchen_world, "dining_table")
+    leg = collision_world_bounds(kitchen_world, f"dining_table_leg_{leg_index}")
+
+    assert np.allclose(leg[:, 2], [0.0, plate[0, 2]], atol=1e-6)
+
+
+# %% walls
+
+
+def test_wall_beside_the_refrigerator_return_meets_it(
+    kitchen_world: World,
+) -> None:
+    """
+    No gap is left between the refrigerator wall return and the wall that runs on to the
+    door.
+    """
+    wall_return = collision_world_bounds(kitchen_world, "south_wall2")
+    wall = collision_world_bounds(kitchen_world, "south_wall3")
+
+    assert wall[0, 1] <= wall_return[0, 1]
+
+
+def test_lower_door_jamb_stands_at_its_measured_position(
+    kitchen: KitchenEnvironment, kitchen_world: World
+) -> None:
+    """
+    The lower jamb of the door lies at its measured position and the wall below it ends
+    there.
+    """
+    jamb = collision_world_bounds(kitchen_world, "south_wall4")
+    wall = collision_world_bounds(kitchen_world, "south_wall3")
+
+    assert np.isclose(
+        jamb[:, 1].mean(), kitchen.measurements.south_door_lower_jamb_center_y
+    )
+    assert np.isclose(wall[1, 1], jamb[1, 1])
+
+
+def test_curved_corner_matches_its_measured_circle(
+    kitchen: KitchenEnvironment, kitchen_world: World
+) -> None:
+    """
+    The curved wall corner is centred on its measured centre with its measured radius.
+    """
+    bounds = collision_world_bounds(kitchen_world, "north_west_wall_body")
+
+    assert np.allclose(
+        bounds[:, :2].mean(axis=0),
+        [
+            kitchen.measurements.curved_corner_center_x,
+            kitchen.measurements.curved_corner_center_y,
+        ],
+    )
+    assert np.isclose(
+        np.ptp(bounds[:, 0]) / 2, kitchen.measurements.curved_corner_radius
+    )
+
+
+@pytest.mark.parametrize(("wall_name", "axis"), [("west_wall", 0), ("north_wall", 1)])
+def test_wall_runs_into_the_curved_corner(
+    kitchen: KitchenEnvironment, kitchen_world: World, wall_name: str, axis: int
+) -> None:
+    """
+    The west wall and the window wall both reach past the curved corner's rim, so no gap
+    is left beside it.
+    """
+    wall = collision_world_bounds(kitchen_world, wall_name)
+    corner_center = [
+        kitchen.measurements.curved_corner_center_x,
+        kitchen.measurements.curved_corner_center_y,
+    ][axis]
+
+    assert wall[1, axis] > corner_center - kitchen.measurements.curved_corner_radius
