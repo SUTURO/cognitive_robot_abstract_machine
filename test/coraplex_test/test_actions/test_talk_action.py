@@ -220,7 +220,7 @@ def test_a_real_robot_talks_through_its_own_speech_engine(
 
     executor.prepare(statechart_of(executor, plan))
 
-    [task] = nodes_of_type(plan, PublishSentence)
+    [task] = nodes_of_type(plan, SaySentence)
     assert task.speech_engine is robot.speech_engine
 
 
