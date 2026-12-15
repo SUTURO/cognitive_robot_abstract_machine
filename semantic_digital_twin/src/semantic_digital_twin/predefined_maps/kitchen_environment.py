@@ -319,9 +319,10 @@ class KitchenWindowWall:
     """
     Existing wall endpoint beside the kitchen run in metres.
     """
-    end_y: float = 5.580
+    end_y: float = 6.336
     """
-    Wall endpoint overlapping the existing curved corner in metres.
+    Wall endpoint at the centre of the curved corner, so the wall runs into it, in
+    metres.
     """
     height: float = 3.0
     """
@@ -842,6 +843,24 @@ class KitchenMeasurements:
     """
     Heights of the cupboard's shelf layer centres above the floor, from the bottom up.
     """
+    curved_corner_center_x: float = 4.995
+    """
+    Root X coordinate of the centre of the curved wall corner between the window wall
+    and the west wall, in metres.
+    """
+    curved_corner_center_y: float = 6.336
+    """
+    Root Y coordinate of the centre of the curved wall corner, in metres.
+    """
+    curved_corner_radius: float = 0.670
+    """
+    Radius of the curved wall corner, in metres.
+    """
+    south_door_lower_jamb_center_y: float = -0.665
+    """
+    Root Y coordinate of the centre of the lower jamb of the door in the wall at root
+    X -0.29, in metres.
+    """
     kitchen_floor_start_y: float = -2.68
     """
     Root Y coordinate of the kitchen floor edge behind the kitchen run in metres.
@@ -943,7 +962,9 @@ class KitchenEnvironment(WorldSource):
         """
         root = world.root
 
-        north_west_wall = Cylinder(width=1.53, height=3.00)
+        north_west_wall = Cylinder(
+            width=2 * self.measurements.curved_corner_radius, height=3.00
+        )
         shape_geometry = ShapeCollection([north_west_wall])
         north_west_wall_body = Body(
             name=PrefixedName("north_west_wall_body"),
@@ -955,7 +976,9 @@ class KitchenEnvironment(WorldSource):
             parent=root,
             child=north_west_wall_body,
             parent_T_connection_expression=HomogeneousTransformationMatrix.from_xyz_rpy(
-                x=4.924, y=6.295, z=1.50
+                x=self.measurements.curved_corner_center_x,
+                y=self.measurements.curved_corner_center_y,
+                z=1.50,
             ),
         )
 
@@ -1001,20 +1024,28 @@ class KitchenEnvironment(WorldSource):
                 ),
             )
 
+            door_jamb_thickness = 0.05
+            south_wall3_start_y = self.measurements.refrigerator_return_interior_y
+            south_wall3_end_y = (
+                self.measurements.south_door_lower_jamb_center_y
+                + door_jamb_thickness / 2
+            )
             south_wall3 = Wall.create_with_new_body_in_world(
                 world=world,
                 name="south_wall3",
                 world_root_T_self=HomogeneousTransformationMatrix.from_xyz_rpy(
-                    x=-0.29, y=-0.9925
+                    x=-0.29, y=(south_wall3_start_y + south_wall3_end_y) / 2
                 ),
-                scale=Scale(x=0.05, y=1.085, z=1.00),
+                scale=Scale(x=0.05, y=south_wall3_end_y - south_wall3_start_y, z=1.00),
             )
 
             south_wall4 = Wall.create_with_new_body_in_world(
                 world=world,
                 name="south_wall4",
                 world_root_T_self=HomogeneousTransformationMatrix.from_xyz_rpy(
-                    x=-0.145, y=-0.45, yaw=np.pi / 2
+                    x=-0.145,
+                    y=self.measurements.south_door_lower_jamb_center_y,
+                    yaw=np.pi / 2,
                 ),
                 scale=Scale(x=0.05, y=0.29, z=1.00),
             )
@@ -1066,13 +1097,15 @@ class KitchenEnvironment(WorldSource):
                 scale=Scale(0.05, 2.67, 1.00),
             )
 
+            west_wall_start_x = -0.29
+            west_wall_end_x = self.measurements.curved_corner_center_x
             west_wall = Wall.create_with_new_body_in_world(
                 world=world,
                 name="west_wall",
                 world_root_T_self=HomogeneousTransformationMatrix.from_xyz_rpy(
-                    x=1.9345, y=6.32, yaw=np.pi / 2
+                    x=(west_wall_start_x + west_wall_end_x) / 2, y=6.32, yaw=np.pi / 2
                 ),
-                scale=Scale(0.05, 4.449, 3.00),
+                scale=Scale(0.05, west_wall_end_x - west_wall_start_x, 3.00),
             )
 
             self.measurements.window_wall.create_in_world(world)
