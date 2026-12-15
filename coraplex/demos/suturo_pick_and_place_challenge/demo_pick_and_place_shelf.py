@@ -59,7 +59,6 @@ from krrood_spatial_math.spatial_types import (
     Pose2D,
 )
 from rclpy.action import ActionClient
-from robokudo.annotators.detected_objects_announcer import RobotVoiceInput
 from robokudo.annotators.exceptions import RobotVoiceMessagesUnavailable
 from robokudo_msgs.msg import ObjectDesignator
 from rosidl_runtime_py.utilities import get_action, get_message
@@ -69,7 +68,7 @@ from semantic_digital_twin.collision_checking.collision_rules import (
 )
 from semantic_digital_twin.datastructures.definitions import TorsoState
 from semantic_digital_twin.predefined_maps.kitchen_environment import KitchenEnvironment
-from semantic_digital_twin.robots.hsrb import HSRB
+from semantic_digital_twin.robots.hsrb import HSRB, HSRBSpeechEngine
 from semantic_digital_twin.semantic_annotations.mixins import IsGraspable
 from semantic_digital_twin.semantic_annotations.semantic_annotations import (
     Bowl,
@@ -1026,8 +1025,10 @@ class RobotVoice(LoggingVoice):
         :raises RobotVoiceMessagesUnavailable: If the robot's ROS workspace is not
             sourced.
         """
-        if find_spec(RobotVoiceInput.MESSAGE.split("/")[0]) is None:
-            raise RobotVoiceMessagesUnavailable(message_type=RobotVoiceInput.MESSAGE)
+        if find_spec(HSRBSpeechEngine.message_type.split("/")[0]) is None:
+            raise RobotVoiceMessagesUnavailable(
+                message_type=HSRBSpeechEngine.message_type
+            )
         self.talk_request_client = ActionClient(
             self.ros_node,
             get_action(RobotVoiceAction.INTERFACE),
@@ -1047,7 +1048,7 @@ class RobotVoice(LoggingVoice):
                 f"No speech engine serves {RobotVoiceAction.SERVER}; left unsaid."
             )
             return
-        voice_message_type = get_message(RobotVoiceInput.MESSAGE)
+        voice_message_type = get_message(HSRBSpeechEngine.message_type)
         # The speech engine cuts off the sentence it says as soon as the next arrives.
         self.talk_request_client.send_goal(
             get_action(RobotVoiceAction.INTERFACE).Goal(
