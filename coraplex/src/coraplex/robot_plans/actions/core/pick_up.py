@@ -207,6 +207,7 @@ class PickUpAction(
                 target=self._lift_goal(),
                 arm=self.arm,
                 cruise_linear_velocity=self.lift_cruise_linear_velocity,
+                always_hold_base=True,
             ),
         ]
 
