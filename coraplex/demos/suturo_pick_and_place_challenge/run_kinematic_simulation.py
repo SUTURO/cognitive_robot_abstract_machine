@@ -1,7 +1,6 @@
 """
 Runs the pick-and-place demonstration of milestone 1 without physics, much faster than
-:mod:`run_simulation`, shown in RViz, the robot's sentences said on this computer's
-speaker unless ``--silent`` is given::
+:mod:`run_simulation`, shown in RViz, the robot's sentences written to the log::
 
     python run_kinematic_simulation.py
 """
