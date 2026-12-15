@@ -2,14 +2,14 @@
 The real HSR stands before the shelf and looks at its shelf layers from the top down,
 saying what stands on each and where, such as *Shelf 3 has a milk ja pack on the left.*,
 with shelf 1 at the top, then says on which shelf layer it would put the Fanta and the
-mayonnaise, as :class:`shelf_ontology.ShelfMatch` chooses it.
+mayonnaise, as :class:`~perception.shelf_ontology.ShelfMatch` chooses it.
 
-Stand the HSR centered before the shelf, facing it. With the YOLO weights in the
-``models`` folder of the perception demos, start Giskard, then RoboKudo and the demo
-from this folder, with ROS 2 and the HSR workspace sourced::
+Stand the HSR centered before the shelf, facing it. Start Giskard, then RoboKudo and the
+demo from the ``suturo_pick_and_place_challenge`` folder, with ROS 2 and the HSR
+workspace sourced::
 
-    python -m robokudo.scripts.main _ae shelf_objects _ros_pkg perception_m1_robokudo
-    python shelf_choice_demo.py
+    python -m robokudo.scripts.main _ae shelf_objects _ros_pkg perception.robokudo_pipeline
+    python -m perception.robot.shelf_choice_demo
 """
 
 from __future__ import annotations
@@ -20,10 +20,19 @@ from coraplex.plans.executors import PlanExecutor
 from krrood.patterns.called_positionally import called_positionally
 from semantic_digital_twin.world import World
 
-from perception_m1_robokudo.textured_objects import TexturedObject
-from shelf_ontology import DetectedObjectCategory, ShelfMatch, ShelfNeighbour
-from surfaces import CupboardShelfLayer, LocatedObject, ShelfContents, SurfaceView
-from table_demo import SayWhatIsSeenDemonstration
+from perception.robokudo_pipeline.textured_objects import TexturedObject
+from perception.shelf_ontology import (
+    DetectedObjectCategory,
+    ShelfMatch,
+    ShelfNeighbour,
+)
+from perception.surfaces import (
+    CupboardShelfLayer,
+    LocatedObject,
+    ShelfContents,
+    SurfaceView,
+)
+from perception.robot.table_demo import SayWhatIsSeenDemonstration
 
 # %% the demonstration
 

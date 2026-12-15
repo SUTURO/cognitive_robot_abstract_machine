@@ -29,8 +29,8 @@ from robokudo.descriptors.factories.cr_descriptor_factory import (
 from robokudo.idioms import pipeline_init
 from robokudo.pipeline import Pipeline
 
-from perception_m1_robokudo.textured_objects import TexturedObject
-from perception_m1_robokudo.yolo_weights import ModelFile
+from perception.robokudo_pipeline.textured_objects import TexturedObject
+from perception.robokudo_pipeline.yolo_weights import ModelFile
 
 # %% the analysis engine
 

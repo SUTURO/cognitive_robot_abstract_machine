@@ -3,9 +3,10 @@ Tests of the table demo and what it shares with the shelf choice demo: where an 
 stands, what the robot says, the robot's voice, a run in kinematic simulation with
 RoboKudo mocked, and the YOLO weights and the meshes where present.
 
-Run it from the ``robot`` folder, with ROS 2 and the ROS workspace sourced::
+Run it from the ``suturo_pick_and_place_challenge`` folder, with ROS 2 and the ROS
+workspace sourced::
 
-    python -m pytest tests/table_demo_test.py
+    python -m pytest perception/robot/tests/table_demo_test.py
 """
 
 from __future__ import annotations
@@ -35,11 +36,11 @@ from std_msgs.msg import Header
 from typing_extensions import Any
 from ultralytics import YOLO
 
-import table_demo as demo
-from perception_m1_robokudo.textured_objects import TexturedObject
-from perception_m1_robokudo.yolo_weights import ModelFile
-from surfaces import HorizontalRegion, LocatedObject
-from table_demo import SeenObjectPose
+from perception.robot import table_demo as demo
+from perception.robokudo_pipeline.textured_objects import TexturedObject
+from perception.robokudo_pipeline.yolo_weights import ModelFile
+from perception.surfaces import HorizontalRegion, LocatedObject
+from perception.seen_objects import SeenObjectPose
 
 # %% where an object stands
 
@@ -322,8 +323,10 @@ def test_object_without_pose_is_left_out(simulated_run: SimulatedRun) -> None:
     An object RoboKudo answered without a pose gets no pose.
     """
     assert (
-        simulated_run.demonstration.pose_seen_objects(
-            world=simulated_run.world, seen_objects=[ObjectDesignator(type="apple")]
+        SeenObjectPose.from_designators(
+            world=simulated_run.world,
+            designators=[ObjectDesignator(type="apple")],
+            robot_base=simulated_run.world.root,
         )
         == []
     )
@@ -683,7 +686,7 @@ def test_each_sentence_is_said_to_its_end_before_the_next(
 
 @pytest.mark.skipif(
     not ModelFile.ULTIMATE_MODEL_V26.exists(),
-    reason="The YOLO weights are git-ignored and copied into the models folder by hand",
+    reason="The YOLO weights are missing from the models folder",
 )
 def test_weights_detect_every_textured_object() -> None:
     """

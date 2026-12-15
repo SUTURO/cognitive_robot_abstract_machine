@@ -8,10 +8,9 @@ RoboKudo sees for it and the HSR says the sentences out loud. Run it from this f
 
     python demo_pick_and_place_trash_can.py
 
-On the real HSR, start Giskard and, with the YOLO weights in the ``models`` folder of
-the perception demos, RoboKudo from ``perception/robot`` beforehand::
+On the real HSR, start Giskard and RoboKudo from this folder beforehand::
 
-    python -m robokudo.scripts.main _ae shelf_objects _ros_pkg perception_m1_robokudo
+    python -m robokudo.scripts.main _ae shelf_objects _ros_pkg perception.robokudo_pipeline
 """
 
 from __future__ import annotations
@@ -107,8 +106,8 @@ from exceptions import (
     ObjectToDiscardNotSeen,
     ObjectToShelveNotSeen,
 )
-from perception.robot.perception_m1_robokudo.textured_objects import TexturedObject
-from perception.robot.shelf_ontology import (
+from perception.robokudo_pipeline.textured_objects import TexturedObject
+from perception.shelf_ontology import (
     BreakfastCereal,
     DetectedObjectCategory,
     MilkDrink,

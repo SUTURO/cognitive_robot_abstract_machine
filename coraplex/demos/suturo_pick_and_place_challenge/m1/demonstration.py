@@ -14,6 +14,7 @@ from dataclasses import dataclass, field
 from datetime import timedelta
 from enum import StrEnum
 
+from coraplex.perception import RoboKudoQuerying
 from coraplex.plans.context_extensions import RobotAccess
 from coraplex.robot_plans.actions.core.navigation import (
     LookAtAction,
@@ -30,6 +31,7 @@ from typing_extensions import TYPE_CHECKING
 from demo_furniture_navigation import NavigationDemonstration
 from m1.manipulation import ArmManipulation, Manipulation, PlacementTarget
 from m1.perception import (
+    CameraPerception,
     Perception,
     ShelfLayerChoice,
     ShelfLayerContents,
@@ -206,9 +208,17 @@ class PickAndPlaceDemonstration(HasKitchenScene, NavigationDemonstration):
     def create_perception(self, *, world: World) -> Perception:
         """
         :param world: The world the plan is performed in.
-        :return: What the robot sees through.
+        :return: The world model in a simulated run, where nothing can be seen, and the
+            robot's head camera with RoboKudo otherwise.
         """
-        return WorldModelPerception(world=world)
+        if self.runs_in_simulation:
+            return WorldModelPerception(world=world)
+        [robot] = world.get_semantic_annotations_by_type(self.used_robot)
+        return CameraPerception(
+            world=world,
+            querying=RoboKudoQuerying(ros_node=self.ros_node),
+            robot_base=robot.root,
+        )
 
     def create_manipulation(self, *, world: World) -> Manipulation:
         """

@@ -19,7 +19,8 @@ The HSR starts in the door and tidies up the kitchen:
 | Real robot (Toya) | `python run_robot.py` | [Not ready yet](#on-the-real-robot). |
 
 The three files are in the folder above this one (`suturo_pick_and_place_challenge`). Run every command there, with
-ROS 2 sourced and the workspace's virtual environment active.
+ROS 2 sourced and the workspace's virtual environment active. Check that Python uses this repository's packages, as
+[`perception/README.md`](../perception/README.md#before-you-start) shows.
 
 ## In simulation
 
@@ -87,9 +88,10 @@ its run configuration. Do not mark `m1` as a sources root: its `perception.py` w
 
 To be done first:
 
-- **Perception is a placeholder** (`WorldModelPerception`). It reports the objects where `create_challenge_setup` in
-  `scene.py` puts them, whether or not they are really there. Until it is replaced, stand every object at its spot
-  there. The cola, for example, stands on the second shelf layer from the bottom, 20 cm off its middle.
+- **The perception has not been tried on Toya.** `CameraPerception` asks RoboKudo, which has to run beforehand, started
+  from `suturo_pick_and_place_challenge`: `python -m robokudo.scripts.main _ae shelf_objects _ros_pkg perception.robokudo_pipeline`.
+  It moves every object of the challenge it sees to where it stands in the world model, and puts an object onto the shelf
+  layer the shelf ontology chooses. In simulation, `WorldModelPerception` reports the objects where `scene.py` puts them.
 - **Manipulation is a placeholder** (`ManipulationPlaceholder`), see the note at the top.
 - **The place of the kitchen in the robot's map is not set.** `map_T_scene` of `PickAndPlaceDemonstration` is the
   identity. If the kitchen does not line up with the map in RViz, the robot drives to the wrong places.
@@ -105,7 +107,15 @@ To run it:
    python -m giskardpy.middleware.ros2.scripts.iai_robots.hsr.hsr_velocity
    ```
 
-4. Start the demo:
+4. Start RoboKudo, which the robot sees with, from `suturo_pick_and_place_challenge`; see
+   [`perception/README.md`](../perception/README.md#before-you-start) for the setup it needs:
+
+   ```bash
+   cd <repository>/coraplex/demos/suturo_pick_and_place_challenge
+   python -m robokudo.scripts.main _ae shelf_objects _ros_pkg perception.robokudo_pipeline
+   ```
+
+5. Start the demo:
 
    ```bash
    cd <repository>/coraplex/demos/suturo_pick_and_place_challenge
@@ -115,7 +125,7 @@ To run it:
 The robot starts to move right away: it lowers its torso, parks its arm and drives to the dining table. Keep the
 emergency stop at hand.
 
-Toya says the sentences with its own speech engine, see [`speech/README.md`](../speech/README.md). RoboKudo is not needed until the real perception is connected.
+Toya says the sentences with its own speech engine, see [`speech/README.md`](../speech/README.md).
 
 ## Adding your part
 

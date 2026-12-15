@@ -46,7 +46,7 @@ from semantic_digital_twin.world_description.geometry import Cylinder, Mesh
 from semantic_digital_twin.world_description.shape_collection import ShapeCollection
 from typing_extensions import TYPE_CHECKING
 
-from perception.robot.shelf_ontology import BreakfastCereal, MilkDrink, Soda
+from perception.shelf_ontology import BreakfastCereal, MilkDrink, Soda
 
 if TYPE_CHECKING:
     from semantic_digital_twin.semantic_annotations.mixins import (
