@@ -28,7 +28,7 @@ from semantic_digital_twin.datastructures.definitions import TorsoState
 from typing_extensions import TYPE_CHECKING
 
 from demo_furniture_navigation import NavigationDemonstration
-from m1.manipulation import Manipulation, ManipulationPlaceholder, PlacementTarget
+from m1.manipulation import ArmManipulation, Manipulation, PlacementTarget
 from m1.perception import (
     Perception,
     ShelfLayerChoice,
@@ -210,11 +210,13 @@ class PickAndPlaceDemonstration(HasKitchenScene, NavigationDemonstration):
         """
         return WorldModelPerception(world=world)
 
-    def create_manipulation(self) -> Manipulation:
+    def create_manipulation(self, *, world: World) -> Manipulation:
         """
+        :param world: The world the plan is performed in.
         :return: How the robot picks up and places objects.
         """
-        return ManipulationPlaceholder()
+        [robot] = world.get_semantic_annotations_by_type(self.used_robot)
+        return ArmManipulation(robot=robot, scene=self.scene)
 
     def create_voice(self) -> Voice:
         """
@@ -256,7 +258,7 @@ class PickAndPlaceDemonstration(HasKitchenScene, NavigationDemonstration):
             demonstration=self,
             world=world,
             perception=self.create_perception(world=world),
-            manipulation=self.create_manipulation(),
+            manipulation=self.create_manipulation(world=world),
             voice=self.create_voice(),
         )
         for transport in self.transports:
