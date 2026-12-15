@@ -1,5 +1,5 @@
 """
-The YOLO weights the perception demos detect objects with.
+The YOLO weights the RoboKudo pipeline of the challenge detects objects with.
 """
 
 from __future__ import annotations
@@ -13,11 +13,11 @@ from krrood.patterns.path_enumeration import PathEnumeration
 
 class ModelFile(PathEnumeration):
     """
-    The YOLO weights in the ``models`` folder next to the perception demos.
+    The YOLO weights in the ``models`` folder of this package.
     """
 
     ULTIMATE_MODEL_V26 = (
-        Path(__file__).resolve().parents[2] / "models" / "ultimate_model_v26_1.26.5.pt"
+        Path(__file__).resolve().parent / "models" / "ultimate_model_v26_1.26.5.pt"
     )
     """
     The SUTURO YOLO model with 152 classes of household objects, such as ``cup_small``

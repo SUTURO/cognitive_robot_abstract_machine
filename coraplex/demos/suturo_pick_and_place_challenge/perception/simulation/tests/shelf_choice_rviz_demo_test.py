@@ -15,8 +15,8 @@ from dataclasses import dataclass, field
 import pytest
 from semantic_digital_twin.world import World
 
-from perception.robot.shelf_ontology import Soda
-from perception.robot.surfaces import HorizontalRegion, LocatedObject, ShelfContents
+from perception.shelf_ontology import Soda
+from perception.surfaces import HorizontalRegion, LocatedObject, ShelfContents
 from perception.simulation import shelf_choice_rviz_demo as demo
 
 # %% running the demo

@@ -3,9 +3,10 @@ Tests of the shelf choice demo: the categories, what it says about each shelf la
 choice of the shelf layer, and a run in kinematic simulation with RoboKudo and the
 robot's voice mocked.
 
-Run it from the ``robot`` folder, with ROS 2 and the ROS workspace sourced::
+Run it from the ``suturo_pick_and_place_challenge`` folder, with ROS 2 and the ROS
+workspace sourced::
 
-    python -m pytest tests/shelf_choice_demo_test.py
+    python -m pytest perception/robot/tests/shelf_choice_demo_test.py
 """
 
 from __future__ import annotations
@@ -21,24 +22,27 @@ from semantic_digital_twin.semantic_annotations.semantic_annotations import (
     Apple,
     Cereal,
     Cup,
+    DishwasherTab,
     Fork,
     Milk,
+    Pringles,
+    TomatoSoup,
 )
 from semantic_digital_twin.world import World
 from ultralytics import YOLO
 
-import shelf_choice_demo as demo
-import table_demo
-from perception_m1_robokudo.textured_objects import TexturedObject
-from perception_m1_robokudo.yolo_weights import ModelFile
-from shelf_ontology import (
+from perception.robot import shelf_choice_demo as demo
+from perception.robot import table_demo
+from perception.robokudo_pipeline.textured_objects import TexturedObject
+from perception.robokudo_pipeline.yolo_weights import ModelFile
+from perception.shelf_ontology import (
     DetectedObjectCategory,
     Drink,
     ObjectCategory,
     ShelfMatch,
     ShelfNeighbour,
 )
-from surfaces import HorizontalRegion, LocatedObject, ShelfContents
+from perception.surfaces import HorizontalRegion, LocatedObject, ShelfContents
 
 from .table_demo_test import StandInMesh, designator_in_front
 
@@ -83,6 +87,27 @@ def test_detected_class_is_in_its_rulebook_category(
     )
 
 
+@pytest.mark.parametrize(
+    ("annotation_type", "object_category"),
+    [
+        (Pringles, ObjectCategory.SNACKS),
+        (TomatoSoup, ObjectCategory.FOOD),
+        (DishwasherTab, ObjectCategory.CLEANING_SUPPLIES),
+    ],
+)
+def test_shared_world_class_is_in_its_rulebook_category(
+    annotation_type: type, object_category: ObjectCategory
+) -> None:
+    """
+    A class of :mod:`semantic_digital_twin` that no class of the shelf ontology derives
+    from is in the category of the RoboCup@Home rulebook it is stored with.
+    """
+    assert (
+        ObjectCategory.from_annotation_type(annotation_type=annotation_type)
+        is object_category
+    )
+
+
 def test_lemonade_is_a_drink_not_a_lemon() -> None:
     """
     Lemonade, whose class name begins like the lemon's, is a drink.
@@ -101,6 +126,7 @@ def test_lemonade_is_a_drink_not_a_lemon() -> None:
         ("apple", Apple),
         ("cup_small", Cup),
         ("fork_dinner_redgrip", Fork),
+        (TexturedObject.DISHWASHERTAB, DishwasherTab),
     ],
 )
 def test_shared_world_knows_the_most_specific_annotation_type(
@@ -132,7 +158,7 @@ def test_unknown_class_has_no_category() -> None:
 
 @pytest.mark.skipif(
     not ModelFile.ULTIMATE_MODEL_V26.exists(),
-    reason="The YOLO weights are copied into the models folder by hand",
+    reason="The YOLO weights are missing from the models folder",
 )
 def test_every_class_the_weights_detect_has_a_category() -> None:
     """
@@ -392,7 +418,7 @@ def test_choice_of_an_empty_shelf_says_it_is_empty() -> None:
         shelf_number=3, same_category_neighbour=None, shelf_is_empty=True
     )
     assert choice.explain_choice(stored_spoken_name="soda fanta can zero") == (
-        "I would put the soda fanta can zero on shelf 3, which is empty, "
+        "I will put the soda fanta can zero on shelf 3, which is empty, "
         "since nothing on the shelves is in its category."
     )
 
@@ -412,7 +438,7 @@ def test_choice_is_explained_by_the_shared_category() -> None:
     assert choice.explain_choice(
         stored_spoken_name="milk milsani pack lactosefree"
     ) == (
-        "I would put the milk milsani pack lactosefree on shelf 2, next to the soda "
+        "I will put the milk milsani pack lactosefree on shelf 2, next to the soda "
         f"fanta can zero, because both are {ObjectCategory.DRINKS.value.spoken_name}."
     )
 
