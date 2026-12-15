@@ -672,6 +672,20 @@ class HSRBSpeechEngine(SpeechEngine):
     def create_message(cls, *, message_class: type, sentence: str) -> Any:
         return message_class(sentence=sentence, language=message_class.ENGLISH)
 
+    @classproperty
+    def action_name(cls) -> str:
+        return "/talk_request_action"
+
+    @classproperty
+    def action_type(cls) -> str:
+        return "tmc_voice_msgs/action/TalkRequest"
+
+    @classmethod
+    def create_goal(cls, *, goal_class: type, sentence: str) -> Any:
+        goal = goal_class()
+        goal.data = cls.create_message(message_class=type(goal.data), sentence=sentence)
+        return goal
+
 
 # %% Robot
 
