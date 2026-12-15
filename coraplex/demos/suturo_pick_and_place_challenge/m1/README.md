@@ -42,19 +42,9 @@ python run_kinematic_simulation.py
 
 ### Sound
 
-The robot's sentences are logged in the terminal and said on your computer's speaker; nothing else has to be started.
-The robot waits until a sentence is said, as on Toya; add `--silent` to only log the sentences and save that time:
-
-```bash
-python run_kinematic_simulation.py --silent
-```
-
-The sound needs `spd-say`. Ubuntu Desktop usually has it; Docker, WSL and Ubuntu Server usually do not. Without it, the
-demo warns once and only logs the sentences. To install it:
-
-```bash
-sudo apt install speech-dispatcher
-```
+In simulation the robot's sentences are only logged in the terminal; nothing else has to be started. The robot says
+them with `TalkAction` (`coraplex/robot_plans/actions/core/speech.py`), which logs them unless the plan runs on the real
+robot.
 
 ### Setting up RViz
 
@@ -115,7 +105,7 @@ To run it:
 The robot starts to move right away: it lowers its torso, parks its arm and drives to the dining table. Keep the
 emergency stop at hand.
 
-Toya says the sentences with its own speech engine, see [`speech/README.md`](../speech/README.md). RoboKudo is not needed until the real perception is connected.
+Toya says the sentences with its own speech engine through `TalkAction`, and waits until each one is said. RoboKudo is not needed until the real perception is connected.
 
 ## Adding your part
 
