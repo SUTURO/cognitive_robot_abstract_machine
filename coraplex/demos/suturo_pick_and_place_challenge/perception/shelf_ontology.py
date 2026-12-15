@@ -19,6 +19,7 @@ from semantic_digital_twin.semantic_annotations.semantic_annotations import (
     Cookware,
     Cup,
     Cutlery,
+    DishwasherTab,
     Food,
     Fork,
     Fruit,
@@ -27,9 +28,11 @@ from semantic_digital_twin.semantic_annotations.semantic_annotations import (
     Mug,
     Orange,
     Plate,
+    Pringles,
     Produce,
     Spoon,
     Tableware,
+    TomatoSoup,
     Vegetable,
 )
 
@@ -121,12 +124,12 @@ class KitchenSupply(IsGraspable):
 @dataclass(kw_only=True, frozen=True)
 class StorageCategory:
     """
-    A category objects are stored by, which every object in it is an instance of.
+    A category objects are stored by, and the classes its objects are instances of.
     """
 
-    annotation_type: type[IsGraspable]
+    annotation_types: tuple[type[IsGraspable], ...]
     """
-    The class in the ontology every object of the category is an instance of.
+    The classes in the ontology the objects of the category are instances of.
     """
 
     spoken_name: str
@@ -141,23 +144,28 @@ class ObjectCategory(Enum):
     object goes next to the objects of its category.
     """
 
-    DRINKS = StorageCategory(annotation_type=Drink, spoken_name="drinks")
-    FOOD = StorageCategory(annotation_type=PantryFood, spoken_name="food")
-    SNACKS = StorageCategory(annotation_type=Snack, spoken_name="snacks")
+    DRINKS = StorageCategory(annotation_types=(Drink,), spoken_name="drinks")
+    FOOD = StorageCategory(
+        annotation_types=(PantryFood, TomatoSoup), spoken_name="food"
+    )
+    SNACKS = StorageCategory(annotation_types=(Snack, Pringles), spoken_name="snacks")
     PRODUCE = StorageCategory(
-        annotation_type=Produce, spoken_name="fruits and vegetables"
+        annotation_types=(Produce,), spoken_name="fruits and vegetables"
     )
-    TABLEWARE = StorageCategory(annotation_type=Tableware, spoken_name="tableware")
-    CUTLERY = StorageCategory(annotation_type=Cutlery, spoken_name="cutlery")
-    COOKWARE = StorageCategory(annotation_type=Cookware, spoken_name="cookware")
+    TABLEWARE = StorageCategory(annotation_types=(Tableware,), spoken_name="tableware")
+    CUTLERY = StorageCategory(annotation_types=(Cutlery,), spoken_name="cutlery")
+    COOKWARE = StorageCategory(annotation_types=(Cookware,), spoken_name="cookware")
     CLEANING_SUPPLIES = StorageCategory(
-        annotation_type=CleaningSupply, spoken_name="cleaning supplies"
+        annotation_types=(CleaningSupply, DishwasherTab),
+        spoken_name="cleaning supplies",
     )
-    TOYS = StorageCategory(annotation_type=Toy, spoken_name="toys")
-    TOOLS = StorageCategory(annotation_type=HandTool, spoken_name="tools")
-    DECORATIONS = StorageCategory(annotation_type=Decoration, spoken_name="decorations")
+    TOYS = StorageCategory(annotation_types=(Toy,), spoken_name="toys")
+    TOOLS = StorageCategory(annotation_types=(HandTool,), spoken_name="tools")
+    DECORATIONS = StorageCategory(
+        annotation_types=(Decoration,), spoken_name="decorations"
+    )
     KITCHEN_SUPPLIES = StorageCategory(
-        annotation_type=KitchenSupply, spoken_name="kitchen supplies"
+        annotation_types=(KitchenSupply,), spoken_name="kitchen supplies"
     )
 
     @classmethod
@@ -175,7 +183,7 @@ class ObjectCategory(Enum):
                 member
                 for ancestor in annotation_type.__mro__
                 for member in cls
-                if member.value.annotation_type is ancestor
+                if ancestor in member.value.annotation_types
             ),
             None,
         )
@@ -306,13 +314,15 @@ class DetectedObjectCategory(Enum):
     COOKWARE = ClassNameCategory(
         class_name_prefixes=("pot_", "skillet_", "spatula_"), category=Cookware
     )
+    DISHWASHER_TAB = ClassNameCategory(
+        class_name_prefixes=("dishwashertab",), category=DishwasherTab
+    )
     CLEANING_SUPPLY = ClassNameCategory(
         class_name_prefixes=(
             "bleachcleanser_",
             "glasscleaner_",
             "sponge",
             "soap_",
-            "dishwashertab",
         ),
         category=CleaningSupply,
     )
@@ -493,14 +503,14 @@ class ShelfMatch:
         if self.same_category_neighbour is None:
             emptiness = ", which is empty," if self.shelf_is_empty else ","
             return (
-                f"I would put the {stored_spoken_name} on {shelf}{emptiness} since "
+                f"I will put the {stored_spoken_name} on {shelf}{emptiness} since "
                 f"nothing on the shelves is in its category."
             )
         object_category = ObjectCategory.from_annotation_type(
             annotation_type=self.same_category_neighbour.category
         )
         return (
-            f"I would put the {stored_spoken_name} on {shelf}, next to the "
+            f"I will put the {stored_spoken_name} on {shelf}, next to the "
             f"{self.same_category_neighbour.spoken_name}, because both are "
             f"{object_category.value.spoken_name}."
         )

@@ -76,14 +76,14 @@ from semantic_digital_twin.world_description.connections import FixedConnection
 from semantic_digital_twin.world_description.world_entity import Body
 from throw_trash_rviz_demo import FloorToTrashCanDemonstration
 
-from perception.robot.shelf_ontology import (
+from perception.shelf_ontology import (
     BreakfastCereal,
     MilkDrink,
     ShelfMatch,
     ShelfNeighbour,
     Soda,
 )
-from perception.robot.surfaces import (
+from perception.surfaces import (
     CupboardShelfLayer,
     HorizontalRegion,
     LocatedObject,
