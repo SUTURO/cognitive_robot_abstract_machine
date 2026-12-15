@@ -574,6 +574,7 @@ class MovesToolCenterPoint(
         arm: Arm,
         cruise_linear_velocity: float | None = None,
         cruise_angular_velocity: float | None = None,
+        always_hold_base: bool = False,
     ) -> CartesianPose:
         """
         :param target: Where the tool center point should end up.
@@ -582,6 +583,8 @@ class MovesToolCenterPoint(
             ``None`` for the default of :class:`CartesianPose`.
         :param cruise_angular_velocity: How fast the tool center point turns, in rad/s,
             or ``None`` for the default of :class:`CartesianPose`.
+        :param always_hold_base: Whether the base is held also for a robot that may move
+            its whole body.
         :return: The goal moving the tool center point there, holding the task keeping
             the base still, see
             :meth:`~coraplex.robot_plans.actions.base.Action.keep_base_still`.
@@ -604,7 +607,7 @@ class MovesToolCenterPoint(
             position_threshold=self.position_threshold,
             orientation_threshold=self.orientation_threshold,
         )
-        for node in self.keep_base_still():
+        for node in self.keep_base_still(always_hold_base=always_hold_base):
             goal.add_node(node=node)
         return goal
 

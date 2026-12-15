@@ -129,19 +129,22 @@ class Action(CompositeNode, ABC):
             extension_type=RobotAccess
         ).controlled_root
 
-    def keep_base_still(self) -> list[MotionStatechartNode]:
+    def keep_base_still(
+        self, *, always_hold_base: bool = False
+    ) -> list[MotionStatechartNode]:
         """
+        :param always_hold_base: Whether the base is held also for a robot that may move
+            its whole body.
         :return: The task holding the robot's base where it stands, empty when the robot
-            has no mobile base or may move its whole body.
+            has no mobile base or, unless ``always_hold_base``, may move its whole body.
 
         A goal relative to the robot is bound when it starts, so a base that moves
         afterwards, which collision avoidance does to buy clearance, carries the goal
         away from its target.
         """
         robot = self.robot
-        if (
-            not isinstance(robot, HasMobileBase)
-            or robot.mobile_base.full_body_controlled
+        if not isinstance(robot, HasMobileBase) or (
+            robot.mobile_base.full_body_controlled and not always_hold_base
         ):
             return []
         return [

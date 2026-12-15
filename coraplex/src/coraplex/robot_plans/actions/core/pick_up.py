@@ -202,6 +202,7 @@ class PickUpAction(
                 target=lift_to_pose,
                 arm=self.arm,
                 cruise_linear_velocity=self.lift_cruise_linear_velocity,
+                always_hold_base=True,
             ),
         ]
 
