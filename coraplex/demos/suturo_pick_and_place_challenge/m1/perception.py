@@ -1,23 +1,38 @@
 """
-What the plan needs to know from the robot's perception.
+What the plan needs to know from the robot's perception: what stands on a table or shelf
+layer, the sentence about it, and the shelf layer an object goes onto.
 
-Sedef's part: implement :class:`Perception` with RoboKudo and the shelf ontology.
+The perception only words the sentences; the plan has the robot say them.
 """
 
 from __future__ import annotations
 
 from abc import ABC, abstractmethod
-from dataclasses import dataclass
-from enum import StrEnum
+from dataclasses import dataclass, field
+from enum import Enum, StrEnum
 
+from coraplex.perception import RoboKudoQuerying
+from robokudo_msgs.msg import ObjectDesignator
 from semantic_digital_twin.semantic_annotations.semantic_annotations import ShelfLayer
+from semantic_digital_twin.world_description.world_entity import (
+    KinematicStructureEntity,
+)
 from typing_extensions import TYPE_CHECKING
 
 from m1.scene import ChallengeObject, KitchenScene
+from perception.seen_objects import SeenObjectPose
+from perception.shelf_ontology import (
+    DetectedObjectCategory,
+    ShelfMatch,
+    ShelfNeighbour,
+)
+from perception.surfaces import HorizontalRegion, LocatedObject
+from perception.robokudo_pipeline.textured_objects import TexturedObject
 
 if TYPE_CHECKING:
     from semantic_digital_twin.semantic_annotations.mixins import HasRootBody
     from semantic_digital_twin.world import World
+    from semantic_digital_twin.world_description.geometry import AxisAlignedBox
 
 # %% what the robot has seen
 
@@ -30,13 +45,13 @@ class SurfaceObservation:
 
     seen_objects: list[ChallengeObject]
     """
-    The objects standing on the surface; empty if there is none.
+    The objects of the challenge standing on the surface; empty if there is none.
     """
 
     description: str
     """
-    The English sentence the robot says about :attr:`seen_objects`, such as *I see a
-    fanta on the left.*
+    The English sentence the robot says about every object it saw on the surface, such
+    as *On the dining table, I see a soda fanta can zero on the left.*
     """
 
 
@@ -71,17 +86,23 @@ class ShelfLayerChoice:
     description: str
     """
     The English sentence the robot says right before it puts the object there, such as
-    *I will put the fanta on shelf 3, because the cola is there.*, with shelf 1 at the
-    top.
+    *I will put the fanta on shelf 2, next to the cola, because both are drinks.*, with
+    shelf 1 at the top.
     """
 
 
 # %% the interface
 
 
+@dataclass(kw_only=True)
 class Perception(ABC):
     """
     What the robot sees, and which shelf layer suits an object.
+    """
+
+    world: World
+    """
+    The world the robot acts in, whose objects the perception reports.
     """
 
     @abstractmethod
@@ -96,6 +117,15 @@ class Perception(ABC):
         """
 
     @abstractmethod
+    def find_shelf_neighbours(
+        self, *, contents: ShelfLayerContents
+    ) -> list[ShelfNeighbour]:
+        """
+        :param contents: What the robot saw on one shelf layer.
+        :return: Every object the robot saw on the layer, with its class in the
+            ontology.
+        """
+
     def choose_shelf_layer(
         self,
         *,
@@ -104,14 +134,51 @@ class Perception(ABC):
     ) -> ShelfLayerChoice:
         """
         :param stored_object: The object the robot puts away.
-        :param layer_contents: What stands on each shelf layer, from the top down, at
-            least one.
-        :return: The layer whose objects are related to ``stored_object``, else an empty
-            one, and the sentence saying why.
+        :param layer_contents: What stands on each shelf layer, at least one.
+        :return: The layer :meth:`~perception.shelf_ontology.ShelfMatch.select_best`
+            chooses for ``stored_object``, and the sentence saying why.
         """
+        stored_category = type(
+            self.world.get_semantic_annotation_by_name(stored_object)
+        )
+        layers = {
+            self.find_shelf_number(layer=contents.layer): contents.layer
+            for contents in layer_contents
+        }
+        best = ShelfMatch.select_best(
+            matches=[
+                ShelfMatch.from_neighbours(
+                    shelf_number=self.find_shelf_number(layer=contents.layer),
+                    neighbours=self.find_shelf_neighbours(contents=contents),
+                    stored_category=stored_category,
+                )
+                for contents in layer_contents
+            ]
+        )
+        return ShelfLayerChoice(
+            layer=layers[best.shelf_number],
+            description=best.explain_choice(
+                stored_spoken_name=stored_object.spoken_name
+            ),
+        )
 
+    def find_shelf_number(self, *, layer: ShelfLayer) -> int:
+        """
+        :param layer: A shelf layer of the cupboard.
+        :return: Which shelf layer it is, counted from 1 at the top.
+        """
+        layers = KitchenScene.find_shelf_layers(world=self.world)
+        return len(layers) - layers.index(layer)
 
-# %% the placeholder
+    def find_spoken_name(self, *, surface: HasRootBody) -> str:
+        """
+        :param surface: A table or a shelf layer of the cupboard.
+        :return: The surface as the robot says it, such as "the dining table" or, with
+            shelf 1 at the top, "shelf 3".
+        """
+        if isinstance(surface, ShelfLayer):
+            return f"shelf {self.find_shelf_number(layer=surface)}"
+        return f"the {surface.name.name.replace('_', ' ')}"
 
 
 class SurfaceDescription(StrEnum):
@@ -120,15 +187,250 @@ class SurfaceDescription(StrEnum):
     left open.
     """
 
-    SEEING_OBJECTS = "On {surface}, I see the {objects}."
+    SEEING_OBJECTS = "On {surface}, I see {objects}."
     SEEING_NOTHING = "On {surface}, I see nothing."
-    CHOOSING_RELATED = (
-        "I will put the {object} on {surface}, because the {related_object} is there."
+
+
+# %% the robot's camera
+
+
+@dataclass(kw_only=True, frozen=True)
+class DetectedChallengeObject:
+    """
+    An object of the challenge and the classes the YOLO model detects it as.
+    """
+
+    challenge_object: ChallengeObject
+    """
+    The object of the challenge.
+    """
+
+    class_names: tuple[str, ...]
+    """
+    The classes the YOLO model detects the object as.
+    """
+
+
+class ChallengeObjectClassNames(Enum):
+    """
+    The classes of the YOLO model each object of the challenge is detected as.
+    """
+
+    CEREAL = DetectedChallengeObject(
+        challenge_object=ChallengeObject.CEREAL,
+        class_names=(TexturedObject.MUESLI_VITALIS_BOX_NUTMIX,),
     )
-    CHOOSING_EMPTY = "I will put the {object} on {surface}, because it is empty."
-    CHOOSING_LEAST_FULL = (
-        "I will put the {object} on {surface}, because it has the most space."
+    MILK = DetectedChallengeObject(
+        challenge_object=ChallengeObject.MILK,
+        class_names=(TexturedObject.MILK_MILSANI_PACK_LACTOSEFREE,),
     )
+    FANTA = DetectedChallengeObject(
+        challenge_object=ChallengeObject.FANTA,
+        class_names=(TexturedObject.SODA_FANTA_CAN_ZERO,),
+    )
+    CHIPS = DetectedChallengeObject(
+        challenge_object=ChallengeObject.CHIPS,
+        class_names=(TexturedObject.CHIPS_STACKED_CAN_ORIGINAL,),
+    )
+    SOUP = DetectedChallengeObject(
+        challenge_object=ChallengeObject.SOUP,
+        class_names=(TexturedObject.TOMATOSOUP_CAMPBELLI_CAN,),
+    )
+    COLA = DetectedChallengeObject(
+        challenge_object=ChallengeObject.COLA,
+        class_names=("soda_cocacocla_can_zero",),
+    )
+    DISHWASHER_TAB = DetectedChallengeObject(
+        challenge_object=ChallengeObject.DISHWASHER_TAB,
+        class_names=(TexturedObject.DISHWASHERTAB,),
+    )
+
+    @classmethod
+    def find_challenge_object(cls, *, class_name: str) -> ChallengeObject | None:
+        """
+        :param class_name: A class the YOLO model detects.
+        :return: The object of the challenge detected as ``class_name``; ``None`` if it
+            is none of them.
+        """
+        return next(
+            (
+                member.value.challenge_object
+                for member in cls
+                if class_name in member.value.class_names
+            ),
+            None,
+        )
+
+
+@dataclass(kw_only=True)
+class CameraPerception(Perception):
+    """
+    Sees through the robot's head camera, asking a running RoboKudo pipeline what stands
+    before it.
+    """
+
+    querying: RoboKudoQuerying
+    """
+    How RoboKudo is asked.
+    """
+
+    robot_base: KinematicStructureEntity
+    """
+    The root of the robot, from whose view an object stands on the left or the right.
+    """
+
+    contact_tolerance: float = 0.03
+    """
+    How far below the top of a surface the center of an object RoboKudo posed may lie
+    and still count as standing on it, in meters.
+    """
+
+    tallest_object_height: float = 0.35
+    """
+    How high the tallest object stands, in meters; an object whose center lies higher
+    above a surface stands on another one.
+    """
+
+    shelf_neighbours: dict[HasRootBody, list[ShelfNeighbour]] = field(
+        default_factory=dict
+    )
+    """
+    The objects the robot saw on each surface the last time it looked at it.
+    """
+
+    def see_objects(self, *, surface: HasRootBody) -> SurfaceObservation:
+        surface_box = surface.root.collision.as_bounding_box_collection_in_frame(
+            self.robot_base
+        ).bounding_box()
+        poses_on_surface_from_left = SeenObjectPose.sort_from_left(
+            seen_object_poses=[
+                seen_object_pose
+                for seen_object_pose in SeenObjectPose.from_designators(
+                    world=self.world,
+                    designators=self.querying.ask(ObjectDesignator()),
+                    robot_base=self.robot_base,
+                )
+                if self.is_standing_on(
+                    seen_object_pose=seen_object_pose, surface_box=surface_box
+                )
+            ]
+        )
+        self.shelf_neighbours[surface] = [
+            ShelfNeighbour(
+                spoken_name=LocatedObject.to_spoken_name(
+                    class_name=seen_object_pose.class_name
+                ),
+                category=DetectedObjectCategory.categorize(
+                    class_name=seen_object_pose.class_name
+                ),
+            )
+            for seen_object_pose in poses_on_surface_from_left
+        ]
+        return SurfaceObservation(
+            seen_objects=self.move_challenge_objects(
+                seen_object_poses=poses_on_surface_from_left,
+                surface_top=float(surface_box.max_z),
+            ),
+            description=self.describe_surface(
+                surface=surface,
+                located_objects=[
+                    LocatedObject(
+                        class_name=seen_object_pose.class_name,
+                        region=HorizontalRegion.from_horizontal_fraction(
+                            horizontal_fraction=float(
+                                (surface_box.max_y - seen_object_pose.robot_T_object.y)
+                                / (surface_box.max_y - surface_box.min_y)
+                            )
+                        ),
+                    )
+                    for seen_object_pose in poses_on_surface_from_left
+                ],
+            ),
+        )
+
+    def is_standing_on(
+        self, *, seen_object_pose: SeenObjectPose, surface_box: AxisAlignedBox
+    ) -> bool:
+        """
+        :param seen_object_pose: An object RoboKudo posed.
+        :param surface_box: The box around a surface, in the frame of
+            :attr:`robot_base`.
+        :return: Whether the object's center lies above the top of the surface, at most
+            :attr:`tallest_object_height` above it.
+        """
+        x, y, z = (
+            float(coordinate)
+            for coordinate in seen_object_pose.robot_T_object.position.to_np()[:3]
+        )
+        return (
+            surface_box.min_x <= x <= surface_box.max_x
+            and surface_box.min_y <= y <= surface_box.max_y
+            and surface_box.max_z - self.contact_tolerance
+            <= z
+            <= surface_box.max_z + self.tallest_object_height
+        )
+
+    def move_challenge_objects(
+        self, *, seen_object_poses: list[SeenObjectPose], surface_top: float
+    ) -> list[ChallengeObject]:
+        """
+        Moves each object of the challenge among ``seen_object_poses`` to where it was
+        seen, upright with its bottom on the surface, unless the robot holds it.
+
+        :param seen_object_poses: The objects RoboKudo posed on the surface.
+        :param surface_top: How high above :attr:`robot_base` the top of the surface
+            lies, in meters.
+        :return: The objects of the challenge among ``seen_object_poses`` that the robot
+            does not hold.
+        """
+        seen_objects = []
+        for seen_object_pose in seen_object_poses:
+            challenge_object = ChallengeObjectClassNames.find_challenge_object(
+                class_name=seen_object_pose.class_name
+            )
+            if challenge_object is None:
+                continue
+            body = self.world.get_semantic_annotation_by_name(challenge_object).root
+            if body.parent_connection.parent is not self.world.root:
+                continue
+            body_bottom = (
+                body.collision.as_bounding_box_collection_in_frame(body)
+                .bounding_box()
+                .min_z
+            )
+            connection = body.parent_connection
+            connection.origin = self.world.transform(
+                seen_object_pose.compute_upright_pose(
+                    origin_height=surface_top - float(body_bottom)
+                ),
+                connection.parent,
+            ).homogeneous_matrix
+            seen_objects.append(challenge_object)
+        return seen_objects
+
+    def describe_surface(
+        self, *, surface: HasRootBody, located_objects: list[LocatedObject]
+    ) -> str:
+        """
+        :param surface: The table or shelf layer the robot looked at.
+        :param located_objects: The objects on ``surface``, from left to right.
+        :return: The sentence naming the objects on ``surface`` and where they stand.
+        """
+        spoken_surface = self.find_spoken_name(surface=surface)
+        if not located_objects:
+            return SurfaceDescription.SEEING_NOTHING.format(surface=spoken_surface)
+        return SurfaceDescription.SEEING_OBJECTS.format(
+            surface=spoken_surface,
+            objects=LocatedObject.join_descriptions(located_objects=located_objects),
+        )
+
+    def find_shelf_neighbours(
+        self, *, contents: ShelfLayerContents
+    ) -> list[ShelfNeighbour]:
+        return self.shelf_neighbours[contents.layer]
+
+
+# %% the placeholder
 
 
 @dataclass(kw_only=True)
@@ -136,11 +438,6 @@ class WorldModelPerception(Perception):
     """
     Stands in for the robot's perception: it knows the objects from the world model,
     without looking at them.
-    """
-
-    world: World
-    """
-    The world whose objects are seen.
     """
 
     contact_tolerance: float = 0.02
@@ -167,22 +464,11 @@ class WorldModelPerception(Perception):
             seen_objects=seen_objects,
             description=description.format(
                 surface=self.find_spoken_name(surface=surface),
-                objects=" and the ".join(
-                    seen_object.spoken_name for seen_object in seen_objects
+                objects=" and ".join(
+                    f"the {seen_object.spoken_name}" for seen_object in seen_objects
                 ),
             ),
         )
-
-    def find_spoken_name(self, *, surface: HasRootBody) -> str:
-        """
-        :param surface: A table or a shelf layer of the cupboard.
-        :return: The surface as the robot says it, such as "the dining table" or, with
-            shelf 1 at the top, "shelf 3".
-        """
-        if not isinstance(surface, ShelfLayer):
-            return f"the {surface.name.name.replace('_', ' ')}"
-        layers = KitchenScene.find_shelf_layers(world=self.world)
-        return f"shelf {len(layers) - layers.index(surface)}"
 
     def is_standing_on(
         self, *, challenge_object: ChallengeObject, surface: HasRootBody
@@ -212,61 +498,13 @@ class WorldModelPerception(Perception):
             <= surface_box.max_y
         )
 
-    def choose_shelf_layer(
-        self,
-        *,
-        stored_object: ChallengeObject,
-        layer_contents: list[ShelfLayerContents],
-    ) -> ShelfLayerChoice:
-        for contents in layer_contents:
-            related_object = self.find_related_object(
-                stored_object=stored_object, contents=contents
+    def find_shelf_neighbours(
+        self, *, contents: ShelfLayerContents
+    ) -> list[ShelfNeighbour]:
+        return [
+            ShelfNeighbour(
+                spoken_name=seen_object.spoken_name,
+                category=type(self.world.get_semantic_annotation_by_name(seen_object)),
             )
-            if related_object is not None:
-                return ShelfLayerChoice(
-                    layer=contents.layer,
-                    description=SurfaceDescription.CHOOSING_RELATED.format(
-                        object=stored_object.spoken_name,
-                        surface=self.find_spoken_name(surface=contents.layer),
-                        related_object=related_object.spoken_name,
-                    ),
-                )
-        least_full = min(
-            layer_contents, key=lambda contents: len(contents.seen_objects)
-        )
-        description = (
-            SurfaceDescription.CHOOSING_LEAST_FULL
-            if least_full.seen_objects
-            else SurfaceDescription.CHOOSING_EMPTY
-        )
-        return ShelfLayerChoice(
-            layer=least_full.layer,
-            description=description.format(
-                object=stored_object.spoken_name,
-                surface=self.find_spoken_name(surface=least_full.layer),
-            ),
-        )
-
-    def find_related_object(
-        self, *, stored_object: ChallengeObject, contents: ShelfLayerContents
-    ) -> ChallengeObject | None:
-        """
-        :param stored_object: The object the robot puts away.
-        :param contents: What stands on one shelf layer.
-        :return: The first object on the layer of the same category as
-            ``stored_object``; ``None`` if there is none.
-        """
-        stored_category = type(
-            self.world.get_semantic_annotation_by_name(stored_object)
-        )
-        return next(
-            (
-                seen_object
-                for seen_object in contents.seen_objects
-                if isinstance(
-                    self.world.get_semantic_annotation_by_name(seen_object),
-                    stored_category,
-                )
-            ),
-            None,
-        )
+            for seen_object in contents.seen_objects
+        ]

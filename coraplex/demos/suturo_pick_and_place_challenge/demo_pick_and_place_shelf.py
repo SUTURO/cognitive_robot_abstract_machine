@@ -9,10 +9,9 @@ RoboKudo sees for it and the HSR says the sentences out loud. Run it from this f
 
     python demo_pick_and_place_shelf.py
 
-On the real HSR, start Giskard and, with the YOLO weights in the ``models`` folder of
-the perception demos, RoboKudo from ``perception/robot`` beforehand::
+On the real HSR, start Giskard and RoboKudo from this folder beforehand::
 
-    python -m robokudo.scripts.main _ae shelf_objects _ros_pkg perception_m1_robokudo
+    python -m robokudo.scripts.main _ae shelf_objects _ros_pkg perception.robokudo_pipeline
 """
 
 from __future__ import annotations
@@ -103,7 +102,7 @@ from semantic_digital_twin.world_description.shape_collection import ShapeCollec
 from typing_extensions import TYPE_CHECKING, Iterable
 
 from exceptions import ObjectToDiscardNotSeen, ObjectToShelveNotSeen
-from perception.robot.shelf_ontology import (
+from perception.shelf_ontology import (
     BreakfastCereal,
     DetectedObjectCategory,
     MilkDrink,
@@ -1221,7 +1220,7 @@ class ShelvingDemonstration(RobotDemonstration):
     """
     The HSR looks at the dining table it stands before, says what it sees on it, and
     puts the cereal on the shelf layer
-    :class:`~perception.robot.shelf_ontology.ShelfMatch` chooses after saying what
+    :class:`~perception.shelf_ontology.ShelfMatch` chooses after saying what
     stands on each layer.
     """
 

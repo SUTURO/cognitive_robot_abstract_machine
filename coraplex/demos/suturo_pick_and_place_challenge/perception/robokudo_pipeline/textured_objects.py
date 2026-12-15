@@ -20,11 +20,13 @@ class TexturedObject(StrEnum):
     The objects of ``iai_objects`` that have a textured mesh, by the class name the YOLO
     model detects them as.
 
-    A member's value is also the name of the object's directory in ``iai_objects``.
+    A member's value is also the name of the object's directory in ``iai_objects``,
+    unless :attr:`mesh_directory_name` names another.
     """
 
     CHIPS_STACKED_CAN_ORIGINAL = "chips_stacked_can_original"
     CRACKER_CHEEZIT_BOX_ORIGINAL = "cracker_cheezit_box_original"
+    DISHWASHERTAB = "dishwashertab"
     MAYONNAISE_REMIA_BOTTLE = "mayonnaise_remia_bottle"
     MILK_MILSANI_PACK_LACTOSEFREE = "milk_milsani_pack_lactosefree"
     MUESLI_VITALIS_BOX_NUTMIX = "muesli_vitalis_box_nutmix"
@@ -32,6 +34,15 @@ class TexturedObject(StrEnum):
     SODA_FANTA_CAN_ZERO = "soda_fanta_can_zero"
     SUGAR_DOMINO_BOX = "sugar_domino_box"
     TOMATOSOUP_CAMPBELLI_CAN = "tomatosoup_campbelli_can"
+
+    @property
+    def mesh_directory_name(self) -> str:
+        """
+        The name of the object's directory in ``iai_objects``.
+        """
+        if self is TexturedObject.DISHWASHERTAB:
+            return "dishwasher_tab"
+        return self.value
 
     @property
     def mesh_file(self) -> Path:
@@ -42,7 +53,7 @@ class TexturedObject(StrEnum):
         """
         return FileLoader.get_path_to_file_in_ros_package(
             ros_pkg_name="iai_objects",
-            relative_path=f"objects/{self.value}/textured.obj",
+            relative_path=f"objects/{self.mesh_directory_name}/textured.obj",
         )
 
     @property

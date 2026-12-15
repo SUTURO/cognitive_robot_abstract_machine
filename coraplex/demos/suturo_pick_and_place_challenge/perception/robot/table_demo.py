@@ -1,10 +1,11 @@
 """
 The real HSR looks at the table before it, says what stands on it from left to right,
 such as *I see an apple on the left.*, and logs where each object stands in the world.
-Start Giskard, then RoboKudo and the demo from this folder, with ROS 2 sourced::
+Start Giskard, then RoboKudo and the demo from the ``suturo_pick_and_place_challenge``
+folder, with ROS 2 sourced::
 
-    python -m robokudo.scripts.main _ae shelf_objects _ros_pkg perception_m1_robokudo
-    python table_demo.py
+    python -m robokudo.scripts.main _ae shelf_objects _ros_pkg perception.robokudo_pipeline
+    python -m perception.robot.table_demo
 """
 
 from __future__ import annotations
@@ -15,7 +16,6 @@ from enum import StrEnum
 from importlib.util import find_spec
 from time import sleep
 
-import numpy as np
 from coraplex.demonstrations import RobotDemonstration
 from coraplex.perception import RoboKudoQuerying
 from coraplex.plans.context_extensions import RobotAccess
@@ -46,29 +46,10 @@ from semantic_digital_twin.specifications.robots import RobotSpecification
 from semantic_digital_twin.specifications.worlds import WorldSpecification
 from semantic_digital_twin.world import World
 
-from perception_m1_robokudo.textured_objects import TexturedObject
-from shelf_ontology import DetectedObjectCategory
-from surfaces import HorizontalRegion, LocatedObject, SurfaceView
-
-# %% an object RoboKudo posed
-
-
-@dataclass(kw_only=True)
-class SeenObjectPose:
-    """
-    An object RoboKudo answered with, and where it stands relative to the robot's base.
-    """
-
-    class_name: str
-    """
-    The class the YOLO model detects the object as.
-    """
-
-    robot_T_object: Pose
-    """
-    The pose of the object in the frame of the robot's base.
-    """
-
+from perception.robokudo_pipeline.textured_objects import TexturedObject
+from perception.shelf_ontology import DetectedObjectCategory
+from perception.seen_objects import SeenObjectPose
+from perception.surfaces import HorizontalRegion, LocatedObject, SurfaceView
 
 # %% the robot's voice
 
@@ -209,6 +190,7 @@ class SayWhatIsSeenDemonstration(RobotDemonstration):
         :meth:`summarize_surfaces`.
         """
         super().perform_plan(world)
+        [hsrb] = world.get_semantic_annotations_by_type(self.used_robot)
         querying = RoboKudoQuerying(ros_node=self.ros_node)
         objects_per_surface = []
         for surface_number, surface in enumerate(
@@ -222,8 +204,10 @@ class SayWhatIsSeenDemonstration(RobotDemonstration):
                 ),
             )
             sleep(self.camera_settling_time)
-            seen_object_poses = self.pose_seen_objects(
-                world=world, seen_objects=querying.ask(ObjectDesignator())
+            seen_object_poses = SeenObjectPose.from_designators(
+                world=world,
+                designators=querying.ask(ObjectDesignator()),
+                robot_base=hsrb.root,
             )
             self.ros_node.get_logger().info(
                 self.describe_world_positions(
@@ -269,27 +253,6 @@ class SayWhatIsSeenDemonstration(RobotDemonstration):
         :return: The sentence the robot says once it has looked at every surface;
             ``None`` if it says nothing more.
         """
-
-    def pose_seen_objects(
-        self, *, world: World, seen_objects: list[ObjectDesignator]
-    ) -> list[SeenObjectPose]:
-        """
-        :param world: The world the robot is in.
-        :param seen_objects: What RoboKudo answered with.
-        :return: The objects of ``seen_objects`` with their pose in the frame of the
-            robot's base; objects without a pose are left out.
-        """
-        [hsrb] = world.get_semantic_annotations_by_type(self.used_robot)
-        return [
-            SeenObjectPose(
-                class_name=seen_object.type,
-                robot_T_object=world.transform(
-                    RoboKudoQuerying.pose_in(world, seen_object.pose[0]), hsrb.root
-                ),
-            )
-            for seen_object in seen_objects
-            if seen_object.pose
-        ]
 
     def place_textured_objects_in_world(
         self, *, world: World, seen_object_poses: list[SeenObjectPose]
@@ -342,7 +305,6 @@ class SayWhatIsSeenDemonstration(RobotDemonstration):
             above no surface, at the height RoboKudo answered with.
         """
         robot_T_object = seen_object_pose.robot_T_object
-        robot_V_object_x = robot_T_object.rotation_matrix.x_vector().to_np()
         surface_height = self.supporting_surface_height(height=float(robot_T_object.z))
         height = (
             float(robot_T_object.z)
@@ -350,13 +312,7 @@ class SayWhatIsSeenDemonstration(RobotDemonstration):
             else surface_height
             - textured_object.class_mesh.shape.local_frame_bounding_box.min_z
         )
-        return Pose.from_xyz_rpy(
-            x=robot_T_object.x,
-            y=robot_T_object.y,
-            z=height,
-            yaw=np.arctan2(robot_V_object_x[1], robot_V_object_x[0]),
-            reference_frame=robot_T_object.reference_frame,
-        )
+        return seen_object_pose.compute_upright_pose(origin_height=height)
 
     def remove_unseen_textured_objects(
         self,
@@ -424,17 +380,15 @@ class SayWhatIsSeenDemonstration(RobotDemonstration):
             ``surface_height``, from left to right, each with the third of
             :attr:`surface_width` it stands in.
         """
-        poses_on_surface_from_left = sorted(
-            (
+        poses_on_surface_from_left = SeenObjectPose.sort_from_left(
+            seen_object_poses=[
                 seen_object_pose
                 for seen_object_pose in seen_object_poses
                 if self.supporting_surface_height(
                     height=float(seen_object_pose.robot_T_object.z)
                 )
                 == surface_height
-            ),
-            key=lambda seen_object_pose: float(seen_object_pose.robot_T_object.y),
-            reverse=True,
+            ]
         )
         return [
             LocatedObject(
