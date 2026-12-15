@@ -3071,6 +3071,64 @@ def test_moving_an_arm_or_looking_leaves_a_full_body_controlled_base_free(
         assert nodes_of_type(action, HoldPose) == []
 
 
+# %% a pick-up lifts its object with the base held
+
+
+def lift_of(pick_up: PickUpAction) -> CartesianPose:
+    """
+    :param pick_up: An expanded pick-up.
+    :return: The goal lifting the object, the last pose of the tool center point the
+        pick-up moves to.
+    """
+    return nodes_of_type(pick_up, CartesianPose)[-1]
+
+
+def test_a_pick_up_lifts_with_the_base_held_although_the_whole_body_may_move(
+    multiple_robot_apartment_context,
+):
+    """
+    The lift rises straight up, which the arm reaches without the base, so a base that
+    may move stays where it stands and the object rises straight up.
+    """
+    world, robot, extensions = multiple_robot_apartment_context
+    with world.modify_world():
+        robot.mobile_base.full_body_controlled = True
+    milk = world.get_semantic_annotations_by_type(Milk)[0]
+    pick_up = PickUpAction(
+        grasp_candidate=milk.grasp_candidates()[0], arm=right_or_only_arm(robot)
+    )
+
+    expand(pick_up, extensions)
+
+    [hold_base] = nodes_of_type(pick_up, HoldPose)
+    assert hold_base.parent_node is lift_of(pick_up)
+    assert hold_base.kinematic_chain.root == world.root
+    assert hold_base.kinematic_chain.tip == robot.root
+
+
+def test_a_pick_up_holds_a_standing_base_once_while_it_lifts(
+    multiple_robot_apartment_context,
+):
+    """
+    A robot that does not move its whole body holds its base in every reach already, so
+    the lift holds it no second time.
+    """
+    world, robot, extensions = multiple_robot_apartment_context
+    with world.modify_world():
+        robot.mobile_base.full_body_controlled = False
+    milk = world.get_semantic_annotations_by_type(Milk)[0]
+    pick_up = PickUpAction(
+        grasp_candidate=milk.grasp_candidates()[0], arm=right_or_only_arm(robot)
+    )
+
+    expand(pick_up, extensions)
+
+    holds_in_lift = [
+        node for node in lift_of(pick_up).nodes if isinstance(node, HoldPose)
+    ]
+    assert len(holds_in_lift) == 1
+
+
 # %% sending the fingers to a width
 
 
