@@ -833,7 +833,7 @@ class KitchenEnvironment(WorldSource):
 
         self._build_environment_walls(world)
         self._build_environment_furniture(world)
-        self._build_washing_machine(world)
+        self._build_washing_machine(world=world)
         self._build_environment_rooms(world)
 
         return world
@@ -2501,7 +2501,7 @@ class KitchenEnvironment(WorldSource):
                     shape.color = Color.BEIGE()
                 dining_table.add(leg)
 
-    def _build_washing_machine(self, world: World) -> None:
+    def _build_washing_machine(self, *, world: World) -> None:
         """
         Stand the washing machine in the living room between the desk and the doorway,
         its back to the south wall, and annotate its door, detergent drawer and their
