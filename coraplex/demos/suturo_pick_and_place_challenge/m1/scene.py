@@ -46,7 +46,7 @@ from semantic_digital_twin.world_description.geometry import Cylinder, Mesh
 from semantic_digital_twin.world_description.shape_collection import ShapeCollection
 from typing_extensions import TYPE_CHECKING
 
-from perception.robot.shelf_ontology import BreakfastCereal, BreakfastMilk, Soda
+from perception.robot.shelf_ontology import BreakfastCereal, MilkDrink, Soda
 
 if TYPE_CHECKING:
     from semantic_digital_twin.semantic_annotations.mixins import (
@@ -402,7 +402,7 @@ class KitchenScene:
                         spot=SpotOnSurface(x=0.0, y=-0.15),
                     ),
                     MeshPlacement(
-                        annotation_type=BreakfastMilk,
+                        annotation_type=MilkDrink,
                         body_name=ChallengeObject.MILK,
                         mesh_file=SceneFile.MILK,
                         spot=SpotOnSurface(x=0.0, y=0.15),
