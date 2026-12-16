@@ -1,16 +1,22 @@
 # Perception demos
 
-The RoboKudo pipeline and the YOLO weights are in [`robokudo_pipeline/`](robokudo_pipeline/README.md).
+The RoboKudo pipeline and the YOLO weights are in [`robokudo_pipeline/`](robokudo_pipeline/README.md), which every demo
+of the challenge shares, milestone 1 included.
 
 ## Before you start
 
-Do this in *every* terminal:
+Do this in *every* terminal. Python finds the package `perception` only in `suturo_pick_and_place_challenge`, so run
+every command from there, not from `perception/` or `perception/robot/`:
 
 ```bash
-cd <repository>/coraplex/demos/suturo_pick_and_place_challenge
+cd ~/libs/cram-suturo/cognitive_robot_abstract_machine/coraplex/demos/suturo_pick_and_place_challenge
 source /opt/ros/jazzy/setup.bash
-source ~/ros_ws/install/setup.bash        # the HSR workspace, with iai_objects
+source ~/ros2_ws/install/setup.bash        # the HSR workspace, with iai_objects
+export PYTHONPATH=$(echo "$PYTHONPATH" | tr ':' '\n' | grep -v -E "robokudo_ws/build/robokudo/src|robokudo_ws/install/robokudo/" | paste -sd:)
 ```
+
+The last line drops the older RoboKudo of `~/robokudo_ws`, which `~/ros2_ws` sources and which lacks
+`robokudo.scripts`. Source ROS before it, since sourcing a workspace puts that RoboKudo back.
 
 Then check, once, that Python uses the packages of *this* repository. If the virtual environment was installed from
 another checkout, the demos run that checkout's `coraplex` and `semantic_digital_twin`, such as an older kitchen:
@@ -22,37 +28,46 @@ python -c "import coraplex, semantic_digital_twin, robokudo; print(coraplex.__fi
 Every path must lie in this repository. If not, put its packages first:
 
 ```bash
-export PYTHONPATH=$(ls -d <repository>/*/src | paste -sd:):$PYTHONPATH
+export PYTHONPATH=$(ls -d $(git rev-parse --show-toplevel)/*/src | paste -sd:):$PYTHONPATH
 ```
 
-`iai_objects` has to be built after every new mesh.
+`iai_objects` has to be built after every new mesh, such as the dishwasher tab's, or RoboKudo does not find it:
 
 ```bash
-cd ~/ros_ws && colcon build --packages-select iai_objects --merge-install
+cd ~/ros2_ws && colcon build --packages-select iai_objects --merge-install
 ```
+
+| Error | Cause |
+|---|---|
+| `No module named 'builtin_interfaces'` (or `rclpy`) | ROS is not sourced in this terminal. |
+| `No module named 'perception'` | The command runs in another folder than `suturo_pick_and_place_challenge`. |
+| `No module named 'robokudo.scripts'` | The older RoboKudo of `~/robokudo_ws` is still on the `PYTHONPATH`. |
+
+### From PyCharm
+
+Run a demo as a module, not as a file: a file run from PyCharm does not find `perception`, whatever is marked as
+sources root. In the run configuration:
+
+- *Module*, not *Script*: `perception.robot.shelf_choice_demo` (or `perception.robot.table_demo`,
+  `perception.simulation.shelf_choice_rviz_demo`)
+- *Working directory*: `coraplex/demos/suturo_pick_and_place_challenge`
+- *Environment variables*: a `PYTHONPATH` without `robokudo_ws/build/robokudo/src` and `robokudo_ws/install/robokudo/`,
+  otherwise the older RoboKudo fails with `No module named 'robokudo.annotators.foundation_pose'`
+
+On the SUTURO laptop these run configurations exist as `shelf_choice_demo (perception)`, `table_demo (perception)` and
+`shelf_choice_rviz_demo (perception)`.
 
 ## `robot/` – on the real HSR
 
-1. Start Giskard:
+Giskard (`hsr_velocity.py`) is started from PyCharm.
 
-   ```bash
-   python -m giskardpy.middleware.ros2.scripts.iai_robots.hsr.hsr_velocity
-   ```
-
-2. Start RoboKudo. Both demos use the same pipeline (YOLO + FoundationPose):
+1. Start RoboKudo. Both demos use the same pipeline (YOLO + FoundationPose):
 
    ```bash
    python -m robokudo.scripts.main _ae shelf_objects _ros_pkg perception.robokudo_pipeline
    ```
 
-   On the robot's laptop the sourced `robokudo_ws` puts an older RoboKudo without `robokudo.scripts` on the
-   `PYTHONPATH`, so the command fails with `No module named 'robokudo.scripts'`. Drop it from the `PYTHONPATH` first:
-
-   ```bash
-   export PYTHONPATH=$(echo "$PYTHONPATH" | tr ':' '\n' | grep -v -E "robokudo_ws/build/robokudo/src|robokudo_ws/install/robokudo/" | paste -sd:)
-   ```
-
-3. Start the demo:
+2. Start the demo:
 
 | Demo | Command | What the robot does |
 |---|---|---|
@@ -70,9 +85,22 @@ Giskard (`hsr_velocity.py`) starts as usual.
 
 Tests: `python -m pytest perception/robot/tests`.
 
+## `simulation/` – kinematic simulation in RViz2
+
+Set up the terminal as in [Before you start](#before-you-start); neither Giskard nor RoboKudo is needed.
+
+| Demo | Command | What the robot does |
+|---|---|---|
+| Shelf choice RViz | `python -m perception.simulation.shelf_choice_rviz_demo` | Drives before the cupboard, looks at its shelf layers from the top down and logs what stands on each, then takes the milk off the dining table and puts it onto the shelf layer that fits it best, logging why. |
+
+Follow it in RViz2 on `/semworld/viz_marker`; what the robot would say is logged in the terminal. The objects come from the
+world model, not from a camera.
+
+Tests: `python -m pytest perception/simulation/tests`.
+
 ## Shared code
 
-Every demo of the challenge can import these:
+Every demo of the challenge, milestone 1 included, can import these:
 
 - `shelf_ontology.py`: the categories of the RoboCup@Home rulebook, the class in the ontology of every class the YOLO
   model detects, and the choice of the shelf layer.

@@ -95,7 +95,7 @@ class NavigationDemonstration(RobotDemonstration):
     Where the HSR stands before the plan begins.
     """
 
-    obstacle_clearance: float = 0.1
+    obstacle_clearance: float = 0.2
     """
     How much further than its base radius the HSR keeps away from furniture and walls, in
     meters, along its whole drive, so that its parked arm passes them too.
