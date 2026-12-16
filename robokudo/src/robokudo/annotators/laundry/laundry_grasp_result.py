@@ -1,6 +1,6 @@
 """
-Offers the grasp on the laundry in a basket as the result of the query streaming it, so
-that a robot can pick the laundry up while perception keeps tracking it.
+Answers the query with the grasp on the laundry in each basket, so that a robot can pick
+the laundry up.
 """
 
 from __future__ import annotations
@@ -13,7 +13,8 @@ from semantic_digital_twin.adapters.ros.msg_converter import SemDTToRos2Converte
 
 from robokudo.annotators.core import BaseAnnotator
 from robokudo.cas import CAS
-from robokudo.types.laundry import SteadyLaundryGraspAnnotation
+from robokudo.types.laundry import LaundryGraspAnnotation
+from robokudo.types.scene import ObjectHypothesis
 from robokudo.utils.query import QueryHandler
 
 # %% annotator
@@ -21,8 +22,8 @@ from robokudo.utils.query import QueryHandler
 
 class LaundryGraspResultAnnotator(BaseAnnotator):
     """
-    Offers the laundry grasp held steady across the stream's frames, in the world frame,
-    as the interim result of the active query.
+    Answers the query with the latest grasp on the laundry of each basket, in the world
+    frame, the grasp :class:`LaundryGraspConnector` records as the laundry's pinch.
     """
 
     def __init__(self, *, name: str = "LaundryGraspResultAnnotator") -> None:
@@ -33,25 +34,18 @@ class LaundryGraspResultAnnotator(BaseAnnotator):
 
     def update(self) -> Status:
         """
-        Offer the steady grasp as the query's result, if one is held.
+        Answer the query with a designator per basket a grasp was found on, posed at the
+        grasp; with none if no grasp was found.
         """
-        steady_grasps = CAS.filter_by_type(
-            SteadyLaundryGraspAnnotation, self.get_cas().annotations
-        )
-        if len(steady_grasps) == 0:
-            self.feedback_message = "No steady grasp to offer"
-            return Status.SUCCESS
-        QueryHandler.send_interim_result(
-            result=Query.Result(
-                res=[
-                    ObjectDesignator(
-                        pose=[
-                            SemDTToRos2Converter.convert(
-                                steady_grasps[-1].grasp.grasp_pose
-                            )
-                        ]
-                    )
-                ]
+        designators = []
+        for hypothesis in self.get_cas().filter_annotations_by_type(ObjectHypothesis):
+            grasps = CAS.filter_by_type(LaundryGraspAnnotation, hypothesis.annotations)
+            if len(grasps) == 0:
+                continue
+            designators.append(
+                ObjectDesignator(
+                    pose=[SemDTToRos2Converter.convert(grasps[-1].grasp_pose)]
+                )
             )
-        )
+        QueryHandler.send_answer(Query.Result(res=designators))
         return Status.SUCCESS
