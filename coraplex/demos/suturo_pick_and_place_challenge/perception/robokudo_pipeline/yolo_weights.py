@@ -23,3 +23,12 @@ class ModelFile(PathEnumeration):
     The SUTURO YOLO model with 152 classes of household objects, such as ``cup_small``
     and ``muesli_koelln_box_honeynut``.
     """
+
+    ULTIMATE_MODEL_V11 = (
+        Path(__file__).resolve().parent / "models" / "ultimate_model_v11_1.26.4.pt"
+    )
+    """
+    The SUTURO YOLO model, version 11, with the classes of :attr:`ULTIMATE_MODEL_V26`,
+    except that it calls ``granolabar_corny_pack_chocolate``
+    ``mueslibar_corny_pack_chocolate``.
+    """
