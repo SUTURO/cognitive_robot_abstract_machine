@@ -13,7 +13,6 @@ from pathlib import Path
 
 import mujoco
 import numpy as np
-import trimesh
 from coraplex.plans.executors import SimulatedPlanExecutor
 from krrood.patterns.called_positionally import called_positionally
 from krrood.patterns.path_enumeration import PathEnumeration
@@ -42,10 +41,9 @@ from semantic_digital_twin.world_description.connections import (
     FixedConnection,
 )
 from semantic_digital_twin.world_description.contact import ContactParameters
-from semantic_digital_twin.world_description.geometry import Cylinder, Mesh
-from semantic_digital_twin.world_description.shape_collection import ShapeCollection
 from typing_extensions import TYPE_CHECKING
 
+from perception.robokudo_pipeline.textured_objects import TexturedObject
 from perception.shelf_ontology import BreakfastCereal, PantryFood, Soda
 
 if TYPE_CHECKING:
@@ -75,13 +73,11 @@ class ResourceDirectory(PathEnumeration):
 
 class SceneFile(PathEnumeration):
     """
-    The meshes of the objects the demo adds to the kitchen.
+    The meshes of the objects the demo adds to the kitchen that ``iai_objects`` has no
+    textured mesh of.
     """
 
-    CEREAL = ResourceDirectory.OBJECTS / "breakfast_cereal.stl"
-    MAYONNAISE = ResourceDirectory.OBJECTS / "mayonnaise.stl"
     SODA = ResourceDirectory.OBJECTS / "Static_CokeBottle.stl"
-    DISHWASHER_TAB = ResourceDirectory.OBJECTS / "dishwasher_tab.stl"
 
 
 class KitchenFurniture(StrEnum):
@@ -266,57 +262,15 @@ class MeshPlacement(ObjectPlacement):
     An object whose body is a mesh, which it both looks like and collides as.
     """
 
-    mesh_file: SceneFile
+    mesh_file: Path
     """
-    The mesh of the object.
+    The mesh of the object, in meters.
     """
 
     def create_body_specification(self) -> BodySpecification:
         return BodySpecification.mesh(
             self.body_name.value,
             str(self.mesh_file),
-            connection_specification=Connection6DoFSpecification(),
-        )
-
-
-@dataclass(kw_only=True)
-class CanPlacement(ObjectPlacement):
-    """
-    A can, which looks like a cylinder and collides as a prism around that cylinder.
-
-    MuJoCo keeps a cylinder standing on a box from resting flat, so the can would tip
-    over on a table; a prism stands still on it.
-    """
-
-    diameter: float
-    """
-    The diameter of the can, in meters.
-    """
-
-    height: float
-    """
-    The height of the can, in meters.
-    """
-
-    collision_sections: int = 16
-    """
-    How many flat sides the prism has that stands in for the can in collisions.
-    """
-
-    def create_body_specification(self) -> BodySpecification:
-        collision_prism = Mesh.from_trimesh(
-            trimesh.creation.cylinder(
-                radius=self.diameter / 2,
-                height=self.height,
-                sections=self.collision_sections,
-            )
-        )
-        return BodySpecification(
-            self.body_name.value,
-            ShapeCollection([collision_prism]),
-            visual_shapes=Cylinder(
-                width=self.diameter, height=self.height
-            ).as_shape_collection(),
             connection_specification=Connection6DoFSpecification(),
         )
 
@@ -393,19 +347,19 @@ class KitchenScene:
                     MeshPlacement(
                         annotation_type=BreakfastCereal,
                         body_name=ChallengeObject.CEREAL,
-                        mesh_file=SceneFile.CEREAL,
+                        mesh_file=TexturedObject.MUESLI_VITALIS_BOX_NUTMIX.mesh_file,
                         spot=SpotOnSurface(x=0.0, y=-0.15),
                     ),
                     MeshPlacement(
                         annotation_type=PantryFood,
                         body_name=ChallengeObject.MAYONNAISE,
-                        mesh_file=SceneFile.MAYONNAISE,
+                        mesh_file=TexturedObject.MAYONNAISE_REMIA_BOTTLE.mesh_file,
                         spot=SpotOnSurface(x=0.0, y=0.15),
                     ),
                     MeshPlacement(
                         annotation_type=DishwasherTab,
                         body_name=ChallengeObject.DISHWASHER_TAB,
-                        mesh_file=SceneFile.DISHWASHER_TAB,
+                        mesh_file=TexturedObject.DISHWASHERTAB.mesh_file,
                         spot=SpotOnSurface(x=0.0, y=0.35),
                     ),
                 ],
@@ -413,21 +367,19 @@ class KitchenScene:
                     MeshPlacement(
                         annotation_type=Soda,
                         body_name=ChallengeObject.FANTA,
-                        mesh_file=SceneFile.SODA,
+                        mesh_file=TexturedObject.SODA_FANTA_CAN_ZERO.mesh_file,
                         spot=SpotOnSurface(x=0.15, y=-0.3, yaw=np.pi),
                     ),
-                    CanPlacement(
+                    MeshPlacement(
                         annotation_type=Pringles,
                         body_name=ChallengeObject.CHIPS,
-                        diameter=0.075,
-                        height=0.23,
+                        mesh_file=TexturedObject.CHIPS_STACKED_CAN_ORIGINAL.mesh_file,
                         spot=SpotOnSurface(x=0.15, y=0.0, yaw=np.pi),
                     ),
-                    CanPlacement(
+                    MeshPlacement(
                         annotation_type=TomatoSoup,
                         body_name=ChallengeObject.SOUP,
-                        diameter=0.067,
-                        height=0.101,
+                        mesh_file=TexturedObject.TOMATOSOUP_CAMPBELLI_CAN.mesh_file,
                         spot=SpotOnSurface(x=0.15, y=0.3, yaw=np.pi),
                     ),
                 ],
