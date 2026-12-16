@@ -1,3 +1,9 @@
+"""
+Runs Giskard for the real HSR, commanding its arm, head and drive by velocity.
+"""
+
+from __future__ import annotations
+
 from datetime import timedelta
 
 from giskardpy.middleware.ros2.giskard import Giskard

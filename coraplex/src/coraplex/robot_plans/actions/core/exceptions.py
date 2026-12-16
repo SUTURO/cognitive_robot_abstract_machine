@@ -106,3 +106,51 @@ class NavigationGoalOutsideFreeSpace(PlanFailure):
             "choose a goal farther from furniture and walls, or a smaller obstacle "
             "clearance."
         )
+
+
+# %% turning on the spot for the localization
+
+
+@dataclass(kw_only=True)
+class TurningAngleOutOfRange(DataclassException):
+    """
+    Raised when a localization is to turn the base to each side by an angle that is not
+    above zero and below a quarter turn.
+    """
+
+    turning_angle: float
+    """
+    How far the base was to turn to each side, in radians.
+    """
+
+    def error_message(self) -> str:
+        return (
+            f"A localization cannot turn the base by {self.turning_angle} rad to each "
+            f"side: a sweep from one side to the other spans twice that angle, and a "
+            f"turn of half a circle or more is driven the shorter way round instead."
+        )
+
+    def suggest_correction(self) -> str:
+        return "turn by an angle above 0 and below a quarter turn, pi/2 rad."
+
+
+@dataclass(kw_only=True)
+class SweepCountNotPositive(DataclassException):
+    """
+    Raised when a localization is to sweep the base from its left to its right fewer
+    than once.
+    """
+
+    sweep_count: int
+    """
+    How often the base was to sweep from its left to its right.
+    """
+
+    def error_message(self) -> str:
+        return (
+            f"A localization cannot sweep the base {self.sweep_count} times from its "
+            f"left to its right."
+        )
+
+    def suggest_correction(self) -> str:
+        return "sweep the base at least once."
