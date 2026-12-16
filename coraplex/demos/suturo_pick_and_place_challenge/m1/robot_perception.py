@@ -302,14 +302,44 @@ class CameraPerception(Perception):
         surface_box = surface.root.collision.as_bounding_box_collection_in_frame(
             self.robot_base
         ).bounding_box()
+        designators = self.querying.ask(ObjectDesignator())
+        seen_object_poses = SeenObjectPose.from_designators(
+            world=self.world,
+            designators=designators,
+            robot_base=self.robot_base,
+        )
+        # Temporary diagnostics: where the objects YOLO detects get lost; remove after.
+        logger = self.querying.ros_node.get_logger()
+        logger.info(
+            f"[see_objects] {surface.name.name}: RoboKudo answered "
+            f"{len(designators)} objects, {len(seen_object_poses)} with a pose: "
+            + ", ".join(
+                f"{designator.type} (frame: "
+                f"{designator.pose[0].header.frame_id if designator.pose else 'no pose'})"
+                for designator in designators
+            )
+        )
+        logger.info(
+            f"[see_objects] {surface.name.name} in the frame of "
+            f"{self.robot_base.name.name}: x {surface_box.min_x:.3f}..{surface_box.max_x:.3f},"
+            f" y {surface_box.min_y:.3f}..{surface_box.max_y:.3f}, top "
+            f"{surface_box.max_z:.3f}, objects counted with center z "
+            f"{surface_box.max_z - self.contact_tolerance:.3f}.."
+            f"{surface_box.max_z + self.tallest_object_height:.3f}"
+        )
+        for seen_object_pose in seen_object_poses:
+            position = seen_object_pose.robot_T_object.position.to_np()[:3]
+            logger.info(
+                f"[see_objects]   {seen_object_pose.class_name} at x {position[0]:.3f},"
+                f" y {position[1]:.3f}, z {position[2]:.3f}: on the surface "
+                f"{self.is_standing_on(seen_object_pose=seen_object_pose, surface_box=surface_box)}"
+                f", challenge object "
+                f"{ChallengeObjectClassNames.find_challenge_object(class_name=seen_object_pose.class_name)}"
+            )
         poses_on_surface_from_left = SeenObjectPose.sort_from_left(
             seen_object_poses=[
                 seen_object_pose
-                for seen_object_pose in SeenObjectPose.from_designators(
-                    world=self.world,
-                    designators=self.querying.ask(ObjectDesignator()),
-                    robot_base=self.robot_base,
-                )
+                for seen_object_pose in seen_object_poses
                 if self.is_standing_on(
                     seen_object_pose=seen_object_pose, surface_box=surface_box
                 )
@@ -395,6 +425,12 @@ class CameraPerception(Perception):
                 continue
             body = self.world.get_semantic_annotation_by_name(challenge_object).root
             if body.parent_connection.parent is not self.world.root:
+                # Temporary diagnostics; remove after.
+                self.querying.ros_node.get_logger().info(
+                    f"[see_objects]   {challenge_object} left out as held: its parent "
+                    f"is {body.parent_connection.parent.name.name}, not the world's "
+                    f"root {self.world.root.name.name}"
+                )
                 continue
             body_bottom = (
                 body.collision.as_bounding_box_collection_in_frame(body)
