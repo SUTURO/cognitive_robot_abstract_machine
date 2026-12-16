@@ -1,3 +1,8 @@
+"""
+What motion statechart nodes read from their context on top of the world: motion control
+and which drives another controller moves.
+"""
+
 from __future__ import annotations
 
 from dataclasses import dataclass, field
@@ -11,6 +16,7 @@ from semantic_digital_twin.collision_checking.collision_variable_managers import
     SelfCollisionVariableManager,
     ExternalCollisionVariableManager,
 )
+from semantic_digital_twin.world_description.connections import WheeledDrive
 
 if TYPE_CHECKING:
     from cramph.context import StatechartContext
@@ -111,3 +117,21 @@ class MotionControlContext(ContextExtension):
             manager.collision_manager.remove_collision_consumer(manager)
         self.self_collision_manager = None
         self.external_collision_manager = None
+
+
+# %% drives moved by another controller
+
+
+@dataclass(kw_only=True)
+class ExternalDriveControl(ContextExtension):
+    """
+    Which drives another controller, such as a navigation stack, moves at the moment.
+
+    Giskard sends such a drive a single stop and then no command until it is released
+    again, so that it does not override the commands of the other controller.
+    """
+
+    released_drives: set[WheeledDrive] = field(default_factory=set)
+    """
+    The drives Giskard leaves to another controller at the moment.
+    """

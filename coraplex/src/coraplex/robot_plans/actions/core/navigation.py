@@ -1,17 +1,23 @@
 """
 Actions that move a robot's base or point it at something: driving to a pose, along a
-planned path or by elevator, and looking or facing at a target.
+planned path or by elevator, turning on the spot for the localization, and looking or
+facing at a target.
 """
 
 from __future__ import annotations
 
 from abc import ABC
 from dataclasses import dataclass, field
+from itertools import pairwise
 
 import numpy as np
 
 from coraplex.exceptions import NoFloorBelowRobot, NotOnASingleLevelException
-from coraplex.robot_plans.actions.core.exceptions import NavigationGoalOutsideFreeSpace
+from coraplex.robot_plans.actions.core.exceptions import (
+    NavigationGoalOutsideFreeSpace,
+    SweepCountNotPositive,
+    TurningAngleOutOfRange,
+)
 from cramph.node import StatechartNode
 from coraplex.robot_plans.actions.base import (
     Action,
@@ -46,6 +52,7 @@ from semantic_digital_twin.semantic_annotations.semantic_annotations import (
     Elevator,
     Floor,
 )
+from krrood.symbolic_math.symbolic_math import Scalar
 from krrood_spatial_math.spatial_types import (
     HomogeneousTransformationMatrix,
     Point2,
@@ -56,6 +63,9 @@ from krrood_spatial_math.spatial_types import (
 )
 from semantic_digital_twin.world_description.geometry import VolumetricBoundingBox
 from semantic_digital_twin.world_description.kinematic_chain import KinematicChain
+from semantic_digital_twin.world_description.world_entity import (
+    KinematicStructureEntity,
+)
 from semantic_digital_twin.world_description.graph_of_convex_sets.adjoining import (
     AdjoiningFreeSpaces,
     PlaceInFreeSpace,
@@ -107,28 +117,53 @@ class LookAtAction(ParallelAction, HasLookTargetParameter, HasCameraParameter):
     """
 
     def create_steps(self) -> list[StatechartNode]:
-        camera = self.pointed_camera(robot=self.robot)
-        pointing = Pointing(
-            kinematic_chain=KinematicChain(
-                root=self.robot.get_torso().root, tip=camera.root
-            ),
-            goal_point=self._world_P_target(),
-            pointing_axis=camera.viewing_direction,
-        )
-        return [pointing, *self.keep_base_still()]
+        return [
+            self._point_camera(root=self.robot.get_torso().root),
+            *self.keep_base_still(),
+        ]
 
-    def _world_P_target(self) -> Point3:
+    def _point_camera(self, *, root: KinematicStructureEntity) -> Pointing:
         """
-        :return: Where :attr:`look_target` is in the world frame, as an expression of where
-            the body it is given relative to stands while the look runs.
+        :param root: The entity the camera is moved relative to, which has to stand still
+            in the world while the look runs.
+        :return: The task pointing the camera at :attr:`look_target`.
         """
+        camera = self.pointed_camera(robot=self.robot)
         target_frame = self.look_target.reference_frame or self.world.root
         world_T_target_frame = self.world.compose_forward_kinematics_expression(
             self.world.root, target_frame
         )
         world_T_target_frame.reference_frame = self.world.root
         world_T_target_frame.child_frame = target_frame
-        return world_T_target_frame @ self.look_target.position
+        return Pointing(
+            kinematic_chain=KinematicChain(root=root, tip=camera.root),
+            goal_point=world_T_target_frame @ self.look_target.position,
+            pointing_axis=camera.viewing_direction,
+        )
+
+
+@dataclass(eq=False, repr=False, kw_only=True)
+class LookAtWhileDrivingAction(LookAtAction):
+    """
+    Lets the robot look at a position and keep looking at it while its base drives, until
+    its owner ends the look.
+    """
+
+    @property
+    def inherent_success_condition(self) -> Scalar:
+        """
+        Differs from :attr:`ParallelAction.inherent_success_condition` in leaving the
+        end to the owner, since a look that ended would lose the target as the base
+        drives on.
+        """
+        return Scalar.const_false()
+
+    def create_steps(self) -> list[StatechartNode]:
+        """
+        Differs from :meth:`LookAtAction.create_steps` in moving the camera relative to
+        the world root and leaving the base free to drive.
+        """
+        return [self._point_camera(root=self.world.root)]
 
 
 @dataclass(eq=False, repr=False, kw_only=True)
@@ -508,3 +543,62 @@ class ElevatorNavigation(ReattachesBranches, SequentialAction):
             nodes=nodes,
             name="ElevatorOpenAtTargetFloor",
         )
+
+
+# %% turning on the spot for the localization
+
+
+@dataclass(eq=False, repr=False, kw_only=True)
+class LocalizeAction(DrivesBase, SequentialAction):
+    """
+    Sweeps the robot's base on the spot from its left to its right
+    :attr:`sweep_count` times, then turns it back to the heading it started from, so a
+    localization matching range scans against a map, such as AMCL, sees the
+    surroundings from more than one heading.
+    """
+
+    threshold: float = 0.1
+    """
+    How far the base may be from the pose each turn ends at, in meters and in radians,
+    to count as arrived.
+    """
+
+    turning_angle: float = 0.3
+    """
+    How far the base turns to each side of the heading it starts from, in radians.
+    """
+
+    sweep_count: int = 1
+    """
+    How often the base sweeps from its left to its right.
+    """
+
+    @property
+    def turns(self) -> list[float]:
+        """
+        :return: The angles the base turns by, one after another, in radians, each
+            relative to the heading the base has as that turn begins: to its left, from
+            side to side, and back to the heading it started from.
+        """
+        sides = [self.turning_angle, -self.turning_angle] * self.sweep_count
+        headings = [0.0, *sides, 0.0]
+        return [end - start for start, end in pairwise(headings)]
+
+    def create_steps(self) -> list[StatechartNode]:
+        """
+        :raises TurningAngleOutOfRange: If :attr:`turning_angle` is not above zero and
+            below a quarter turn.
+        :raises SweepCountNotPositive: If :attr:`sweep_count` is below one.
+        """
+        if not 0 < self.turning_angle < np.pi / 2:
+            raise TurningAngleOutOfRange(turning_angle=self.turning_angle)
+        if self.sweep_count < 1:
+            raise SweepCountNotPositive(sweep_count=self.sweep_count)
+        return [
+            self.base_goal_type.moving_base_of(
+                robot=self.robot,
+                goal_pose=Pose.from_xyz_rpy(yaw=turn, reference_frame=self.robot.root),
+                threshold=self.threshold,
+            )
+            for turn in self.turns
+        ]
