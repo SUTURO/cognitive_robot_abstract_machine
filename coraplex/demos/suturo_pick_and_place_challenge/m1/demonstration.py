@@ -417,6 +417,9 @@ class PlanRun:
                     picked_object=self.world.get_semantic_annotation_by_name(
                         transport.transported_object
                     ),
+                    support=self.world.get_semantic_annotation_by_name(
+                        transport.source.value.furniture
+                    ),
                     arm=self.arm,
                 ),
             ]

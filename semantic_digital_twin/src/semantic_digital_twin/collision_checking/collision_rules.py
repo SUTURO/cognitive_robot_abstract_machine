@@ -336,6 +336,22 @@ class AllowCollisionForEndEffector(AllowCollisionRule):
 
 
 @dataclass
+class AllowCollisionForBody(AllowCollisionRule):
+    """
+    Removes all collision checks that include :attr:`allowed_body`, such as an object a
+    gripper takes, from the collision matrix, every time the world model changes.
+    """
+
+    allowed_body: Body = field(kw_only=True)
+    """
+    The body that may touch anything.
+    """
+
+    def _update(self, world: World):
+        self.allowed_collision_bodies = {self.allowed_body}
+
+
+@dataclass
 class AllowCollisionBetweenEndEffectorsAndHeldBodies(AllowCollisionRule):
     """
     Allows collisions between every body an end effector holds and the bodies of that

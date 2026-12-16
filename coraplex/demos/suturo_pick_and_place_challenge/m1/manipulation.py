@@ -8,6 +8,7 @@ from abc import ABC, abstractmethod
 from dataclasses import dataclass, field
 
 import numpy as np
+from coraplex.datastructures.enums import GripperContact
 from coraplex.querying.grasp_closeness import GraspsByCloseness
 from coraplex.robot_plans.actions.core.navigation import NavigateAction
 from coraplex.robot_plans.actions.core.pick_up import PickUpAction
@@ -27,9 +28,11 @@ from krrood_spatial_math.spatial_types import (
 )
 from semantic_digital_twin.collision_checking.collision_rules import (
     AllowCollisionBetweenGroups,
+    AvoidCollisionBetweenGroups,
 )
 from semantic_digital_twin.datastructures.definitions import TorsoState
 from semantic_digital_twin.grasping.grasp_candidates import GraspCandidate
+from semantic_digital_twin.semantic_annotations.mixins import HasRootBody
 from semantic_digital_twin.semantic_annotations.semantic_annotations import (
     ShelfLayer,
     TrashCan,
@@ -44,10 +47,8 @@ if TYPE_CHECKING:
     from krrood.entity_query_language.query.match import Match
     from semantic_digital_twin.robots.abstract_robot import AbstractRobot
     from semantic_digital_twin.robots.robot_parts import Arm
-    from semantic_digital_twin.semantic_annotations.mixins import (
-        HasRootBody,
-        IsGraspable,
-    )
+    from semantic_digital_twin.collision_checking.collision_matrix import CollisionRule
+    from semantic_digital_twin.semantic_annotations.mixins import IsGraspable
     from semantic_digital_twin.world_description.world_entity import Body
 
 # %% where an object goes
@@ -85,10 +86,11 @@ class Manipulation(ABC):
 
     @abstractmethod
     def create_picking_up_steps(
-        self, *, picked_object: IsGraspable, arm: Arm
+        self, *, picked_object: IsGraspable, support: HasRootBody, arm: Arm
     ) -> list[StatechartNode | Match]:
         """
         :param picked_object: The object, where the robot saw it.
+        :param support: What the object stands on, such as a table.
         :param arm: The arm that takes the object, parked and holding nothing.
         :return: The steps after which ``arm`` holds ``picked_object``, at least one.
         """
@@ -116,7 +118,7 @@ class ManipulationPlaceholder(Manipulation):
     """
 
     def create_picking_up_steps(
-        self, *, picked_object: IsGraspable, arm: Arm
+        self, *, picked_object: IsGraspable, support: HasRootBody, arm: Arm
     ) -> list[StatechartNode | Match]:
         return [ParkArmsAction(arms=[arm])]
 
@@ -124,6 +126,37 @@ class ManipulationPlaceholder(Manipulation):
         self, *, held_object: IsGraspable, target: PlacementTarget, arm: Arm
     ) -> list[StatechartNode | Match]:
         return [ParkArmsAction(arms=[arm])]
+
+
+# %% setting an object down without touching anything but its support
+
+
+@dataclass(eq=False, repr=False, kw_only=True)
+class PlaceOntoSupportAction(PlaceAction):
+    """
+    A :class:`PlaceAction` whose gripper and held object keep clear of everything but
+    :attr:`support`, such as the walls, the doors and the other objects of a cupboard.
+    """
+
+    support: HasRootBody
+    """
+    What the object is set down on, the only thing the gripper and the object may touch.
+    """
+
+    def create_temporary_collision_rules(self) -> list[CollisionRule]:
+        """
+        Unlike :meth:`PlaceAction.create_temporary_collision_rules`, lets the gripper of
+        :attr:`arm` and the held object touch only :attr:`support`.
+        """
+        return [
+            AllowCollisionBetweenGroups(
+                body_group_a=[
+                    *self.arm.end_effector.bodies_with_collision,
+                    self.graspable.root,
+                ],
+                body_group_b=[self.support.root],
+            )
+        ]
 
 
 # %% where on a surface an object is set down
@@ -215,9 +248,13 @@ class SurfaceSpot:
             approach_direction=self.approach_direction,
         )
 
-    def compute_resting_pose(self, *, grasp: GraspCandidate) -> Pose:
+    def compute_resting_pose(
+        self, *, grasp: GraspCandidate, height_above_surface: float = 0.0
+    ) -> Pose:
         """
         :param grasp: The grasp the object is held by.
+        :param height_above_surface: How far above the top of :attr:`surface` the
+            bottom of the object is, in meters.
         :return: The pose, in the world frame, of the object standing on the point,
             turned so that the hand holding it points along :attr:`approach_direction`.
         """
@@ -227,11 +264,12 @@ class SurfaceSpot:
             y=float(self.position[1]),
             yaw=self.approach_yaw - float(np.arctan2(approach_y, approach_x)),
         )
-        world = self.surface._world
-        return world.transform(
-            spot.compute_resting_pose(surface=self.surface, body=grasp.graspable.root),
-            world.root,
+        resting_pose = spot.compute_resting_pose(
+            surface=self.surface, body=grasp.graspable.root
         )
+        resting_pose.z = resting_pose.z + height_above_surface
+        world = self.surface._world
+        return world.transform(resting_pose, world.root)
 
     def compute_standing_pose(self, *, distance: float) -> Pose2D:
         """
@@ -286,6 +324,14 @@ class ArmManipulation(Manipulation):
     fully, in meters, so the arm does not sweep over the objects beside it.
     """
 
+    gripper_clearance_share_of_height: float = 0.1
+    """
+    How far the gripper stays above the table an object is picked up from, as a share
+    of the object's height: at the grasp, the lowest point of the closed gripper stays
+    that far above the bottom of the object, and the gripper avoids the table only
+    closer than that.
+    """
+
     grasp_position_threshold: float = 0.02
     """
     How close the hand comes to the grasp before the gripper closes, in meters. Looser
@@ -318,6 +364,12 @@ class ArmManipulation(Manipulation):
     meters.
     """
 
+    release_height: float = 0.01
+    """
+    How far above a table or shelf layer the bottom of an object is when the hand lets
+    go of it, in meters, so that an error in height drops it rather than pushing it in.
+    """
+
     neighbour_spacing: float = 0.15
     """
     How far from its neighbour an object is set down, between their origins, in meters.
@@ -341,7 +393,7 @@ class ArmManipulation(Manipulation):
     """
 
     def create_picking_up_steps(
-        self, *, picked_object: IsGraspable, arm: Arm
+        self, *, picked_object: IsGraspable, support: HasRootBody, arm: Arm
     ) -> list[StatechartNode | Match]:
         object_position = picked_object.root.global_pose.position.to_np()
         robot_position = self.robot.root.global_pose.position.to_np()
@@ -364,7 +416,17 @@ class ArmManipulation(Manipulation):
         [closest_grasp] = GraspsByCloseness(
             graspable=picked_object, standing_position=taking_pose, number_of_grasps=1
         )()
-        grasp = self.move_grasp_to_middle(grasp=closest_grasp)
+        box = picked_object.root.collision.as_bounding_box_collection_in_frame(
+            picked_object.root
+        ).bounding_box()
+        table_clearance = self.gripper_clearance_share_of_height * (
+            box.max_z - box.min_z
+        )
+        grasp = self.raise_grasp_clear_of_table(
+            grasp=self.move_grasp_to_middle(grasp=closest_grasp),
+            arm=arm,
+            table_clearance=table_clearance,
+        )
         self.held_grasps[picked_object] = grasp
         return [
             MoveTorsoAction(torso_state=TorsoState.LOW),
@@ -372,10 +434,18 @@ class ArmManipulation(Manipulation):
             NavigateAction(planar_goal_pose=taking_pose),
             self.allow_touching(
                 handled_object=picked_object,
+                kept_distances=(
+                    AvoidCollisionBetweenGroups(
+                        body_group_a=list(arm.end_effector.bodies_with_collision),
+                        body_group_b=support.bodies_with_collision,
+                        buffer_zone_distance=table_clearance,
+                    ),
+                ),
                 steps=[
                     MoveTorsoAction(torso_state=TorsoState.HIGH),
                     PickUpAction(
                         grasp_candidate=grasp,
+                        gripper_contact=GripperContact.GRASPED_OBJECT_ONLY,
                         arm=arm,
                         position_threshold=self.grasp_position_threshold,
                     ),
@@ -421,7 +491,9 @@ class ArmManipulation(Manipulation):
                     PlaceAction(
                         arm=arm,
                         graspable=held_object,
-                        goal_pose=spot.compute_resting_pose(grasp=grasp),
+                        goal_pose=spot.compute_resting_pose(
+                            grasp=grasp, height_above_surface=self.release_height
+                        ),
                     ),
                 ],
             ),
@@ -448,7 +520,7 @@ class ArmManipulation(Manipulation):
         :param grasp: The grasp the object is held by.
         :param arm: The arm that holds the object, parked.
         :return: The steps lining up with the opening of the cupboard, reaching in with
-            the torso as high as the layer needs, setting the object down at
+            the torso high, setting the object down at
             :attr:`shelf_spot_depth` or beside its neighbour, and backing out.
         """
         layer = target.support
@@ -464,25 +536,20 @@ class ArmManipulation(Manipulation):
             spot = spot.moved_beside(
                 neighbour=target.neighbour, spacing=self.neighbour_spacing
             )
-        world = layer.root._world
-        [torso_state] = [
-            view.torso_state
-            for scene_layer, view in zip(
-                self.scene.find_shelf_layers(world=world), self.scene.shelf_layer_views
-            )
-            if scene_layer is layer
-        ]
         return [
             self.allow_touching(
                 handled_object=held_object,
                 steps=[
                     NavigateAction(planar_goal_pose=lining_up_pose),
                     NavigateAction(planar_goal_pose=standing_pose),
-                    MoveTorsoAction(torso_state=torso_state),
-                    PlaceAction(
+                    MoveTorsoAction(torso_state=TorsoState.HIGH),
+                    PlaceOntoSupportAction(
                         arm=arm,
                         graspable=held_object,
-                        goal_pose=spot.compute_resting_pose(grasp=grasp),
+                        goal_pose=spot.compute_resting_pose(
+                            grasp=grasp, height_above_surface=self.release_height
+                        ),
+                        support=layer,
                     ),
                 ],
             ),
@@ -603,11 +670,17 @@ class ArmManipulation(Manipulation):
         )
 
     def allow_touching(
-        self, *, handled_object: IsGraspable, steps: list[StatechartNode]
+        self,
+        *,
+        handled_object: IsGraspable,
+        steps: list[StatechartNode],
+        kept_distances: tuple[AvoidCollisionBetweenGroups, ...] = (),
     ) -> Parallel:
         """
         :param handled_object: The object the robot handles in ``steps``.
         :param steps: The steps to run one after the other.
+        :param kept_distances: How far parts of the robot stay from other bodies
+            meanwhile, in place of their usual distances.
         :return: A new step running ``steps`` while the robot may touch
             ``handled_object``.
         """
@@ -619,10 +692,44 @@ class ArmManipulation(Manipulation):
                         AllowCollisionBetweenGroups(
                             body_group_a=list(self.robot.bodies_with_collision),
                             body_group_b=[handled_object.root],
-                        )
+                        ),
+                        *kept_distances,
                     ]
                 ),
             ]
+        )
+
+    @staticmethod
+    def raise_grasp_clear_of_table(
+        *, grasp: GraspCandidate, arm: Arm, table_clearance: float
+    ) -> GraspCandidate:
+        """
+        :param grasp: A grasp of an object standing upright, in the object's frame.
+        :param arm: The arm that takes the grasp.
+        :param table_clearance: How far above the bottom of the object the lowest point
+            of the closed gripper stays, in meters.
+        :return: The grasp moved up, without turning, as far as needed for the closed
+            gripper to keep ``table_clearance``.
+        """
+        body = grasp.graspable.root
+        bottom_height = (
+            body.collision.as_bounding_box_collection_in_frame(body)
+            .bounding_box()
+            .min_z
+        )
+        gripper_gap = (
+            arm.end_effector.lowest_height_when_closed(grasp_pose=grasp.grasp_pose)
+            - bottom_height
+        )
+        return GraspCandidate(
+            graspable=grasp.graspable,
+            grasp_pose=(
+                HomogeneousTransformationMatrix.from_xyz_rpy(
+                    z=max(0.0, table_clearance - gripper_gap),
+                    reference_frame=body,
+                )
+                @ grasp.grasp_pose.homogeneous_matrix
+            ).pose,
         )
 
     @staticmethod

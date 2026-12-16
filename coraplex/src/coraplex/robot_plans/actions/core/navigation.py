@@ -393,10 +393,14 @@ class PathPlanningNavigateAction(
         """
         The points the robot travels through to get from :attr:`start` to the target.
 
+        A start or a target closer to an obstacle than :attr:`obstacle_clearance` is
+        left or reached straight from the nearest point that keeps the clearance.
+
         :return: The path, beginning at :attr:`start` and ending at the target's
             position, each waypoint in the frame of the free space above the floor it
             lies on.
-        :raises NavigationGoalOutsideFreeSpace: If the base cannot stand at the target.
+        :raises NavigationGoalOutsideFreeSpace: If the bare base cannot stand at the
+            target.
         """
         start_floor = self._floor
         target_position = self.world.transform(
@@ -420,16 +424,52 @@ class PathPlanningNavigateAction(
         target_in_free_space = self.world.transform(
             target_position, goal_free_space.search_space.reference_frame
         )
-        if not goal_free_space.is_free(point=target_in_free_space):
+        ends_in_free_space = goal_free_space.is_free(point=target_in_free_space)
+        if not ends_in_free_space and not self._base_fits_at(
+            floor=target_floor, position=target_position
+        ):
             raise NavigationGoalOutsideFreeSpace(goal=self.planar_goal_pose)
-        return AdjoiningFreeSpaces(
+        path_goal = (
+            target_position
+            if ends_in_free_space
+            else goal_free_space.nearest_free_point(point=target_position)
+        )
+        start_free_space = free_spaces[floors.index(start_floor)]
+        start_position = self._start_position
+        starts_in_free_space = start_free_space.is_free(
+            point=self.world.transform(
+                start_position, start_free_space.search_space.reference_frame
+            )
+        )
+        path_start = (
+            start_position
+            if starts_in_free_space
+            else start_free_space.nearest_free_point(point=start_position)
+        )
+        path = AdjoiningFreeSpaces(
             world=self.world, free_spaces=free_spaces
         ).path_from_to(
-            start=PlaceInFreeSpace(
-                free_space=free_spaces[floors.index(start_floor)],
-                position=self._start_position,
-            ),
-            goal=PlaceInFreeSpace(free_space=goal_free_space, position=target_position),
+            start=PlaceInFreeSpace(free_space=start_free_space, position=path_start),
+            goal=PlaceInFreeSpace(free_space=goal_free_space, position=path_goal),
+        )
+        if path is None:
+            return None
+        leaving = [] if starts_in_free_space else [start_position]
+        arriving = [] if ends_in_free_space else [target_position]
+        return [*leaving, *path, *arriving]
+
+    def _base_fits_at(self, *, floor: Floor, position: Point2) -> bool:
+        """
+        :param floor: The floor ``position`` lies on.
+        :param position: A point in the world's root frame.
+        :return: Whether the bare base, without :attr:`obstacle_clearance`, can stand at
+            ``position``.
+        """
+        free_space = floor.navigable_space(robot=self.robot, margin=0.0)
+        return free_space.is_free(
+            point=self.world.transform(
+                position, free_space.search_space.reference_frame
+            )
         )
 
 
