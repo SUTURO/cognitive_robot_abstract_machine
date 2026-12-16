@@ -102,7 +102,7 @@ class AnalysisEngine(AnalysisEngineInterface):
                     DoingLaundryQuery.FOLDING_KEYPOINTS: TShirtKeypointsSubtree(
                         keypoint_model_directory=FileLoader.get_path_to_file_in_ros_package(
                             ros_pkg_name="robokudo_suturo",
-                            relative_path="weights/tshirt_keypoint_model",
+                            relative_path="weights/tshirt_keypoints_2fold",
                         )
                     ).implementation(),
                 },

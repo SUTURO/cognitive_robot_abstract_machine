@@ -86,7 +86,7 @@ def pipeline(node: Node, monkeypatch: pytest.MonkeyPatch) -> Pipeline:
     monkeypatch.setattr(
         FileLoader,
         "get_path_to_file_in_ros_package",
-        MagicMock(return_value=Path("tshirt_keypoint_model")),
+        MagicMock(return_value=Path("tshirt_keypoints_2fold")),
     )
     return AnalysisEngine().implementation()
 
@@ -374,7 +374,7 @@ def test_a_folding_keypoints_query_finds_the_keypoints_with_the_suturo_model(
 
     assert {TShirtKeypointAnnotator, TShirtKeypointConnector} <= subtree_types
     FileLoader.get_path_to_file_in_ros_package.assert_called_with(
-        ros_pkg_name="robokudo_suturo", relative_path="weights/tshirt_keypoint_model"
+        ros_pkg_name="robokudo_suturo", relative_path="weights/tshirt_keypoints_2fold"
     )
 
 
