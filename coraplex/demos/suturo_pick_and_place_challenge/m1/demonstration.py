@@ -2,8 +2,8 @@
 The high-level plan of the pick-and-place demonstration of milestone 1: where the robot
 drives, what it says, and in which order it handles the objects.
 
-What it sees comes from :class:`~m1.robot_perception.Perception`, how it picks up and places
-objects from :class:`~m1.manipulation.Manipulation`.
+What it sees comes from :class:`~m1.robot_perception.Perception`, how it picks up and
+places objects from :class:`~m1.manipulation.Manipulation`.
 """
 
 from __future__ import annotations
@@ -194,6 +194,12 @@ class PickAndPlaceDemonstration(HasKitchenScene, NavigationDemonstration):
     """
     How high above a table top or shelf layer the robot looks, where the objects on it
     are, in meters.
+    """
+
+    station_arrival_threshold: float = 0.1
+    """
+    How far the base may be from a station it drives to, in meters and in radians, to
+    count as arrived.
     """
 
     # %% the parts of the others
@@ -517,6 +523,7 @@ class PlanRun:
                         world=self.world
                     ),
                     obstacle_clearance=self.demonstration.obstacle_clearance,
+                    threshold=self.demonstration.station_arrival_threshold,
                 ),
             ]
         )
