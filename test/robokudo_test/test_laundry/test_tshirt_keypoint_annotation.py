@@ -12,6 +12,7 @@ from unittest.mock import MagicMock
 
 import numpy as np
 import numpy.typing as npt
+import open3d
 import pytest
 from robokudo_msgs.msg import ObjectDesignator
 from transformers import (
@@ -43,7 +44,7 @@ from robokudo.annotators.laundry.tshirt_keypoint_estimator import (
     TShirtKeypointPixels,
 )
 from robokudo.annotators.laundry.tshirt_keypoints import TShirtKeypointAnnotator
-from robokudo.cas import CAS
+from robokudo.cas import CAS, CASViews
 from robokudo.descriptors.analysis_engines.subtree_tshirt_keypoints import Subtree
 from robokudo.types.annotation import Classification, Plane
 from robokudo.types.cv import Rect
@@ -52,6 +53,7 @@ from robokudo.types.tshirt_keypoints import TShirtClassName, TShirtKeypointAnnot
 from robokudo.utils.annotation_conversion import TShirtKeypoints2ODConverter
 from semantic_digital_twin.semantic_annotations.semantic_annotations import (
     LandmarkKnowledge,
+    Table,
     TShirt,
     TShirtLandmark,
 )
@@ -59,6 +61,7 @@ from semantic_digital_twin.world import World
 from semantic_digital_twin.world_description.cloth import Side, TShirtKeypoint
 
 from ..dataset.cloth_on_table import ClothOnTableScene
+from ..dataset.table_in_world import SquareTableInWorld
 from ..dataset.annotator_pipeline import place_in_pipeline, update_in_pipeline
 
 pytestmark = pytest.mark.usefixtures("annotator_output_buffer")
@@ -147,13 +150,13 @@ def t_shirt_hypothesis(scene: ClothOnTableScene, cas: CAS) -> ObjectHypothesis:
 
 
 def keypoint_annotator(
-    *, estimate: TShirtKeypointPixels, height_above_surface: float = 0.001
+    *, estimate: TShirtKeypointPixels, cloth_thickness: float = 0.001
 ) -> TShirtKeypointAnnotator:
     """
     :return: A keypoint annotator whose estimator answers with the given pixels.
     """
     descriptor = TShirtKeypointAnnotator.Descriptor()
-    descriptor.parameters.height_above_surface = height_above_surface
+    descriptor.parameters.cloth_thickness = cloth_thickness
     return TShirtKeypointAnnotator(
         estimator=FixedKeypointEstimator(
             model=small_untrained_keypoint_model(), estimate_to_return=estimate
@@ -194,7 +197,7 @@ def test_a_keypoint_at_the_image_center_lies_on_the_table_below_the_camera(
         estimate=pixels_with(
             pixel=(float(principal_point.x), float(principal_point.y)), confidence=0.9
         ),
-        height_above_surface=0.001,
+        cloth_thickness=0.001,
     )
 
     [annotation] = annotate_keypoints(annotator=annotator, cas=cas)
@@ -223,7 +226,7 @@ def test_a_keypoint_off_the_image_center_lies_where_its_ray_meets_the_table(
             ),
             confidence=0.9,
         ),
-        height_above_surface=height,
+        cloth_thickness=height,
     )
 
     [annotation] = annotate_keypoints(annotator=annotator, cas=cas)
@@ -323,6 +326,164 @@ def test_keypoints_need_a_detected_surface(
 
     with pytest.raises(SurfacePlaneMissing):
         annotator.compute()
+
+
+# %% placing the keypoints of a T-shirt hanging over the table's edges
+
+
+@pytest.fixture
+def table_under_the_t_shirt(perception_world: World) -> Table:
+    """
+    :return: A table whose top lies under the middle of the cloth, but not under its
+        edges, so the cloth hangs over the table's edges.
+    """
+    return SquareTableInWorld(center_x=0.5, center_y=-0.5, edge_length=0.4).spawn(
+        world=perception_world
+    )
+
+
+@pytest.mark.usefixtures("t_shirt_hypothesis", "table_under_the_t_shirt")
+def test_a_keypoint_over_the_table_lies_on_it(cas: CAS) -> None:
+    """
+    The ray through the cloth's middle meets the table's top.
+    """
+    height = 0.001
+    annotator = keypoint_annotator(
+        estimate=pixels_with(pixel=(150.0, 150.0), confidence=0.9),
+        cloth_thickness=height,
+    )
+
+    [annotation] = annotate_keypoints(annotator=annotator, cas=cas)
+
+    depth = 1.0 - height
+    assert np.allclose(
+        annotation.keypoints[0].position.point.to_np()[:3],
+        [depth / 2, -depth / 2, height],
+        atol=1e-9,
+    )
+
+
+@pytest.mark.usefixtures("t_shirt_hypothesis", "table_under_the_t_shirt")
+def test_a_keypoint_beyond_the_tables_edge_lies_on_the_cloth_hanging_down(
+    cas: CAS,
+) -> None:
+    """
+    The ray through a pixel left of the table passes its edge and meets the cloth
+    hanging straight down from it, the cloth's thickness out from the table's side.
+    """
+    thickness = 0.001
+    annotator = keypoint_annotator(
+        estimate=pixels_with(pixel=(120.0, 130.0), confidence=0.9),
+        cloth_thickness=thickness,
+    )
+
+    [annotation] = annotate_keypoints(annotator=annotator, cas=cas)
+
+    ray_length = (0.3 - thickness) / 0.2
+    assert np.allclose(
+        annotation.keypoints[0].position.point.to_np()[:3],
+        [0.3 - thickness, -0.3 * ray_length, 1.0 - ray_length],
+        atol=1e-9,
+    )
+
+
+@pytest.mark.usefixtures("t_shirt_hypothesis", "table_under_the_t_shirt")
+def test_a_keypoint_beyond_a_side_the_camera_cannot_see_is_left_out(
+    cas: CAS,
+) -> None:
+    """
+    Right of the table the ray only meets its far side above the table, where no cloth
+    hangs.
+    """
+    annotator = keypoint_annotator(
+        estimate=pixels_with(pixel=(190.0, 150.0), confidence=0.9)
+    )
+
+    [annotation] = annotate_keypoints(annotator=annotator, cas=cas)
+
+    assert annotation.keypoints == []
+
+
+@pytest.mark.usefixtures("t_shirt_hypothesis")
+def test_a_table_not_under_the_t_shirt_does_not_bound_its_surface(
+    cas: CAS, perception_world: World
+) -> None:
+    """
+    Without a table under the cloth's middle, the surface extends without end.
+    """
+    SquareTableInWorld(center_x=-0.5, center_y=0.5, edge_length=0.4).spawn(
+        world=perception_world
+    )
+    height = 0.001
+    annotator = keypoint_annotator(
+        estimate=pixels_with(pixel=(120.0, 130.0), confidence=0.9),
+        cloth_thickness=height,
+    )
+
+    [annotation] = annotate_keypoints(annotator=annotator, cas=cas)
+
+    depth = 1.0 - height
+    assert np.allclose(
+        annotation.keypoints[0].position.point.to_np()[:3],
+        [0.2 * depth, -0.3 * depth, height],
+        atol=1e-9,
+    )
+
+
+# %% showing the keypoints
+
+
+@pytest.mark.usefixtures("t_shirt_hypothesis")
+def test_the_keypoints_are_marked_in_the_color_image(cas: CAS) -> None:
+    """
+    Each keypoint is drawn into the color image in the keypoint marker's color.
+    """
+    annotator = keypoint_annotator(
+        estimate=pixels_with(pixel=(150.0, 150.0), confidence=0.9)
+    )
+
+    annotate_keypoints(annotator=annotator, cas=cas)
+
+    red, green, blue = annotator.keypoint_marker_color.to_rgb()
+    marker_bgr = np.round(np.array([blue, green, red]) * np.iinfo(np.uint8).max)
+    image = annotator.get_annotator_output_struct().image
+    assert (image[150, 150] == marker_bgr).all()
+
+
+@pytest.mark.usefixtures("t_shirt_hypothesis")
+def test_each_keypoint_is_shown_as_a_sphere_in_the_point_cloud(cas: CAS) -> None:
+    """
+    The spheres are centered on the keypoints, in the camera's optical frame the cloud
+    is given in.
+    """
+    cloud = open3d.geometry.PointCloud()
+    cas.set_ref(CASViews.CLOUD, cloud)
+    annotator = keypoint_annotator(
+        estimate=pixels_with(pixel=(150.0, 150.0), confidence=0.9)
+    )
+
+    [annotation] = annotate_keypoints(annotator=annotator, cas=cas)
+
+    shown = [
+        geometry["geometry"]
+        for geometry in annotator.get_annotator_output_struct().geometries
+    ]
+    spheres = [
+        geometry
+        for geometry in shown
+        if isinstance(geometry, open3d.geometry.TriangleMesh)
+    ]
+    camera_T_world = np.linalg.inv(cas.camera_observation.world_T_camera.to_np())
+    assert cloud in shown
+    assert len(spheres) == len(annotation.keypoints)
+    for sphere, detected in zip(spheres, annotation.keypoints):
+        assert np.allclose(
+            np.asarray(sphere.vertices).mean(axis=0),
+            (camera_T_world @ detected.position.point.to_np())[:3],
+        )
+        assert np.allclose(
+            np.asarray(sphere.vertex_colors), annotator.keypoint_marker_color.to_rgb()
+        )
 
 
 # %% the surface plane
