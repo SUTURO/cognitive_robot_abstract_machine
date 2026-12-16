@@ -1,6 +1,5 @@
 """
-Tests for offering the steady grasp on the laundry in a basket as the active query's
-result.
+Tests for answering the query with the grasp on the laundry in each basket.
 """
 
 from __future__ import annotations
@@ -19,11 +18,7 @@ from robokudo.cas import CAS
 from robokudo.identifier import BBIdentifier
 from robokudo.types.annotation import Classification
 from robokudo.types.cv import Point2D
-from robokudo.types.laundry import (
-    LaundryBasketClassName,
-    LaundryGraspAnnotation,
-    SteadyLaundryGraspAnnotation,
-)
+from robokudo.types.laundry import LaundryBasketClassName, LaundryGraspAnnotation
 from robokudo.types.scene import ObjectHypothesis
 
 from ..dataset.annotator_pipeline import update_in_pipeline
@@ -36,9 +31,9 @@ pytestmark = pytest.mark.usefixtures("annotator_output_buffer")
 @pytest.fixture
 def result_annotator() -> LaundryGraspResultAnnotator:
     """
-    :return: The annotator, with no interim result offered yet.
+    :return: The annotator, with no answer sent yet.
     """
-    Blackboard().set(BBIdentifier.QUERY_INTERIM_RESULT, None)
+    Blackboard().set(BBIdentifier.QUERY_ANSWER, None)
     return LaundryGraspResultAnnotator()
 
 
@@ -55,63 +50,56 @@ def laundry_grasp(*, world: World, x: float, height: float) -> LaundryGraspAnnot
     )
 
 
-@pytest.fixture
-def steady_grasp(perception_world: World) -> LaundryGraspAnnotation:
+def basket_with(*, grasps: list[LaundryGraspAnnotation]) -> ObjectHypothesis:
     """
-    :return: The grasp held steady across the stream's frames.
+    :param grasps: The grasps found on the basket's laundry, oldest first.
+    :return: A detected laundry basket annotated with the grasps.
     """
-    return laundry_grasp(world=perception_world, x=-1.0, height=0.3)
-
-
-@pytest.fixture
-def cas_with_steady_grasp(
-    perception_world: World, steady_grasp: LaundryGraspAnnotation
-) -> CAS:
-    """
-    :return: A CAS with the steady grasp and a basket whose grasp in this frame lies
-        elsewhere and higher.
-    """
-    cas = CAS()
     basket = ObjectHypothesis()
     basket.annotations.append(
         Classification(classname=LaundryBasketClassName.LAUNDRY_BASKET, confidence=0.9)
     )
-    basket.annotations.append(laundry_grasp(world=perception_world, x=1.0, height=0.5))
-    cas.annotations.append(basket)
-    cas.annotations.append(SteadyLaundryGraspAnnotation(grasp=steady_grasp))
-    return cas
+    basket.annotations.extend(grasps)
+    return basket
 
 
-# %% Offering the result
+# %% Answering the query
 
 
-def test_the_steady_grasp_is_offered_as_the_active_query_result(
+def test_the_query_is_answered_with_the_latest_grasp_of_each_basket(
+    result_annotator: LaundryGraspResultAnnotator, perception_world: World
+) -> None:
+    """
+    Each basket with a grasp gives one designator, posed at its latest grasp, which is
+    the grasp recorded as the laundry's pinch.
+    """
+    latest = laundry_grasp(world=perception_world, x=-1.0, height=0.3)
+    cas = CAS()
+    cas.annotations.append(
+        basket_with(
+            grasps=[laundry_grasp(world=perception_world, x=1.0, height=0.5), latest]
+        )
+    )
+    cas.annotations.append(basket_with(grasps=[]))
+
+    status = update_in_pipeline(result_annotator, cas)
+
+    (designator,) = Blackboard().get(BBIdentifier.QUERY_ANSWER).res
+    assert status == Status.SUCCESS
+    assert designator.pose == [SemDTToRos2Converter.convert(latest.grasp_pose)]
+
+
+def test_a_frame_without_a_grasp_answers_the_query_with_no_designators(
     result_annotator: LaundryGraspResultAnnotator,
-    cas_with_steady_grasp: CAS,
-    steady_grasp: LaundryGraspAnnotation,
 ) -> None:
     """
-    The result holds the steady grasp, not this frame's grasp.
+    Without a grasp the query is still answered, so that its client learns none was
+    found.
     """
-    status = update_in_pipeline(result_annotator, cas_with_steady_grasp)
+    cas = CAS()
+    cas.annotations.append(basket_with(grasps=[]))
 
-    (designator,) = Blackboard().get(BBIdentifier.QUERY_INTERIM_RESULT).res
-    assert status == Status.SUCCESS
-    assert designator.pose == [SemDTToRos2Converter.convert(steady_grasp.grasp_pose)]
-
-
-def test_a_frame_without_a_steady_grasp_offers_no_result(
-    result_annotator: LaundryGraspResultAnnotator, cas_with_steady_grasp: CAS
-) -> None:
-    """
-    Until a grasp is held steady, the frame offers no result.
-    """
-    cas_with_steady_grasp.annotations = [
-        annotation
-        for annotation in cas_with_steady_grasp.annotations
-        if not isinstance(annotation, SteadyLaundryGraspAnnotation)
-    ]
-    status = update_in_pipeline(result_annotator, cas_with_steady_grasp)
+    status = update_in_pipeline(result_annotator, cas)
 
     assert status == Status.SUCCESS
-    assert Blackboard().get(BBIdentifier.QUERY_INTERIM_RESULT) is None
+    assert list(Blackboard().get(BBIdentifier.QUERY_ANSWER).res) == []
