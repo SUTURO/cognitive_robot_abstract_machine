@@ -4,7 +4,9 @@ from semantic_digital_twin.semantic_annotations.semantic_annotations import (
     Human,
     Milk,
 )
-from krrood_spatial_math.spatial_types import HomogeneousTransformationMatrix
+from krrood_spatial_math.spatial_types import (
+    HomogeneousTransformationMatrix3Dimensional,
+)
 from semantic_digital_twin.specifications.kinematic_structure_entities import (
     BodySpecification,
     RegionSpecification,
@@ -24,7 +26,7 @@ def spawn_human(world: World, name: str, x: float) -> Human:
         BodySpecification.box(
             name,
             Scale(0.2, 0.2, 0.2),
-            parent_T_self=HomogeneousTransformationMatrix.from_xyz_rpy(x=x),
+            parent_T_self=HomogeneousTransformationMatrix3Dimensional.from_xyz_rpy(x=x),
         ),
     ).spawn(world)
 
@@ -67,7 +69,7 @@ def test_a_region_away_from_the_world_root_holds_what_stands_in_it(mini_world: W
     region = RegionSpecification.box(
         "region",
         Scale(1.0, 1.0, 1.0),
-        parent_T_self=HomogeneousTransformationMatrix.from_xyz_rpy(x=2.0),
+        parent_T_self=HomogeneousTransformationMatrix3Dimensional.from_xyz_rpy(x=2.0),
     ).spawn(mini_world)
     inside = spawn_human(mini_world, "inside", x=2.2)
     spawn_human(mini_world, "outside", x=0.2)

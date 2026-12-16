@@ -10,7 +10,10 @@ import open3d
 import pytest
 from py_trees.common import Status
 
-from krrood_spatial_math.spatial_types import HomogeneousTransformationMatrix, Point2
+from krrood_spatial_math.spatial_types import (
+    HomogeneousTransformationMatrix3Dimensional,
+)
+from krrood_spatial_math.spatial_types_2_dimensional import Point2Dimensional
 from robokudo.annotators.mask_point_cloud import MaskPointCloudAnnotator
 from robokudo.cas import CASViews
 from robokudo.pipeline import Pipeline
@@ -45,7 +48,7 @@ def annotator_on_half_resolution_depth() -> MaskPointCloudAnnotator:
         image_resolution=CameraResolution(width=8, height=8),
         focal_length_x=8.0,
         focal_length_y=8.0,
-        principal_point=Point2(x=4.0, y=4.0),
+        principal_point=Point2Dimensional(x=4.0, y=4.0),
     )
     camera = Camera(
         name=PrefixedName("camera"),
@@ -55,7 +58,7 @@ def annotator_on_half_resolution_depth() -> MaskPointCloudAnnotator:
     cas.camera_observation = CameraObservation(
         camera=camera,
         effective_camera_model=camera_model,
-        world_T_camera=HomogeneousTransformationMatrix(
+        world_T_camera=HomogeneousTransformationMatrix3Dimensional(
             reference_frame=Body(name=PrefixedName("world")), child_frame=camera.root
         ),
         timestamp_nanoseconds=0,

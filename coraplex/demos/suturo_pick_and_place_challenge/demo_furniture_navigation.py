@@ -21,10 +21,10 @@ from cramph.statechart import Statechart
 from krrood.entity_query_language.factories import a, variable
 from krrood.entity_query_language.query.match import Match
 from krrood_spatial_math.spatial_types import (
-    HomogeneousTransformationMatrix,
-    Pose,
-    Pose2D,
+    HomogeneousTransformationMatrix3Dimensional,
+    Pose3Dimensional,
 )
+from krrood_spatial_math.spatial_types_2_dimensional import Pose2Dimensional
 from semantic_digital_twin.collision_checking.collision_rules import (
     AllowCollisionBetweenGroups,
 )
@@ -88,8 +88,8 @@ class NavigationDemonstration(RobotDemonstration):
     Whether collision avoidance is added to every motion state chart of this run.
     """
 
-    robot_start: HomogeneousTransformationMatrix = field(
-        default_factory=lambda: HomogeneousTransformationMatrix.from_xyz_rpy(x=0, y=0)
+    robot_start: HomogeneousTransformationMatrix3Dimensional = field(
+        default_factory=lambda: HomogeneousTransformationMatrix3Dimensional.from_xyz_rpy(x=0, y=0)
     )
     """
     Where the HSR stands before the plan begins.
@@ -170,10 +170,10 @@ class NavigationDemonstration(RobotDemonstration):
             such spot tried until one can be driven to.
         """
         standing_poses = ReachabilityLocation(
-            target_pose=Pose(reference_frame=furniture.root), arm=arm, context=context
+            target_pose=Pose3Dimensional(reference_frame=furniture.root), arm=arm, context=context
         )
         return a(PathPlanningNavigateAction)(
-            planar_goal_pose=variable(Pose2D, domain=standing_poses),
+            planar_goal_pose=variable(Pose2Dimensional, domain=standing_poses),
             obstacle_clearance=self.obstacle_clearance,
         )
 

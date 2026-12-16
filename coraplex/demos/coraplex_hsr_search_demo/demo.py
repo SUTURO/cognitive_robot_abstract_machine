@@ -35,7 +35,9 @@ from cramph.statechart import Statechart
 from cramph.threaded_nodes import FunctionCall
 from krrood.patterns.called_positionally import called_positionally
 from krrood.patterns.path_enumeration import PathEnumeration
-from krrood_spatial_math.spatial_types import HomogeneousTransformationMatrix
+from krrood_spatial_math.spatial_types import (
+    HomogeneousTransformationMatrix3Dimensional,
+)
 from robokudo.analysis_engine_process import AnalysisEngineModule, AnalysisEngineProcess
 from robokudo.io.simulated_camera import RoboKudoSimulatedPerception
 from semantic_digital_twin.predefined_maps.kitchen_environment import KitchenEnvironment
@@ -168,8 +170,8 @@ class SearchDemonstration(RobotDemonstration):
     Whether the doors and drawers of the kitchen can move.
     """
 
-    robot_start: HomogeneousTransformationMatrix = field(
-        default_factory=lambda: HomogeneousTransformationMatrix.from_xyz_rpy(
+    robot_start: HomogeneousTransformationMatrix3Dimensional = field(
+        default_factory=lambda: HomogeneousTransformationMatrix3Dimensional.from_xyz_rpy(
             x=1.6, y=2.0, yaw=numpy.pi / 2
         )
     )
@@ -228,7 +230,7 @@ class SearchDemonstration(RobotDemonstration):
                 )
             ]
             placed.root.parent_connection.origin = (
-                HomogeneousTransformationMatrix.from_xyz_rpy(
+                HomogeneousTransformationMatrix3Dimensional.from_xyz_rpy(
                     x=surface_box.center.x,
                     y=surface_box.center.y,
                     z=surface_box.max_z - object_box.min_z,

@@ -30,7 +30,10 @@ from cramph.composites import Parallel, Sequence
 from cramph.statechart import Statechart
 from giskardpy.motion_statechart.tasks.drive_tasks import StraightLineBaseGoal
 from giskardpy.motion_statechart.tasks.joint_tasks import JointPositionList
-from krrood_spatial_math.spatial_types import HomogeneousTransformationMatrix, Pose2D
+from krrood_spatial_math.spatial_types import (
+    HomogeneousTransformationMatrix3Dimensional,
+)
+from krrood_spatial_math.spatial_types_2_dimensional import Pose2Dimensional
 from semantic_digital_twin.collision_checking.collision_rules import (
     AllowCollisionBetweenGroups,
 )
@@ -86,8 +89,8 @@ class KitchenNavigationDemonstration(RobotDemonstration):
     Whether the events of this run are segmented; there is nothing to segment here.
     """
 
-    robot_start: HomogeneousTransformationMatrix = field(
-        default_factory=lambda: HomogeneousTransformationMatrix.from_xyz_rpy(x=0, y=0)
+    robot_start: HomogeneousTransformationMatrix3Dimensional = field(
+        default_factory=lambda: HomogeneousTransformationMatrix3Dimensional.from_xyz_rpy(x=0, y=0)
     )
     """
     Where the HSR stands before the plan begins.
@@ -166,7 +169,7 @@ class KitchenNavigationDemonstration(RobotDemonstration):
 
     def build_statechart(self, context: StatechartContext) -> Statechart:
         robot = context.require_extension(extension_type=RobotAccess).robot
-        goal = Pose2D.from_xy_yaw(
+        goal = Pose2Dimensional.from_xy_yaw(
             x=self.goal_x,
             y=self.goal_y,
             yaw=self.goal_yaw,
@@ -193,7 +196,7 @@ class KitchenNavigationDemonstration(RobotDemonstration):
                     PathPlanningNavigateAction(
                         start=goal,
                         obstacle_clearance=self.obstacle_clearance,
-                        planar_goal_pose=Pose2D.from_xy_yaw(
+                        planar_goal_pose=Pose2Dimensional.from_xy_yaw(
                             x=self.second_goal_x,
                             y=self.second_goal_y,
                             yaw=self.goal_yaw,

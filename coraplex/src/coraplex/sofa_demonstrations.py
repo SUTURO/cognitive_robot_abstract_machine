@@ -21,10 +21,10 @@ from cramph.context import ContextExtension, StatechartContext
 from cramph.node import StatechartNode
 from cramph.statechart import Statechart
 from krrood_spatial_math.spatial_types import (
-    HomogeneousTransformationMatrix,
-    Pose,
-    Pose2D,
+    HomogeneousTransformationMatrix3Dimensional,
+    Pose3Dimensional,
 )
+from krrood_spatial_math.spatial_types_2_dimensional import Pose2Dimensional
 from semantic_digital_twin.adapters.multi_sim import MujocoSim
 from semantic_digital_twin.collision_checking.collision_rules import (
     AllowCollisionBetweenGroups,
@@ -82,8 +82,8 @@ class SofaDemonstration(RobotDemonstration, ABC):
     drive, in meters.
     """
 
-    robot_start: HomogeneousTransformationMatrix = field(
-        default_factory=lambda: HomogeneousTransformationMatrix.from_xyz_rpy(x=0.4)
+    robot_start: HomogeneousTransformationMatrix3Dimensional = field(
+        default_factory=lambda: HomogeneousTransformationMatrix3Dimensional.from_xyz_rpy(x=0.4)
     )
     """
     Where the robot starts in a simulated run: just inside the door in the south wall of
@@ -139,7 +139,7 @@ class SofaDemonstration(RobotDemonstration, ABC):
             ),
         ]
 
-    def scanning_pose(self, *, world: World) -> Pose:
+    def scanning_pose(self, *, world: World) -> Pose3Dimensional:
         """
         :param world: The world holding the sofa.
         :return: Where the robot's base stands after the drive:
@@ -153,11 +153,11 @@ class SofaDemonstration(RobotDemonstration, ABC):
         )
         world_T_scanning_pose = (
             sofa.root.global_transform
-            @ HomogeneousTransformationMatrix.from_xyz_rpy(
+            @ HomogeneousTransformationMatrix3Dimensional.from_xyz_rpy(
                 x=sofa_front - self.scanning_distance
             )
         ).pose
-        return Pose.from_xyz_rpy(
+        return Pose3Dimensional.from_xyz_rpy(
             x=world_T_scanning_pose.x,
             y=world_T_scanning_pose.y,
             yaw=world_T_scanning_pose.yaw,
@@ -170,7 +170,7 @@ class SofaDemonstration(RobotDemonstration, ABC):
         :return: The drive to :meth:`scanning_pose` around the furniture.
         """
         return PathPlanningNavigateAction(
-            planar_goal_pose=Pose2D.from_pose(self.scanning_pose(world=world)),
+            planar_goal_pose=Pose2Dimensional.from_pose(self.scanning_pose(world=world)),
             obstacle_clearance=self.clearance,
         )
 
@@ -255,8 +255,8 @@ class SofaScanningDemonstration(SofaDemonstration, ABC):
             super().perform_plan(world=world)
             return
         self.execute_statechart(
-            world,
-            lambda context: self.build_sequence(
+            world=world,
+            build_statechart=lambda context: self.build_sequence(
                 context=context, nodes=self.departure_nodes(context=context)
             ),
         )
@@ -265,8 +265,8 @@ class SofaScanningDemonstration(SofaDemonstration, ABC):
             robot=world.get_semantic_annotations_by_type(self.used_robot)[0],
         ).drive_to(goal=self.scanning_pose(world=world))
         self.execute_statechart(
-            world,
-            lambda context: self.build_sequence(
+            world=world,
+            build_statechart=lambda context: self.build_sequence(
                 context=context, nodes=self.scanning_nodes(context=context)
             ),
         )

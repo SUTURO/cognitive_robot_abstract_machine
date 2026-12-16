@@ -21,7 +21,7 @@ from coraplex.robot_plans.actions.core.robot_body import MoveTorsoAction
 from coraplex.sofa_demonstrations import SofaScanningDemonstration
 from cramph.context import StatechartContext
 from cramph.node import StatechartNode
-from krrood_spatial_math.spatial_types import Pose
+from krrood_spatial_math.spatial_types import Pose3Dimensional
 from semantic_digital_twin.datastructures.definitions import TorsoState
 from semantic_digital_twin.predefined_maps.sofa_seats import SofaSeat
 from semantic_digital_twin.semantic_annotations.semantic_annotations import Human
@@ -124,14 +124,14 @@ class DoorToSofaDemonstration(SofaScanningDemonstration):
                 ),
             )
 
-    def look_targets(self, *, world: World) -> list[Pose]:
+    def look_targets(self, *, world: World) -> list[Pose3Dimensional]:
         """
         :param world: The world holding the sofa.
         :return: What the robot looks at, one after the other, to see the seat places:
             each of them.
         """
         return [
-            Pose.from_xyz_rpy(reference_frame=seat.region_in(world))
+            Pose3Dimensional.from_xyz_rpy(reference_frame=seat.region_in(world))
             for seat in SofaSeat
         ]
 
@@ -166,7 +166,7 @@ class OneLookDoorToSofaDemonstration(DoorToSofaDemonstration):
     The torso height the robot looks at the sofa from.
     """
 
-    def look_targets(self, *, world: World) -> list[Pose]:
+    def look_targets(self, *, world: World) -> list[Pose3Dimensional]:
         """
         Differs from :meth:`DoorToSofaDemonstration.look_targets` in looking once, at
         the middle of the seat places.
@@ -179,7 +179,7 @@ class OneLookDoorToSofaDemonstration(DoorToSofaDemonstration):
             axis=0,
         )
         return [
-            Pose.from_xyz_rpy(
+            Pose3Dimensional.from_xyz_rpy(
                 x=seat_middle_x,
                 y=seat_middle_y,
                 z=seat_middle_z,

@@ -16,7 +16,10 @@ from coraplex.robot_plans.actions.core.navigation import NavigateAction
 from cramph.composites import Sequence
 from cramph.context import ContextExtension, StatechartContext
 from cramph.statechart import Statechart
-from krrood_spatial_math.spatial_types import HomogeneousTransformationMatrix, Pose2D
+from krrood_spatial_math.spatial_types import (
+    HomogeneousTransformationMatrix3Dimensional,
+)
+from krrood_spatial_math.spatial_types_2_dimensional import Pose2Dimensional
 from semantic_digital_twin.predefined_maps.kitchen_environment import (
     KitchenEnvironment,
 )
@@ -58,8 +61,8 @@ class IslandCornerDemonstration(RobotDemonstration):
     limiter of the real HSR stops at.
     """
 
-    robot_start: HomogeneousTransformationMatrix = field(
-        default_factory=lambda: HomogeneousTransformationMatrix.from_xyz_rpy(
+    robot_start: HomogeneousTransformationMatrix3Dimensional = field(
+        default_factory=lambda: HomogeneousTransformationMatrix3Dimensional.from_xyz_rpy(
             x=2.3, y=-1.0, yaw=np.pi / 2
         )
     )
@@ -68,8 +71,8 @@ class IslandCornerDemonstration(RobotDemonstration):
     and the island, facing north.
     """
 
-    map_T_scene: HomogeneousTransformationMatrix = field(
-        default_factory=lambda: HomogeneousTransformationMatrix.from_xyz_rpy(
+    map_T_scene: HomogeneousTransformationMatrix3Dimensional = field(
+        default_factory=lambda: HomogeneousTransformationMatrix3Dimensional.from_xyz_rpy(
             x=0.44, y=0.14, yaw=-0.058
         )
     )
@@ -107,7 +110,7 @@ class IslandCornerDemonstration(RobotDemonstration):
             node=Sequence(
                 nodes=[
                     NavigateAction(
-                        planar_goal_pose=Pose2D.from_xy_yaw(
+                        planar_goal_pose=Pose2Dimensional.from_xy_yaw(
                             x=west_of_island,
                             y=outline.min_y - self.island_clearance,
                             yaw=np.pi / 2,
@@ -115,7 +118,7 @@ class IslandCornerDemonstration(RobotDemonstration):
                         )
                     ),
                     NavigateAction(
-                        planar_goal_pose=Pose2D.from_xy_yaw(
+                        planar_goal_pose=Pose2Dimensional.from_xy_yaw(
                             x=west_of_island,
                             y=outline.max_y + self.island_clearance,
                             yaw=0.0,

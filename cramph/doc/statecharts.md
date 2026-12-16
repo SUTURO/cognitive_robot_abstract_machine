@@ -659,8 +659,12 @@ cramph ships these nodes besides the templates:
 
 A compiled statechart can take new nodes. Adding a node compiles the statechart again; the
 nodes it already held keep their state and history. Changes made inside a
-`with statechart.modify():` block compile only once, when the outermost block ends; the
-nodes added in a block that raises are dropped again. A node the latest compile covered
+`with statechart.modify():` block compile only once, when the outermost block ends. A block
+that raises after it changed the statechart shows that the statechart was built wrongly:
+nothing it changed is undone, and every later use of the statechart raises
+`StatechartBrokenByFailedModificationError`, even if the error of the block was caught. A
+block that raises before it changed anything, such as one adding a node that is rejected
+before it joins, leaves the statechart usable. A node the latest compile covered
 cannot be removed, and a composite node it covered takes no new children, unless its class
 accepts children after compiling, as a [node choosing its child](#choosing-a-child-while-running)
 does, or the change happens in a `with statechart.modify(rewrites_compiled_nodes=True):` block,
@@ -672,6 +676,36 @@ tick settles, so expressions reading the structure follow it.
 Before compiling again or letting a node choose its child, both of which block the tick, the
 statechart asks its recompile callbacks whether what they drive is at rest. Until all are,
 the statechart keeps ticking and asks again on the next tick.
+
+### Following a statechart in another process
+
+Every `modify()` block that changes the structure closes into a change block. A block the
+statechart made itself and a block it applied from another copy (`was_received`) are told
+apart, so that only the copy that made a block passes it on. Every statechart has a
+`statechart_id`, which its document and its structure copies keep.
+
+A `StatechartSynchronizer` (`cramph.statechart_stream`) keeps one copy of a statechart in
+step with the others. As an executor extension, it takes the statechart its executor is about
+to compile; a copy that is not executed is handed to `start_synchronizing`. After the
+statechart compiled, after every tick and when a run stops, it publishes one
+`StatechartUpdate` per block its copy made, and the states of the nodes if they changed. It
+applies the updates of the other copies, each once and in order, and ignores its own.
+
+An update names the positions of the other streams its process contains, such as the changes
+of its world, and what its copy applied of the other copies. The receiving process has to
+hold those first, since a block may refer to a body that world added. What carries the
+updates between processes is left to a subclass of the synchronizer. For now, only a copy that
+is not executed may receive updates, since they are applied as they arrive, also during a
+tick.
+
+`cramph.ros`, which needs a ROS 2 installation and which nothing else in cramph imports,
+carries the updates over ROS. Every process holds one `StatechartTopic`, a
+`SharedTopicConnection` of `krrood_synchronization` to the topic all statechart updates
+travel on, which hands each update to the `StatechartSynchronizerOnTopic` of the process that
+keeps that statechart in step. A
+synchronizer follows the statechart it was last given, so one connection serves every goal
+of a long-running process. An update that cannot be applied is logged, and its publisher no
+longer counts as caught up with.
 
 ## Handling failures
 

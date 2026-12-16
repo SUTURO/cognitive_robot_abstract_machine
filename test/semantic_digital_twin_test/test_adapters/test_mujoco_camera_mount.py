@@ -11,7 +11,9 @@ import numpy
 import pytest
 from typing_extensions import Iterator
 
-from krrood_spatial_math.spatial_types import HomogeneousTransformationMatrix
+from krrood_spatial_math.spatial_types import (
+    HomogeneousTransformationMatrix3Dimensional,
+)
 from semantic_digital_twin.adapters.multi_sim import MujocoCamera, MujocoSim
 from semantic_digital_twin.datastructures.camera_model import (
     FieldOfViewCameraModel,
@@ -66,11 +68,11 @@ def camera_facing_a_box(camera_resolution: CameraResolution) -> CameraFacingABox
     BodySpecification.box(
         "box",
         Scale(box_edge_length, box_edge_length, box_edge_length),
-        parent_T_self=HomogeneousTransformationMatrix.from_xyz_rpy(*box_center),
+        parent_T_self=HomogeneousTransformationMatrix3Dimensional.from_xyz_rpy(*box_center),
     ).spawn(world)
     optical_frame = RobotCamera.create_optical_body(
         world.root,
-        HomogeneousTransformationMatrix.from_xyz_rpy(
+        HomogeneousTransformationMatrix3Dimensional.from_xyz_rpy(
             z=1.0, roll=-numpy.pi / 2, yaw=-numpy.pi / 2
         ),
     )

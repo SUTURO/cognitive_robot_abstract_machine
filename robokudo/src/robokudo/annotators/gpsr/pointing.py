@@ -13,7 +13,7 @@ import numpy as np
 import open3d as o3d
 import py_trees.common
 import visualization_msgs.msg
-from krrood_spatial_math.spatial_types import Point3, Quaternion
+from krrood_spatial_math.spatial_types import Point3Dimensional, Quaternion
 from rclpy.node import Node
 from typing_extensions import Any
 from visualization_msgs.msg import Marker
@@ -431,7 +431,7 @@ class HumanPointingAnnotator(robokudo.annotators.core.BaseAnnotator):
             )
 
             marker_message = self.generate_marker(
-                Point3.from_iterable(elbow_pose_in_world.translation),
+                Point3Dimensional.from_iterable(elbow_pose_in_world.translation),
                 Quaternion.from_iterable(elbow_pose_in_world.rotation),
                 "map",
             )
@@ -551,7 +551,7 @@ class HumanPointingAnnotator(robokudo.annotators.core.BaseAnnotator):
             human_hypothesis.annotations.append(activity)
 
         threshold_markers = self.generate_pointing_threshold_markers(
-            Point3.from_iterable(elbow_pose_in_world.translation),
+            Point3Dimensional.from_iterable(elbow_pose_in_world.translation),
             Quaternion.from_iterable(elbow_pose_in_world.rotation),
             "map",
             self.descriptor.parameters.maximum_pointing_angle,
@@ -683,7 +683,7 @@ class HumanPointingAnnotator(robokudo.annotators.core.BaseAnnotator):
         return all_visualization_geometries
 
     def generate_marker(
-        self, origin: Point3, orientation: Quaternion, frame: str
+        self, origin: Point3Dimensional, orientation: Quaternion, frame: str
     ) -> visualization_msgs.msg.Marker:
         """
         :param origin: Start of the marker.
@@ -719,7 +719,7 @@ class HumanPointingAnnotator(robokudo.annotators.core.BaseAnnotator):
 
     def generate_pointing_threshold_markers(
         self,
-        origin: Point3,
+        origin: Point3Dimensional,
         orientation: Quaternion,
         frame: str,
         maximum_pointing_angle: float,

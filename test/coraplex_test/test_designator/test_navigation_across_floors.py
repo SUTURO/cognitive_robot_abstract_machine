@@ -10,7 +10,10 @@ import pytest
 from coraplex.robot_plans.actions.core.navigation import (
     PathPlanningNavigateAction,
 )
-from krrood_spatial_math.spatial_types import HomogeneousTransformationMatrix, Pose2D
+from krrood_spatial_math.spatial_types import (
+    HomogeneousTransformationMatrix3Dimensional,
+)
+from krrood_spatial_math.spatial_types_2_dimensional import Pose2Dimensional
 from semantic_digital_twin.predefined_maps.kitchen_environment import (
     KitchenEnvironment,
 )
@@ -40,7 +43,7 @@ def kitchen_lab() -> World:
     world = WorldSpecification(world_source=KitchenEnvironment()).create_world()
     RobotSpecification(
         semantic_annotation_type=HSRB,
-        odometry_T_robot_start=HomogeneousTransformationMatrix.from_xyz_rpy(x=0.4),
+        odometry_T_robot_start=HomogeneousTransformationMatrix3Dimensional.from_xyz_rpy(x=0.4),
     ).spawn(world)
     return world
 
@@ -53,7 +56,7 @@ def planned_positions(world: World) -> np.ndarray:
     """
     [robot] = world.get_semantic_annotations_by_type(HSRB)
     action = PathPlanningNavigateAction(
-        planar_goal_pose=Pose2D.from_xy_yaw(x=3.7, y=3.2, reference_frame=world.root),
+        planar_goal_pose=Pose2Dimensional.from_xy_yaw(x=3.7, y=3.2, reference_frame=world.root),
         obstacle_clearance=0.05,
     )
     expand(action, robot_extensions(robot))
@@ -90,7 +93,7 @@ def test_path_leads_around_an_obstacle_on_the_straight_line(kitchen_lab):
         Color(hue=0.0, saturation=1.0, value=1.0),
     ).spawn(
         kitchen_lab,
-        parent_T_self=HomogeneousTransformationMatrix.from_xyz_rpy(
+        parent_T_self=HomogeneousTransformationMatrix3Dimensional.from_xyz_rpy(
             *obstacle_position, 0.5
         ),
     )

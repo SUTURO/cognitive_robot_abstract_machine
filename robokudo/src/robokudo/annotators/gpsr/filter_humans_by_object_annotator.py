@@ -9,7 +9,7 @@ from dataclasses import dataclass
 
 import numpy as np
 import open3d as o3d
-from krrood_spatial_math.spatial_types import Point3
+from krrood_spatial_math.spatial_types import Point3Dimensional
 from py_trees.common import Status
 from typing_extensions import TYPE_CHECKING
 
@@ -36,7 +36,7 @@ class HumanVisualization:
     A person as the furniture filter draws them, in the camera frame.
     """
 
-    camera_position: Point3
+    camera_position: Point3Dimensional
     """
     Position of the person in the camera frame.
     """
@@ -120,8 +120,8 @@ class FilterHumansByObjectAnnotator(BaseAnnotator):
 
     def is_inside_box(
         self,
-        human_position: Point3,
-        furniture_position: Point3,
+        human_position: Point3Dimensional,
+        furniture_position: Point3Dimensional,
         box_size: list[float],
         direction: str | None = None,
         right: np.ndarray | None = None,
@@ -168,7 +168,7 @@ class FilterHumansByObjectAnnotator(BaseAnnotator):
             axis is (nearly) vertical.
         """
 
-        def to_world(point: Point3) -> np.ndarray:
+        def to_world(point: Point3Dimensional) -> np.ndarray:
             """
             :param point: The point in the camera frame.
             :return: The camera frame point in the world.
@@ -178,10 +178,10 @@ class FilterHumansByObjectAnnotator(BaseAnnotator):
             pose.rotation = [0.0, 0.0, 0.0, 1.0]
             return np.array(transform_pose_from_camera_to_world(cas, pose).translation)
 
-        origin = to_world(Point3(0.0, 0.0, 0.0))
-        right = to_world(Point3(1.0, 0.0, 0.0)) - origin  # camera image-right axis
+        origin = to_world(Point3Dimensional(0.0, 0.0, 0.0))
+        right = to_world(Point3Dimensional(1.0, 0.0, 0.0)) - origin  # camera image-right axis
         forward = (
-            to_world(Point3(0.0, 0.0, 1.0)) - origin
+            to_world(Point3Dimensional(0.0, 0.0, 1.0)) - origin
         )  # camera optical (forward) axis
 
         def project_ground(vector: np.ndarray) -> np.ndarray | None:
@@ -249,10 +249,10 @@ class FilterHumansByObjectAnnotator(BaseAnnotator):
             pose = PoseAnnotation()
             pose.translation = positions[0].translation
             pose.rotation = [0.0, 0.0, 0.0, 1.0]
-            furniture_camera_positions.append(Point3.from_iterable(pose.translation))
+            furniture_camera_positions.append(Point3Dimensional.from_iterable(pose.translation))
             furniture_clouds.append(self._get_cluster_cloud(furniture_hypothesis))
             furniture_world_positions.append(
-                Point3.from_iterable(
+                Point3Dimensional.from_iterable(
                     transform_pose_from_camera_to_world(cas, pose).translation
                 )
             )
@@ -276,10 +276,10 @@ class FilterHumansByObjectAnnotator(BaseAnnotator):
             pose = PoseAnnotation()
             pose.translation = positions[0].translation
             pose.rotation = [0.0, 0.0, 0.0, 1.0]
-            world_position = Point3.from_iterable(
+            world_position = Point3Dimensional.from_iterable(
                 transform_pose_from_camera_to_world(cas, pose).translation
             )
-            camera_position = Point3.from_iterable(pose.translation)
+            camera_position = Point3Dimensional.from_iterable(pose.translation)
 
             near_furniture = False
             for furniture_position in furniture_world_positions:
@@ -331,7 +331,7 @@ class FilterHumansByObjectAnnotator(BaseAnnotator):
 
     def _visualize(
         self,
-        furniture_camera_positions: list[Point3],
+        furniture_camera_positions: list[Point3Dimensional],
         furniture_clouds: list[o3d.geometry.PointCloud | None],
         human_visualizations: list[HumanVisualization],
         box_size: list[float],

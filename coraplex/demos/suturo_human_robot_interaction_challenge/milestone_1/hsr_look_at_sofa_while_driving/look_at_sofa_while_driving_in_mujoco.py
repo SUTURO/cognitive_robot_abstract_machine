@@ -20,7 +20,7 @@ from coraplex.robot_plans.actions.core.navigation import (
 from coraplex.sofa_demonstrations import SofaDemonstration
 from cramph.context import StatechartContext
 from cramph.statechart import Statechart
-from krrood_spatial_math.spatial_types import Pose
+from krrood_spatial_math.spatial_types import Pose3Dimensional
 from semantic_digital_twin.semantic_annotations.semantic_annotations import Sofa
 
 # %% the demonstration
@@ -49,7 +49,7 @@ class LookAtSofaWhileDrivingDemonstration(SofaDemonstration):
         while looking at it.
         """
         [sofa] = context.world.get_semantic_annotations_by_type(Sofa)
-        look_target = Pose.from_xyz_rpy(reference_frame=sofa.root)
+        look_target = Pose3Dimensional.from_xyz_rpy(reference_frame=sofa.root)
         return self.build_sequence(
             context=context,
             nodes=[

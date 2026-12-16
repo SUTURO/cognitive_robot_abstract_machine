@@ -13,8 +13,10 @@ from semantic_digital_twin.semantic_annotations.semantic_annotations import (
     Floor,
     Room,
 )
-from krrood_spatial_math.spatial_types import HomogeneousTransformationMatrix
-from krrood_spatial_math.spatial_types import Point3
+from krrood_spatial_math.spatial_types import (
+    HomogeneousTransformationMatrix3Dimensional,
+    Point3Dimensional,
+)
 from semantic_digital_twin.world import World
 from semantic_digital_twin.world_description.world_entity import Body
 
@@ -68,12 +70,12 @@ class TwoRoomWorld:
             name=f"{name}_floor",
             world=world,
             floor_polytope=[
-                Point3(0, 0, 0),
-                Point3(0, 3, 0),
-                Point3(width, 3, 0),
-                Point3(width, 0, 0),
+                Point3Dimensional(0, 0, 0),
+                Point3Dimensional(0, 3, 0),
+                Point3Dimensional(width, 3, 0),
+                Point3Dimensional(width, 0, 0),
             ],
-            world_root_T_self=HomogeneousTransformationMatrix.from_xyz_rpy(
+            world_root_T_self=HomogeneousTransformationMatrix3Dimensional.from_xyz_rpy(
                 x=minimum_x + width / 2.0, y=1.5
             ),
         )

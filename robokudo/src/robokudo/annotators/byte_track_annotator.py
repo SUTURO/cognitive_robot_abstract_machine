@@ -1,9 +1,14 @@
-"""Track detected objects across camera frames."""
-
-from __future__ import annotations
+"""
+Track detected object hypotheses across successive camera observations.
+"""
 
 # %% Imports
+from __future__ import annotations
+
 import copy
+import logging
+
+from dataclasses import dataclass, field
 
 import numpy as np
 import supervision as sv
@@ -20,7 +25,10 @@ from robokudo.types.scene import ObjectHypothesis
 if TYPE_CHECKING:
     import numpy.typing as npt
 
+logger = logging.getLogger(__name__)
 
+
+@dataclass(kw_only=True, eq=False)
 class ByteTrackAnnotator(BaseAnnotator):
     """
     A ByteTrack annotator that tracks detected objects across pipeline ticks.
@@ -32,49 +40,64 @@ class ByteTrackAnnotator(BaseAnnotator):
     * ObjectHypothesis ROI + Mask + Classification annotation
     """
 
-    def __init__(self, name: str = "ByteTrackAnnotator") -> None:
-        super().__init__(name)
+    tracker: ByteTrackTracker = field(init=False, repr=False)
+    """
+    Main ByteTrack instance for object instance tracking.
+    """
+
+    last_timestamp_nanoseconds: int = field(default=0, init=False, repr=False)
+    """
+    Acquisition time of the previous observation, used to detect backward time jumps.
+    """
+
+    label_annotator: sv.RichLabelAnnotator = field(init=False, repr=False)
+    """
+    A special label annotator, that cannot simply be used like the annotators in
+    `self.visualization_annotators`.
+    """
+
+    visualization_annotators: list[
+        sv.BoxAnnotator | sv.MaskAnnotator | sv.TraceAnnotator
+    ] = field(init=False, repr=False)
+    """
+    A list of simple supervision annotators to use for visualization.
+
+    They will be applied in order.
+    """
+
+    def __post_init__(self) -> None:
+        """
+        Initialize annotator resources after
+        :meth:`robokudo.annotators.core.BaseAnnotator.__post_init__`.
+        """
+        super().__post_init__()
 
         self.tracker: ByteTrackTracker = ByteTrackTracker()
-        """
-        Main ByteTrack instance for object instance tracking.
-        """
-
-        self.last_ts: float = 0.0
-        """
-        Timestamp of the last data received, used for tracker reset detection.
-        """
 
         self.label_annotator = sv.RichLabelAnnotator(color_lookup=sv.ColorLookup.TRACK)
-        """
-        A special label annotator, that cannot simply be used like the annotators in `self.vis_annotators`.
-        """
 
-        self.vis_annotators = [
+        self.visualization_annotators = [
             sv.BoxAnnotator(color_lookup=sv.ColorLookup.TRACK),
             sv.MaskAnnotator(color_lookup=sv.ColorLookup.INDEX),
             sv.TraceAnnotator(color_lookup=sv.ColorLookup.TRACK),
         ]
-        """
-        A list of simple supervision annotators to use for visualization. They will be applied in order.
-        """
 
     def update(self) -> Status:
         cas = self.get_cas()
         observation = cas.require_camera_observation()
 
-        data_ts = observation.timestamp_nanoseconds
-        if data_ts < self.last_ts:
+        timestamp_nanoseconds = observation.timestamp_nanoseconds
+        if timestamp_nanoseconds < self.last_timestamp_nanoseconds:
             # This is expected when looping data
-            self.rk_logger.debug("Time moved backward, resetting tracker.")
+            logger.debug("Time moved backward, resetting tracker.")
             self.tracker.reset()
-        self.last_ts = data_ts
+        self.last_timestamp_nanoseconds = timestamp_nanoseconds
 
         object_hypotheses: list[ObjectHypothesis] = cas.filter_annotations_by_type(
-            ObjectHypothesis
+            type_to_include=ObjectHypothesis
         )
         if len(object_hypotheses) == 0:
-            self.rk_logger.debug(
+            logger.debug(
                 f"{len(object_hypotheses)} object hypothesis found, nothing to do."
             )
             return Status.SUCCESS
@@ -86,8 +109,8 @@ class ByteTrackAnnotator(BaseAnnotator):
             ]
         )
         if len(rois_xyxy) == 0:
-            self.rk_logger.debug(
-                f"No ROI found in {len(object_hypotheses)} object hypothesis."
+            logger.debug(
+                f"No region of interest found in {len(object_hypotheses)} object hypothesis."
             )
             return Status.FAILURE
 
@@ -105,14 +128,12 @@ class ByteTrackAnnotator(BaseAnnotator):
             ]
             detections["mask"] = np.array(restored_masks).astype(bool)
 
-            self.rk_logger.debug(
-                f"Using {len(restored_masks)} masks for object tracking."
-            )
+            logger.debug(f"Using {len(restored_masks)} masks for object tracking.")
 
         classifications: list[Classification] = []
         for object_hypothesis in object_hypotheses:
             classification = cas.filter_by_type(
-                Classification, object_hypothesis.annotations
+                type_to_include=Classification, input_list=object_hypothesis.annotations
             )
             if len(classification) == 0:
                 break
@@ -131,32 +152,33 @@ class ByteTrackAnnotator(BaseAnnotator):
                 detections["confidence"][i] = cls.confidence
                 detections["data"][CLASS_NAME_DATA_FIELD] = cls.classname
 
-            self.rk_logger.debug(
-                f"Using {len(object_hypotheses)} class ids for object tracking."
+            logger.debug(
+                f"Using {len(object_hypotheses)} class identifiers for object tracking."
             )
 
         detections = sv.Detections(**detections)
         tracked_detections = self.tracker.update(detections)
 
-        self.visualize(tracked_detections)
+        self.visualize(tracked_detections=tracked_detections)
 
         return Status.SUCCESS
 
-    def visualize(self, tracked_detections: sv.Detections) -> None:
+    def visualize(self, *, tracked_detections: sv.Detections) -> None:
         """
-        Visualize the tracked detections and set the resulting image in the annotator output struct.
+        Visualize the tracked detections and set the resulting image in the annotator
+        output struct.
 
         :param tracked_detections: The tracked detections to visualize.
         """
         vis_image: npt.NDArray[np.uint8] = copy.deepcopy(
-            self.get_cas().get(CASViews.COLOR_IMAGE)
+            self.get_cas().get(view_name=CASViews.COLOR_IMAGE)
         )
 
         if (
             tracked_detections.tracker_id is not None
             and len(tracked_detections.tracker_id) > 0
         ):
-            for annotator in self.vis_annotators:
+            for annotator in self.visualization_annotators:
                 vis_image = annotator.annotate(vis_image, tracked_detections)
 
             labels = []
@@ -173,4 +195,4 @@ class ByteTrackAnnotator(BaseAnnotator):
                 scene=vis_image, detections=tracked_detections, labels=labels
             )
 
-        self.get_annotator_output_struct().set_image(vis_image)
+        self.get_annotator_output_struct().set_image(img=vis_image)

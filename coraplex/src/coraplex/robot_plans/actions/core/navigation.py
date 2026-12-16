@@ -54,13 +54,16 @@ from semantic_digital_twin.semantic_annotations.semantic_annotations import (
 )
 from krrood.symbolic_math.symbolic_math import Scalar
 from krrood_spatial_math.spatial_types import (
-    HomogeneousTransformationMatrix,
-    Point2,
-    Point3,
-    Pose,
-    Pose2D,
-    Vector3,
+    HomogeneousTransformationMatrix3Dimensional,
+    Point3Dimensional,
+    Pose3Dimensional,
+    Vector3Dimensional,
 )
+from krrood_spatial_math.spatial_types_2_dimensional import (
+    Point2Dimensional,
+    Pose2Dimensional,
+)
+from krrood_spatial_math.spatial_types_2_dimensional import Pose2Dimensional
 from semantic_digital_twin.world_description.geometry import VolumetricBoundingBox
 from semantic_digital_twin.world_description.kinematic_chain import KinematicChain
 from semantic_digital_twin.world_description.world_entity import (
@@ -131,7 +134,7 @@ class LookAtAction(ParallelAction, HasLookTargetParameter, HasCameraParameter):
         camera = self.pointed_camera(robot=self.robot)
         target_frame = self.look_target.reference_frame or self.world.root
         world_T_target_frame = self.world.compose_forward_kinematics_expression(
-            self.world.root, target_frame
+            root=self.world.root, tip=target_frame
         )
         world_T_target_frame.reference_frame = self.world.root
         world_T_target_frame.child_frame = target_frame
@@ -192,7 +195,7 @@ class GetReadyToDriveAction(ParallelAction, HasCameraParameter):
         )
         look_position = robot_T_base[:3, 3] + forward * self.look_distance
         look_ahead = LookAtAction(
-            look_target=Pose.from_xyz_rpy(
+            look_target=Pose3Dimensional.from_xyz_rpy(
                 x=float(look_position[0]),
                 y=float(look_position[1]),
                 z=float(camera_height),
@@ -220,7 +223,7 @@ class FaceAtAction(ParallelAction, HasLookTargetParameter):
                     root=self.world.root, tip=self.robot.root
                 ),
                 goal_point=self._target_at_base_height(),
-                pointing_axis=Vector3(
+                pointing_axis=Vector3Dimensional(
                     *self.robot.mobile_base.forward_axis.to_np()[:3],
                     reference_frame=self.robot.root,
                 ),
@@ -229,16 +232,18 @@ class FaceAtAction(ParallelAction, HasLookTargetParameter):
                 kinematic_chain=KinematicChain(
                     root=self.world.root, tip=self.robot.root
                 ),
-                goal_point=Point3(reference_frame=self.robot.root),
+                goal_point=Point3Dimensional(reference_frame=self.robot.root),
             ),
         ]
 
-    def _target_at_base_height(self) -> Point3:
+    def _target_at_base_height(self) -> Point3Dimensional:
         """
         :return: :attr:`look_target` moved vertically to the height of the base, which can
             only turn about the vertical and so can only point level.
         """
-        root_P_target = self.world.transform(self.look_target, self.world.root).position
+        root_P_target = self.world.transform(
+            spatial_object=self.look_target, target_frame=self.world.root
+        ).position
         root_P_target.z = self.robot.root.global_pose.z
         return root_P_target
 
@@ -254,7 +259,7 @@ class PathPlanningNavigateAction(
     .. note:: Obstacles added during navigation are not avoided.
     """
 
-    start: Pose2D | None = None
+    start: Pose2Dimensional | None = None
     """
     Where the robot's base stands when this drive begins, such as the target of the
     drive before it, or None for where it stands when the action is expanded.
@@ -272,6 +277,17 @@ class PathPlanningNavigateAction(
     still stand on it, and how far apart the tops of two floors of one storey may lie.
     """
 
+    obstacle_clearance: float = 0.0
+    """
+    How much further than its radius the base keeps away from obstacles, in m.
+    """
+
+    floor_top_tolerance: float = 0.01
+    """
+    How far below the top of a floor the robot's base may lie, in m, and still stand on
+    it, as a simulated base that has settled into its floor does.
+    """
+
     def create_steps(self) -> list[StatechartNode]:
         return [
             self.base_goal_type.moving_base_of(
@@ -281,12 +297,12 @@ class PathPlanningNavigateAction(
         ]
 
     @property
-    def _start_position(self) -> Point2:
+    def _start_position(self) -> Point2Dimensional:
         """
         :return: Where on the floor the robot begins to drive, see :attr:`start`.
         """
         if self.start is None:
-            return Point2.from_pose(self.robot.root.global_pose)
+            return Point2Dimensional.from_pose(self.robot.root.global_pose)
         return self.world.transform(self.start.position, self.world.root)
 
     @property
@@ -306,16 +322,18 @@ class PathPlanningNavigateAction(
             if self._stands_on(floor=floor)
         ]
         if not floors_below:
-            raise NoFloorBelowRobot(self.robot)
-        return max(floors_below, key=lambda floor: self._extent_of(floor).max_z)
+            raise NoFloorBelowRobot(robot=self.robot)
+        return max(floors_below, key=lambda floor: self._extent_of(floor=floor).max_z)
 
-    def _extent_of(self, floor: Floor) -> VolumetricBoundingBox:
+    def _extent_of(self, *, floor: Floor) -> VolumetricBoundingBox:
         """
         :param floor: The floor to measure.
         :return: The floor's bounding box in the world's root frame.
         """
-        return floor.as_bounding_box_collection_at_origin(
-            HomogeneousTransformationMatrix(reference_frame=self.world.root)
+        return floor.bounding_box_collection_at_origin(
+            origin=HomogeneousTransformationMatrix3Dimensional(
+                reference_frame=self.world.root
+            )
         ).bounding_box()
 
     def _stands_on(self, *, floor: Floor) -> bool:
@@ -330,7 +348,7 @@ class PathPlanningNavigateAction(
             float(self.robot.root.global_pose.z) + self.floor_top_tolerance
         )
 
-    def _footprint_contains(self, *, floor: Floor, position: Point2) -> bool:
+    def _footprint_contains(self, *, floor: Floor, position: Point2Dimensional) -> bool:
         """
         :param floor: The floor to test.
         :param position: The position to test, in the world's root frame.
@@ -355,13 +373,12 @@ class PathPlanningNavigateAction(
             if abs(self._extent_of(other).max_z - floor_top) <= self.floor_top_tolerance
         ]
 
-    def _path(self) -> list[Pose2D]:
+    def _path(self) -> list[Pose2Dimensional]:
         """
         The poses the robot drives to, one per leg of the path.
 
-        Each pose faces the waypoint after it, so the leg leaving a waypoint no longer
-        has to begin by turning. The waypoint the robot already stands on is left out,
-        and the last pose is the requested target.
+        Each pose faces the waypoint after it, so no leg begins by turning. The first
+        waypoint is left out, and the last pose is the requested target.
 
         .. note::
             The orientation aims the base's x-axis, which is the axis a drive travels
@@ -379,7 +396,7 @@ class PathPlanningNavigateAction(
                 next_waypoint, waypoint.reference_frame
             )
             poses.append(
-                Pose2D(
+                Pose2Dimensional(
                     waypoint,
                     yaw=np.arctan2(
                         float(next_position.y - waypoint.y),
@@ -389,7 +406,7 @@ class PathPlanningNavigateAction(
             )
         return poses + [self.planar_goal_pose]
 
-    def _waypoints(self) -> list[Point2]:
+    def _waypoints(self) -> list[Point2Dimensional]:
         """
         The points the robot travels through to get from :attr:`start` to the target.
 
@@ -466,14 +483,16 @@ class ElevatorNavigation(ReattachesBranches, SequentialAction):
         return [
             NavigateAction(planar_goal_pose=self._pose_infront_of_elevator),
             PausedUntilTrue(
-                monitor=self._elevator_open_at_floor(self._current_floor),
+                monitor=self._elevator_open_at_floor(target_floor=self._current_floor),
                 monitored_node=NavigateAction(
-                    planar_goal_pose=Pose2D(reference_frame=self.elevator.root)
+                    planar_goal_pose=Pose2Dimensional(
+                        reference_frame=self.elevator.root
+                    )
                 ),
             ),
             *self.reattach(branch_root=self.robot.root, new_parent=self.elevator.root),
             PausedUntilTrue(
-                monitor=self._elevator_open_at_floor(self.target_floor),
+                monitor=self._elevator_open_at_floor(target_floor=self.target_floor),
                 monitored_node=NavigateAction(
                     planar_goal_pose=self._pose_infront_of_elevator
                 ),
@@ -492,35 +511,41 @@ class ElevatorNavigation(ReattachesBranches, SequentialAction):
         """
         current_floor = [
             floor
-            for floor in self.world.get_semantic_annotations_by_type(Level)
+            for floor in self.world.get_semantic_annotations_by_type(
+                semantic_annotation_type=Level
+            )
             if InsideOf(body=self.robot.bodies_with_collision[0], other=floor.root)()
             > 0.9
         ]
         if len(current_floor) == 0:
-            raise NotOnASingleLevelException("Robot is not on any recognized floor.")
+            raise NotOnASingleLevelException(
+                message="Robot is not on any recognized floor."
+            )
         if len(current_floor) > 1:
-            raise NotOnASingleLevelException("Robot is on multiple floors at once.")
+            raise NotOnASingleLevelException(
+                message="Robot is on multiple floors at once."
+            )
         return current_floor[0]
 
     @property
-    def _pose_infront_of_elevator(self) -> Pose2D:
+    def _pose_infront_of_elevator(self) -> Pose2Dimensional:
         """
         Where the robot stands in front of the cabin's opening.
         """
-        return Pose2D.from_xy_yaw(
+        return Pose2Dimensional.from_xy_yaw(
             x=self.elevator.hole_direction[0]
             * (self.elevator.scale.x / 2 + self.exit_clearance),
             reference_frame=self.elevator.root,
         )
 
-    def _elevator_open_at_floor(self, target_floor: Level) -> Parallel:
+    def _elevator_open_at_floor(self, *, target_floor: Level) -> Parallel:
         """
         Observes True once the cabin serves :attr:`target_floor` with its doors open.
         """
         nodes = []
         for door in self.elevator.doors:
             if door.movable_joint is None:
-                raise MissingMovableJointError(door)
+                raise MissingMovableJointError(semantic_annotation=door)
             nodes.append(
                 JointPositionReached(
                     connection=door.movable_joint,
@@ -530,11 +555,11 @@ class ElevatorNavigation(ReattachesBranches, SequentialAction):
                 )
             )
         if self.elevator.movable_joint is None:
-            raise MissingMovableJointError(self.elevator)
+            raise MissingMovableJointError(semantic_annotation=self.elevator)
         nodes.append(
             JointPositionReached(
                 connection=self.elevator.movable_joint,
-                position=self.elevator.drive_position_for_floor(target_floor),
+                position=self.elevator.drive_position_for_floor(floor=target_floor),
                 threshold=self.arrival_threshold,
                 name="ElevatorAtTargetFloor",
             )
@@ -597,7 +622,7 @@ class LocalizeAction(DrivesBase, SequentialAction):
         return [
             self.base_goal_type.moving_base_of(
                 robot=self.robot,
-                goal_pose=Pose.from_xyz_rpy(yaw=turn, reference_frame=self.robot.root),
+                goal_pose=Pose3Dimensional.from_xyz_rpy(yaw=turn, reference_frame=self.robot.root),
                 threshold=self.threshold,
             )
             for turn in self.turns

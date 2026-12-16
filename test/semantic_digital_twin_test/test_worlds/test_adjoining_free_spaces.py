@@ -8,7 +8,10 @@ from dataclasses import dataclass
 
 import pytest
 
-from krrood_spatial_math.spatial_types import HomogeneousTransformationMatrix, Point2
+from krrood_spatial_math.spatial_types import (
+    HomogeneousTransformationMatrix3Dimensional,
+)
+from krrood_spatial_math.spatial_types_2_dimensional import Point2Dimensional
 from semantic_digital_twin.datastructures.prefixed_name import PrefixedName
 from semantic_digital_twin.predefined_maps.kitchen_environment import (
     KitchenEnvironment,
@@ -82,7 +85,7 @@ def two_rooms() -> TwoRooms:
     world = World()
     with world.modify_world():
         world.add_kinematic_structure_entity(Body(name=PrefixedName("map")))
-    origin = HomogeneousTransformationMatrix(reference_frame=world.root)
+    origin = HomogeneousTransformationMatrix3Dimensional(reference_frame=world.root)
     return TwoRooms(
         world=world,
         left_room=_free_space(
@@ -115,8 +118,8 @@ def test_a_path_into_the_next_room_leads_through_the_doorway(
         world=two_rooms.world,
         free_spaces=[two_rooms.left_room, two_rooms.right_room],
     )
-    start = Point2(0.5, 0.25, reference_frame=two_rooms.world.root)
-    goal = Point2(3.5, 0.25, reference_frame=two_rooms.world.root)
+    start = Point2Dimensional(0.5, 0.25, reference_frame=two_rooms.world.root)
+    goal = Point2Dimensional(3.5, 0.25, reference_frame=two_rooms.world.root)
 
     path = joined.path_from_to(
         start=PlaceInFreeSpace(free_space=two_rooms.left_room, position=start),
@@ -144,7 +147,7 @@ def test_there_is_no_path_between_rooms_whose_free_spaces_do_not_touch(
     """
     Rooms whose free spaces leave a gap between them have no path from one to the other.
     """
-    origin = HomogeneousTransformationMatrix(reference_frame=two_rooms.world.root)
+    origin = HomogeneousTransformationMatrix3Dimensional(reference_frame=two_rooms.world.root)
     walled_off_room = _free_space(
         world=two_rooms.world,
         area=PlanarBoundingBox(2, 0, 4, 2, origin),
@@ -157,11 +160,11 @@ def test_there_is_no_path_between_rooms_whose_free_spaces_do_not_touch(
     path = joined.path_from_to(
         start=PlaceInFreeSpace(
             free_space=two_rooms.left_room,
-            position=Point2(0.5, 0.25, reference_frame=two_rooms.world.root),
+            position=Point2Dimensional(0.5, 0.25, reference_frame=two_rooms.world.root),
         ),
         goal=PlaceInFreeSpace(
             free_space=walled_off_room,
-            position=Point2(3.5, 0.25, reference_frame=two_rooms.world.root),
+            position=Point2Dimensional(3.5, 0.25, reference_frame=two_rooms.world.root),
         ),
     )
 
@@ -177,8 +180,8 @@ def test_a_path_within_one_room_is_that_rooms_own_path(two_rooms: TwoRooms) -> N
         world=two_rooms.world,
         free_spaces=[two_rooms.left_room, two_rooms.right_room],
     )
-    start = Point2(0.5, 0.25, reference_frame=two_rooms.world.root)
-    goal = Point2(1.95, 1.25, reference_frame=two_rooms.world.root)
+    start = Point2Dimensional(0.5, 0.25, reference_frame=two_rooms.world.root)
+    goal = Point2Dimensional(1.95, 1.25, reference_frame=two_rooms.world.root)
 
     path = joined.path_from_to(
         start=PlaceInFreeSpace(free_space=two_rooms.left_room, position=start),
@@ -214,11 +217,11 @@ def test_a_path_from_the_kitchen_into_the_bathroom_leads_through_the_living_room
     path = joined.path_from_to(
         start=PlaceInFreeSpace(
             free_space=free_spaces[0],
-            position=Point2(0, 0, reference_frame=world.root),
+            position=Point2Dimensional(0, 0, reference_frame=world.root),
         ),
         goal=PlaceInFreeSpace(
             free_space=free_spaces[2],
-            position=Point2(
+            position=Point2Dimensional(
                 float(bathroom_position.x),
                 float(bathroom_position.y),
                 reference_frame=world.root,

@@ -34,7 +34,10 @@ from robokudo.types.annotation import (
     PositionAnnotation,
 )
 from robokudo.types.human import ActivityAnnotation
-from krrood_spatial_math.spatial_types import HomogeneousTransformationMatrix, Point3
+from krrood_spatial_math.spatial_types import (
+    HomogeneousTransformationMatrix3Dimensional,
+    Point3Dimensional,
+)
 from typing_extensions import TYPE_CHECKING
 
 from ._data_files import GpsrFileName
@@ -46,7 +49,7 @@ if TYPE_CHECKING:
 # %% coordinates
 
 
-def coordinates_of(position: Point3) -> list[float]:
+def coordinates_of(position: Point3Dimensional) -> list[float]:
     """
     :param position: The position to read.
     :return: The x, y and z values of the position.
@@ -217,7 +220,7 @@ def test_entry_reports_its_state_by_field() -> None:
     The dictionary of an entry holds its fields, with plain numbers for coordinates.
     """
     person = BeliefEntry(1, EntityType.PERSON, "human")
-    person.position = Point3.from_iterable([1.0, 2.0, 3.0])
+    person.position = Point3Dimensional.from_iterable([1.0, 2.0, 3.0])
     person.activities = ["waving"]
 
     reported = person.to_dict()
@@ -562,7 +565,7 @@ def test_position_is_taken_from_the_camera_into_the_world(
     Position is taken from the camera into the world.
     """
     scene = GpsrScene(
-        world_T_camera=HomogeneousTransformationMatrix.from_xyz_rpy(x=3.0, y=1.0)
+        world_T_camera=HomogeneousTransformationMatrix3Dimensional.from_xyz_rpy(x=3.0, y=1.0)
     )
     annotator = BeliefStateAnnotator(debug_json_path=str(debug_file))
     scene.place_in_pipeline(annotator)

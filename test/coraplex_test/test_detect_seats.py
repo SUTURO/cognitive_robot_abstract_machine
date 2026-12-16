@@ -7,7 +7,10 @@ from __future__ import annotations
 import pytest
 
 from coraplex.robot_plans.actions.core.misc import DetectSeatsAction
-from krrood_spatial_math.spatial_types import HomogeneousTransformationMatrix, Pose
+from krrood_spatial_math.spatial_types import (
+    HomogeneousTransformationMatrix3Dimensional,
+    Pose3Dimensional,
+)
 from semantic_digital_twin.predefined_maps.kitchen_environment import (
     KitchenEnvironment,
 )
@@ -37,11 +40,11 @@ def hsr_facing_the_sofa() -> tuple[World, HSRB]:
     [sofa] = world.get_semantic_annotations_by_type(Sofa)
     world_T_robot = (
         sofa.root.global_transform
-        @ HomogeneousTransformationMatrix.from_xyz_rpy(x=-2.0)
+        @ HomogeneousTransformationMatrix3Dimensional.from_xyz_rpy(x=-2.0)
     ).pose
     return world, RobotSpecification(
         semantic_annotation_type=HSRB,
-        odometry_T_robot_start=HomogeneousTransformationMatrix.from_xyz_rpy(
+        odometry_T_robot_start=HomogeneousTransformationMatrix3Dimensional.from_xyz_rpy(
             x=world_T_robot.x, y=world_T_robot.y, yaw=world_T_robot.yaw
         ),
     ).spawn(world)
@@ -64,7 +67,7 @@ def test_only_the_seat_a_person_is_seen_on_is_taken(hsr_facing_the_sofa):
     ).spawn(world, parent=SofaSeat.LEFT.region_in(world))
     plan = DetectSeatsAction(
         look_targets=[
-            Pose.from_xyz_rpy(reference_frame=seat.region_in(world))
+            Pose3Dimensional.from_xyz_rpy(reference_frame=seat.region_in(world))
             for seat in SofaSeat
         ]
     )

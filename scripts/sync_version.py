@@ -1,6 +1,7 @@
-"""Synchronize the root VERSION file into every package of the workspace: the root and
-the members of its ``[tool.uv.workspace]``. Dependencies between them require at least
-that version, and exactly it between packages released together.
+"""
+Synchronize the root VERSION file into every package of the workspace: the root and the
+members of its ``[tool.uv.workspace]``. Dependencies between them require at least that
+version, and exactly it between packages released together.
 
 ``--check`` writes nothing and exits non-zero when a file would change.
 """
@@ -9,7 +10,6 @@ from __future__ import annotations
 
 import argparse
 import re
-import tomllib
 from dataclasses import dataclass
 from enum import StrEnum
 from pathlib import Path
@@ -17,148 +17,117 @@ from pathlib import Path
 from packaging.requirements import Requirement
 from packaging.utils import canonicalize_name
 
+from krrood.development_tools.pyproject import Pyproject, PyprojectKey
+
 
 # %% names the script reads
 class RepositoryFile(StrEnum):
-    """The files this script reads, by name."""
+    """
+    The files this script reads, by name.
+    """
 
     VERSION = "VERSION"
-    """The repository's one version, at its root."""
+    """
+    The repository's one version, at its root.
+    """
+
+
+class MetadataFile(StrEnum):
+    """
+    The files at the root of a package's directory whose change makes uv rebuild the
+    package's metadata unless the package declares other cache keys.
+    """
 
     PYPROJECT = "pyproject.toml"
-    """A package's metadata, at the root of the package's directory."""
+    """
+    A package's metadata.
+    """
 
+    SETUP_SCRIPT = "setup.py"
+    """
+    A setuptools package's build script.
+    """
 
-class PyprojectKey(StrEnum):
-    """The keys of a ``pyproject.toml`` the script reads."""
-
-    PROJECT = "project"
-    NAME = "name"
-    DEPENDENCIES = "dependencies"
-    TOOL = "tool"
-    UV = "uv"
-    WORKSPACE = "workspace"
-    MEMBERS = "members"
-    SETUPTOOLS = "setuptools"
-    DYNAMIC = "dynamic"
-    VERSION = "version"
-    ATTRIBUTE = "attr"
-    PACKAGE_DIRECTORY = "package-dir"
-    PACKAGES = "packages"
-    FIND = "find"
-    WHERE = "where"
-    ROOT_PACKAGE = ""
-    """The ``package-dir`` entry every package not mapped by name falls
-    under."""
+    SETUP_CONFIGURATION = "setup.cfg"
+    """
+    A setuptools package's declarative configuration.
+    """
 
 
 class CommandFlag(StrEnum):
-    """The command-line flags of this script."""
+    """
+    The command-line flags of this script.
+    """
 
     CHECK = "--check"
 
 
 class VersionOperator(StrEnum):
-    """How a dependency on another package of the workspace is bounded."""
-
-    AT_LEAST = ">="
-    """A package released on its own accepts any later release of the other."""
-
-    EXACTLY = "=="
-    """Packages released together install only with each other's release."""
-
-
-# %% the pyproject.toml model
-@dataclass(frozen=True, kw_only=True)
-class Pyproject:
-    """The parts of a ``pyproject.toml`` this script reads.
-
-    Only :meth:`from_text` knows where in the file they are.
+    """
+    How a dependency on another package of the workspace is bounded.
     """
 
-    distribution_name: str
-    """The ``[project]`` name as an installer compares names."""
+    AT_LEAST = ">="
+    """
+    A package released on its own accepts any later release of the other.
+    """
 
-    declared_version: str | None
-    """The version the ``[project]`` table states; ``None`` when it states none."""
+    EXACTLY = "=="
+    """
+    Packages released together install only with each other's release.
+    """
 
-    dependencies: list[str]
-    """The ``[project]`` dependencies as written."""
 
-    version_attribute: str
-    """The dotted path of the attribute setuptools reads the version from;
-    empty when it reads it from elsewhere."""
+class DependencyDeclaration(StrEnum):
+    """
+    The kinds of dependency a ``pyproject.toml`` declares, each by the pattern that
+    finds the part of the file declaring them.
+    """
 
-    named_package_directories: dict[str, str]
-    """The directory setuptools finds each package in, where ``package-dir``
-    names the package."""
+    REQUIRED = rf"^{PyprojectKey.DEPENDENCIES}\s*=\s*\[.*?^\]"
+    """
+    The ``[project]`` ``dependencies`` array, closed on a line of its own.
+    """
 
-    default_package_directory: str | None
-    """The directory setuptools finds every package not named in
-    :attr:`named_package_directories` in; ``None`` without one."""
+    OPTIONAL = (
+        rf"^\[{PyprojectKey.PROJECT}\.{PyprojectKey.OPTIONAL_DEPENDENCIES}\][^\n]*\n"
+        r".*?(?=^\[|\Z)"
+    )
+    """
+    The ``[project.optional-dependencies]`` table, up to the next table.
+    """
 
-    find_search_directories: list[str] | None
-    """The directories setuptools searches for packages; ``None`` when it does
-    not search."""
-
-    workspace_members: list[str]
-    """The ``[tool.uv.workspace]`` members; empty without a workspace."""
-
-    @classmethod
-    def from_text(cls, *, text: str) -> Pyproject:
+    def declared_specifiers(self, *, pyproject: Pyproject) -> list[str]:
         """
-        :param text: The content of a ``pyproject.toml``.
-        :return: What this script reads of it.
+        :param pyproject: What this script reads of a ``pyproject.toml``.
+        :return: The dependencies of this kind it declares, as written.
         """
-        document = tomllib.loads(text)
-        project = document[PyprojectKey.PROJECT]
-        tool = document.get(PyprojectKey.TOOL, {})
-        setuptools = tool.get(PyprojectKey.SETUPTOOLS, {})
-        package_directories = dict(setuptools.get(PyprojectKey.PACKAGE_DIRECTORY, {}))
-        default_package_directory = package_directories.pop(
-            PyprojectKey.ROOT_PACKAGE, None
-        )
-        packages = setuptools.get(PyprojectKey.PACKAGES, [])
-        search = (
-            packages.get(PyprojectKey.FIND, {}).get(PyprojectKey.WHERE, ["."])
-            if isinstance(packages, dict)
-            else None
-        )
-        return cls(
-            distribution_name=canonicalize_name(project[PyprojectKey.NAME]),
-            declared_version=project.get(PyprojectKey.VERSION),
-            dependencies=project.get(PyprojectKey.DEPENDENCIES, []),
-            version_attribute=setuptools.get(PyprojectKey.DYNAMIC, {})
-            .get(PyprojectKey.VERSION, {})
-            .get(PyprojectKey.ATTRIBUTE, ""),
-            named_package_directories=package_directories,
-            default_package_directory=default_package_directory,
-            find_search_directories=search,
-            workspace_members=tool.get(PyprojectKey.UV, {})
-            .get(PyprojectKey.WORKSPACE, {})
-            .get(PyprojectKey.MEMBERS, []),
-        )
-
-    @classmethod
-    def from_directory(cls, *, directory: Path) -> Pyproject:
-        """
-        :param directory: A directory holding a ``pyproject.toml``.
-        :return: What this script reads of that file.
-        """
-        return cls.from_text(text=(directory / RepositoryFile.PYPROJECT).read_text())
+        if self is DependencyDeclaration.REQUIRED:
+            return pyproject.dependencies
+        return [
+            specifier
+            for specifiers in pyproject.optional_dependencies.values()
+            for specifier in specifiers
+        ]
 
 
 # %% a package
 @dataclass(frozen=True, kw_only=True)
 class VersionedPackage:
-    """A package whose version setuptools reads from a module of the package's
-    own, or one that declares the version of the packages its directory holds."""
+    """
+    A package whose version setuptools reads from a module of the package's own, or one
+    that declares the version of the packages its directory holds.
+    """
 
     directory: Path
-    """The directory the package's ``pyproject.toml`` is in."""
+    """
+    The directory the package's ``pyproject.toml`` is in.
+    """
 
     pyproject: Pyproject
-    """What this script reads of that file."""
+    """
+    What this script reads of that file.
+    """
 
     @classmethod
     def from_directory(
@@ -233,7 +202,16 @@ class VersionedPackage:
         """
         :return: The package's ``pyproject.toml``.
         """
-        return self.directory / RepositoryFile.PYPROJECT
+        return self.directory / MetadataFile.PYPROJECT
+
+    @property
+    def cache_keys(self) -> list[str]:
+        """
+        :return: The files, relative to the package's directory, whose change makes uv
+            rebuild the package's metadata: those of :class:`MetadataFile` and the
+            version module, so uv sees a new version.
+        """
+        return [*MetadataFile, self.version_file.relative_to(self.directory).as_posix()]
 
     def version_module_text(self, *, version: str) -> str:
         """
@@ -251,33 +229,62 @@ class VersionedPackage:
         :param released_together: The names of the siblings released together with this
             package.
         :param version: The version every sibling is released at.
-        :return: The content of the package's ``pyproject.toml`` with every ``[project]``
-            dependency on a sibling bounded to ``==version`` if it is released together
+        :return: The content of the package's ``pyproject.toml`` with every required and
+            optional dependency on a sibling bounded to ``==version`` if it is released together
             with this package and to ``>=version`` otherwise, and the declared version, if
             any, set to ``version``. A bound already there is replaced; extras and markers
-            stay, and so does everything else in the file.
+            stay, and so does everything else in the file. A package with a version
+            module declares :attr:`cache_keys`.
         """
         text = self.pyproject_file.read_text()
+        if self.has_version_module:
+            text = self.declare_cache_keys(text=text)
         if self.pyproject.declared_version is not None:
             text = self.replace_declared_version(text=text, version=version)
-        for specifier in self.pyproject.dependencies:
-            requirement = Requirement(specifier)
-            name = canonicalize_name(requirement.name)
-            if name not in siblings or name == self.distribution_name:
-                continue
-            operator = (
-                VersionOperator.EXACTLY
-                if name in released_together
-                else VersionOperator.AT_LEAST
-            )
-            text = self.replace_dependency(
-                text=text,
-                old=specifier,
-                new=self.bounded(
-                    specifier=specifier, operator=operator, version=version
-                ),
-            )
+        for declaration in DependencyDeclaration:
+            for specifier in declaration.declared_specifiers(pyproject=self.pyproject):
+                name = canonicalize_name(Requirement(specifier).name)
+                if name not in siblings or name == self.distribution_name:
+                    continue
+                operator = (
+                    VersionOperator.EXACTLY
+                    if name in released_together
+                    else VersionOperator.AT_LEAST
+                )
+                text = self.replace_dependency(
+                    text=text,
+                    declaration=declaration,
+                    old=specifier,
+                    new=self.bounded(
+                        specifier=specifier, operator=operator, version=version
+                    ),
+                )
         return text
+
+    def declare_cache_keys(self, *, text: str) -> str:
+        """
+        :param text: The content of the package's ``pyproject.toml``.
+        :return: ``text`` whose ``[tool.uv]`` table declares :attr:`cache_keys` instead
+            of any cache keys declared before; the table is added if it is missing.
+        """
+        entries = "".join(f'    {{ file = "{key}" }},\n' for key in self.cache_keys)
+        declaration = f"{PyprojectKey.CACHE_KEYS} = [\n{entries}]"
+        declared = re.compile(
+            rf"^{PyprojectKey.CACHE_KEYS}\s*=\s*\[[^\]]*\]", re.MULTILINE
+        )
+        if declared.search(text):
+            return declared.sub(lambda _: declaration, text, count=1)
+        table = f"[{PyprojectKey.TOOL}.{PyprojectKey.UV}]"
+        header = re.search(rf"^{re.escape(table)}[^\n]*\n", text, re.MULTILINE)
+        if header is not None:
+            return f"{text[: header.end()]}{declaration}\n{text[header.end() :]}"
+        subtable = re.search(rf"^{re.escape(table[:-1])}\.", text, re.MULTILINE)
+        if subtable is not None:
+            return (
+                f"{text[: subtable.start()]}{table}\n{declaration}\n\n"
+                f"{text[subtable.start() :]}"
+            )
+        return f"{text.rstrip()}\n\n{table}\n{declaration}\n"
 
     @staticmethod
     def replace_declared_version(*, text: str, version: str) -> str:
@@ -312,34 +319,40 @@ class VersionedPackage:
         return f"{requirement.name}{extras}{operator}{version}{marker}"
 
     @staticmethod
-    def replace_dependency(*, text: str, old: str, new: str) -> str:
+    def replace_dependency(
+        *, text: str, declaration: DependencyDeclaration, old: str, new: str
+    ) -> str:
         """
         :param text: The content of a ``pyproject.toml``.
-        :param old: A dependency as the ``[project]`` ``dependencies`` array lists it.
-        :param new: What to list instead.
-        :return: ``text`` with that array's ``old`` entry replaced by ``new``; nothing
-            else, such as a dependency group naming the same package, is touched.
+        :param declaration: The kind of dependency ``old`` is.
+        :param old: A dependency as the file declares it.
+        :param new: What to declare instead.
+        :return: ``text`` with every ``old`` entry of the part declaring ``declaration``
+            replaced by ``new``; nothing else, such as a dependency group naming the same
+            package, is touched.
         """
-        array = re.search(
-            rf"^{PyprojectKey.DEPENDENCIES}\s*=\s*\[.*?^\]",
-            text,
-            re.DOTALL | re.MULTILINE,
-        )
+        part = re.search(declaration, text, re.DOTALL | re.MULTILINE)
         entry = re.compile(rf"([\"']){re.escape(old)}\1")
-        replaced = entry.sub(lambda match: f"{match[1]}{new}{match[1]}", array[0])
-        return text[: array.start()] + replaced + text[array.end() :]
+        replaced = entry.sub(lambda match: f"{match[1]}{new}{match[1]}", part[0])
+        return text[: part.start()] + replaced + text[part.end() :]
 
 
 # %% the repository
-@dataclass(frozen=True)
+@dataclass(frozen=True, kw_only=True)
 class ManagedFile:
-    """A file this script keeps in sync, with the content it is to have."""
+    """
+    A file this script keeps in sync, with the content it is to have.
+    """
 
     path: Path
-    """Where the file is."""
+    """
+    Where the file is.
+    """
 
     text: str
-    """The content the file is to have."""
+    """
+    The content the file is to have.
+    """
 
     @property
     def is_outdated(self) -> bool:
@@ -351,10 +364,14 @@ class ManagedFile:
 
 @dataclass(frozen=True, kw_only=True)
 class Repository:
-    """This repository, whose root holds the version every package carries."""
+    """
+    This repository, whose root holds the version every package carries.
+    """
 
     root: Path
-    """The repository's root directory."""
+    """
+    The repository's root directory.
+    """
 
     @classmethod
     def from_this_checkout(cls) -> Repository:
@@ -434,8 +451,8 @@ class Repository:
             if package.has_version_module:
                 files.append(
                     ManagedFile(
-                        package.version_file,
-                        package.version_module_text(version=self.version),
+                        path=package.version_file,
+                        text=package.version_module_text(version=self.version),
                     )
                 )
             released_together = {
@@ -446,8 +463,8 @@ class Repository:
             }
             files.append(
                 ManagedFile(
-                    package.pyproject_file,
-                    package.pyproject_text(
+                    path=package.pyproject_file,
+                    text=package.pyproject_text(
                         siblings=siblings,
                         released_together=released_together,
                         version=self.version,
@@ -463,7 +480,8 @@ class Repository:
         return [file for file in self.expected_files() if file.is_outdated]
 
     def synchronize(self) -> list[ManagedFile]:
-        """Write every managed file whose content is outdated.
+        """
+        Write every managed file whose content is outdated.
 
         :return: The files written.
         """

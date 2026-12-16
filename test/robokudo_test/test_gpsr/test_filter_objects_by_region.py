@@ -15,7 +15,9 @@ import robokudo.annotators.gpsr.filter_objects_by_region
 from py_trees.common import Status
 from robokudo.annotators.gpsr.filter_objects_by_region import FilterObjectsByRegion
 from robokudo.types.annotation import PoseAnnotation
-from krrood_spatial_math.spatial_types import HomogeneousTransformationMatrix
+from krrood_spatial_math.spatial_types import (
+    HomogeneousTransformationMatrix3Dimensional,
+)
 from typing_extensions import TYPE_CHECKING
 
 from ._gpsr_scene import GpsrScene
@@ -179,7 +181,7 @@ def test_position_is_taken_from_the_camera_into_the_world(
     Position is taken from the camera into the world.
     """
     scene = GpsrScene(
-        world_T_camera=HomogeneousTransformationMatrix.from_xyz_rpy(x=3.0, y=0.0)
+        world_T_camera=HomogeneousTransformationMatrix3Dimensional.from_xyz_rpy(x=3.0, y=0.0)
     )
     scene.query.obj.location = world_source.rooms.kitchen_name
     annotator = FilterObjectsByRegion()

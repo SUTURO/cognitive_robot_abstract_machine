@@ -27,9 +27,9 @@ from semantic_digital_twin.datastructures.camera_resolution import CameraResolut
 from semantic_digital_twin.datastructures.prefixed_name import PrefixedName
 from semantic_digital_twin.robots.robot_parts import Camera
 from krrood_spatial_math.spatial_types import (
-    HomogeneousTransformationMatrix,
-    Point2,
+    HomogeneousTransformationMatrix3Dimensional,
 )
+from krrood_spatial_math.spatial_types_2_dimensional import Point2Dimensional
 from semantic_digital_twin.world_description.world_entity import Body
 from typing_extensions import TYPE_CHECKING, Any
 
@@ -59,8 +59,8 @@ class GpsrScene:
     Resolution of the color image in the CAS.
     """
 
-    world_T_camera: HomogeneousTransformationMatrix | None = field(
-        default_factory=lambda: HomogeneousTransformationMatrix.from_xyz_quaternion(
+    world_T_camera: HomogeneousTransformationMatrix3Dimensional | None = field(
+        default_factory=lambda: HomogeneousTransformationMatrix3Dimensional.from_xyz_quaternion(
             pos_x=0.0,
             pos_y=0.0,
             pos_z=0.0,
@@ -123,7 +123,7 @@ class GpsrScene:
             image_resolution=self.resolution,
             focal_length_x=self.focal_length,
             focal_length_y=self.focal_length,
-            principal_point=Point2(
+            principal_point=Point2Dimensional(
                 x=self.resolution.width / 2.0, y=self.resolution.height / 2.0
             ),
         )
@@ -136,7 +136,7 @@ class GpsrScene:
         camera_model = self.camera_model()
         world_T_camera = None
         if self.world_T_camera is not None:
-            world_T_camera = HomogeneousTransformationMatrix(
+            world_T_camera = HomogeneousTransformationMatrix3Dimensional(
                 data=self.world_T_camera,
                 reference_frame=self.world_body,
                 child_frame=self.camera_body,

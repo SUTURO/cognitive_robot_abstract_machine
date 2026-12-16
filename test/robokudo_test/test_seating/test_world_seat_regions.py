@@ -7,7 +7,10 @@ Tests for the seat places of the shared world as seats of the free seat detectio
 from __future__ import annotations
 
 import pytest
-from krrood_spatial_math.spatial_types import HomogeneousTransformationMatrix, Point2
+from krrood_spatial_math.spatial_types import (
+    HomogeneousTransformationMatrix3Dimensional,
+)
+from krrood_spatial_math.spatial_types_2_dimensional import Point2Dimensional
 from semantic_digital_twin.datastructures.camera_model import PinholeCameraModel
 from semantic_digital_twin.datastructures.camera_resolution import CameraResolution
 from semantic_digital_twin.datastructures.prefixed_name import PrefixedName
@@ -60,7 +63,7 @@ def furniture_with_one_seat_place(
     world: World,
     furniture_type: type[HasSeatPlaces],
     name: str,
-    camera_T_seat_place: HomogeneousTransformationMatrix,
+    camera_T_seat_place: HomogeneousTransformationMatrix3Dimensional,
 ) -> Region:
     """
     Spawn a piece of furniture with one seat place, as seen from a camera standing at
@@ -103,7 +106,7 @@ def camera_model() -> PinholeCameraModel:
         image_resolution=CameraResolution(width=image.width, height=image.height),
         focal_length_x=500.0,
         focal_length_y=500.0,
-        principal_point=Point2(x=image.width / 2, y=image.height / 2),
+        principal_point=Point2Dimensional(x=image.width / 2, y=image.height / 2),
     )
 
 
@@ -128,7 +131,7 @@ def regions_seen_by(
             camera_model=camera_model,
         ),
         effective_camera_model=camera_model,
-        world_T_camera=HomogeneousTransformationMatrix(
+        world_T_camera=HomogeneousTransformationMatrix3Dimensional(
             reference_frame=world.root, child_frame=camera_body
         ),
         timestamp_nanoseconds=0,
@@ -150,7 +153,7 @@ def test_a_seat_place_in_view_becomes_a_seat_region_named_after_it(
     A seat place in front of the camera is added as a seat region carrying its name.
     """
     seat_place = furniture_with_one_seat_place(
-        world, Chair, "chair", HomogeneousTransformationMatrix.from_xyz_rpy(z=2.0)
+        world, Chair, "chair", HomogeneousTransformationMatrix3Dimensional.from_xyz_rpy(z=2.0)
     )
 
     [seat_region_of_place] = regions_seen_by(world, camera_model)
@@ -168,7 +171,7 @@ def test_a_seat_region_is_positioned_at_the_center_of_its_seat_place(
         world,
         Chair,
         "chair",
-        HomogeneousTransformationMatrix.from_xyz_rpy(x=0.3, y=-0.2, z=2.0),
+        HomogeneousTransformationMatrix3Dimensional.from_xyz_rpy(x=0.3, y=-0.2, z=2.0),
     )
 
     [seat_region_of_place] = regions_seen_by(world, camera_model)
@@ -184,7 +187,7 @@ def test_a_seat_region_frames_its_seat_place_in_the_image(
     The image region of a seat place straight ahead is centered in the image.
     """
     furniture_with_one_seat_place(
-        world, Chair, "chair", HomogeneousTransformationMatrix.from_xyz_rpy(z=2.0)
+        world, Chair, "chair", HomogeneousTransformationMatrix3Dimensional.from_xyz_rpy(z=2.0)
     )
 
     [seat_region_of_place] = regions_seen_by(world, camera_model)
@@ -202,7 +205,7 @@ def test_a_seat_place_behind_the_camera_is_left_out(
     A seat place behind the camera is not seen and so not added.
     """
     furniture_with_one_seat_place(
-        world, Chair, "chair", HomogeneousTransformationMatrix.from_xyz_rpy(z=-2.0)
+        world, Chair, "chair", HomogeneousTransformationMatrix3Dimensional.from_xyz_rpy(z=-2.0)
     )
 
     assert regions_seen_by(world, camera_model) == []
@@ -225,7 +228,7 @@ def test_a_seat_region_names_the_furniture_of_its_seat_place(
         world,
         furniture_type,
         "furniture",
-        HomogeneousTransformationMatrix.from_xyz_rpy(z=2.0),
+        HomogeneousTransformationMatrix3Dimensional.from_xyz_rpy(z=2.0),
     )
 
     [seat_region_of_place] = regions_seen_by(world, camera_model)

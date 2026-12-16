@@ -28,10 +28,10 @@ from cramph.composites import Sequence
 from cramph.statechart import Statechart
 from krrood.patterns.path_enumeration import PathEnumeration
 from krrood_spatial_math.spatial_types import (
-    HomogeneousTransformationMatrix,
-    Pose,
-    Pose2D,
+    HomogeneousTransformationMatrix3Dimensional,
+    Pose3Dimensional,
 )
+from krrood_spatial_math.spatial_types_2_dimensional import Pose2Dimensional
 from segmind.detectors.agent_event_detector_nodes import GraspDetector
 from segmind.detectors.coarse_event_detector_nodes import (
     PickUpDetector,
@@ -151,7 +151,7 @@ class SurfaceSpot:
     Which way the milk faces in the world, which is the way the robot faces it there.
     """
 
-    def compute_milk_pose(self, milk: Body) -> Pose:
+    def compute_milk_pose(self, milk: Body) -> Pose3Dimensional:
         """
         :param milk: The body of the milk.
         :return: The pose of ``milk`` in the world root at which its lowest point rests
@@ -166,7 +166,7 @@ class SurfaceSpot:
         milk_box = milk.collision.as_bounding_box_collection_in_frame(
             milk
         ).bounding_box()
-        return Pose.from_xyz_rpy(
+        return Pose3Dimensional.from_xyz_rpy(
             x=self.x,
             y=self.y,
             z=surface_box.max_z - milk_box.min_z,
@@ -206,8 +206,8 @@ class LabMilkTransportDemonstration(RobotDemonstration):
     Whether collision avoidance is added to every motion state chart of this run.
     """
 
-    robot_start: HomogeneousTransformationMatrix = field(
-        default_factory=lambda: HomogeneousTransformationMatrix.from_xyz_rpy(
+    robot_start: HomogeneousTransformationMatrix3Dimensional = field(
+        default_factory=lambda: HomogeneousTransformationMatrix3Dimensional.from_xyz_rpy(
             x=1.1, y=2.5
         )
     )
@@ -349,7 +349,7 @@ class LabMilkTransportDemonstration(RobotDemonstration):
             target=milk.root.global_pose, approach_from=robot.root.global_pose
         )
         middle_pose = self._standing_pose_facing(
-            target=Pose.from_xyz_rpy(x=1, y=3, reference_frame=context.world.root),
+            target=Pose3Dimensional.from_xyz_rpy(x=1, y=3, reference_frame=context.world.root),
             approach_from=taking_pose,
         )
         dropping_pose = self._standing_pose_facing(
@@ -399,7 +399,7 @@ class LabMilkTransportDemonstration(RobotDemonstration):
         self,
         *,
         graspable: IsGraspable,
-        standing_pose: Pose2D,
+        standing_pose: Pose2Dimensional,
         fraction_of_height: float = 4 / 6,
     ) -> GraspCandidate:
         """
@@ -417,7 +417,7 @@ class LabMilkTransportDemonstration(RobotDemonstration):
         root_T_grasp = root._world.transform(closest.grasp_pose, root).homogeneous_matrix
         grasp_height = box.min_z + fraction_of_height * (box.max_z - box.min_z)
         root_T_raised_grasp = (
-            HomogeneousTransformationMatrix.from_xyz_rpy(
+            HomogeneousTransformationMatrix3Dimensional.from_xyz_rpy(
                 z=grasp_height - root_T_grasp.to_np()[2, 3], reference_frame=root
             )
             @ root_T_grasp
@@ -425,8 +425,8 @@ class LabMilkTransportDemonstration(RobotDemonstration):
         return replace(closest, grasp_pose=root_T_raised_grasp.pose)
 
     def _standing_pose_facing(
-        self, *, target: Pose, approach_from: Pose | Pose2D
-    ) -> Pose2D:
+        self, *, target: Pose3Dimensional, approach_from: Pose3Dimensional | Pose2Dimensional
+    ) -> Pose2Dimensional:
         """
         :param target: What the robot goes to reach, in the world frame.
         :param approach_from: Where the robot stands before it goes to `target`, in the
@@ -439,7 +439,7 @@ class LabMilkTransportDemonstration(RobotDemonstration):
         standing_position = (
             target_position - self.standing_distance * offset / np.linalg.norm(offset)
         )
-        return Pose2D.from_xy_yaw(
+        return Pose2Dimensional.from_xy_yaw(
             x=float(standing_position[0]),
             y=float(standing_position[1]),
             yaw=float(np.arctan2(offset[1], offset[0])),
@@ -448,7 +448,7 @@ class LabMilkTransportDemonstration(RobotDemonstration):
 
     def _compute_drop_pose(
         self, *, trash_can: TrashCan, drop_height: float = 0.1
-    ) -> Pose:
+    ) -> Pose3Dimensional:
         """
         :param trash_can: The trash can the milk is dropped into.
         :param drop_height: How far above the rim of `trash_can` the milk is let go, in
@@ -460,7 +460,7 @@ class LabMilkTransportDemonstration(RobotDemonstration):
         trash_can_box = trash_can.root.collision.as_bounding_box_collection_in_frame(
             world.root
         ).bounding_box()
-        return Pose.from_xyz_rpy(
+        return Pose3Dimensional.from_xyz_rpy(
             x=(trash_can_box.min_x + trash_can_box.max_x) / 2,
             y=(trash_can_box.min_y + trash_can_box.max_y) / 2,
             z=trash_can_box.max_z + drop_height,

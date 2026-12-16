@@ -12,7 +12,7 @@ Run it from this folder, with ROS 2 and the ROS workspace sourced::
 from __future__ import annotations
 
 import numpy as np
-from krrood_spatial_math.spatial_types import Pose2D
+from krrood_spatial_math.spatial_types_2_dimensional import Pose2Dimensional
 from semantic_digital_twin.semantic_annotations.semantic_annotations import (
     Milk,
     TrashCan,
@@ -23,7 +23,7 @@ import throw_trash_rviz_demo as demo
 # %% checking where the milk is let go of
 
 
-def check_milk_is_let_go_of_over_the_trash_can(milk_start: Pose2D) -> None:
+def check_milk_is_let_go_of_over_the_trash_can(milk_start: Pose2Dimensional) -> None:
     """
     Run the demo with the milk starting at `milk_start`, and check that the hand let go
     of it centred over the trash can's opening, its bottom
@@ -34,7 +34,7 @@ def check_milk_is_let_go_of_over_the_trash_can(milk_start: Pose2D) -> None:
     """
     demonstration = demo.FloorToTrashCanDemonstration(
         milk_start=milk_start,
-        search_spot=Pose2D.from_xy_yaw(x=milk_start.x, y=milk_start.y),
+        search_spot=Pose2Dimensional.from_xy_yaw(x=milk_start.x, y=milk_start.y),
         real_time_factor=None,
     )
 
@@ -66,9 +66,9 @@ def main() -> None:
     Check three start spots of the milk on the floor, one after the other.
     """
     for milk_start in [
-        Pose2D.from_xy_yaw(x=1.7, y=4.6, yaw=0.3),
-        Pose2D.from_xy_yaw(x=1.2, y=4.0, yaw=1.0),
-        Pose2D.from_xy_yaw(x=0.4, y=4.3, yaw=2.5),
+        Pose2Dimensional.from_xy_yaw(x=1.7, y=4.6, yaw=0.3),
+        Pose2Dimensional.from_xy_yaw(x=1.2, y=4.0, yaw=1.0),
+        Pose2Dimensional.from_xy_yaw(x=0.4, y=4.3, yaw=2.5),
     ]:
         check_milk_is_let_go_of_over_the_trash_can(milk_start)
 

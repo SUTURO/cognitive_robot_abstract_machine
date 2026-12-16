@@ -12,7 +12,7 @@ from functools import cached_property
 import numpy as np
 import rustworkx as rx
 
-from krrood_spatial_math.spatial_types import Point2
+from krrood_spatial_math.spatial_types_2_dimensional import Point2Dimensional
 from semantic_digital_twin.world import World
 from semantic_digital_twin.world_description.geometry import PlanarBoundingBox
 from semantic_digital_twin.world_description.graph_of_convex_sets.boxes import (
@@ -33,7 +33,7 @@ class PlaceInFreeSpace:
     The free space the point lies in.
     """
 
-    position: Point2
+    position: Point2Dimensional
     """
     The point, which lies in a node of :attr:`free_space`.
     """
@@ -45,7 +45,7 @@ class PathSegment:
     The waypoints leading from one place to another.
     """
 
-    waypoints: list[Point2]
+    waypoints: list[Point2Dimensional]
     """
     The waypoints, beginning at the place the segment leaves and ending at the place it
     reaches.
@@ -57,7 +57,7 @@ class PathSegment:
     """
 
     @classmethod
-    def from_waypoints(cls, *, waypoints: list[Point2], world: World) -> PathSegment:
+    def from_waypoints(cls, *, waypoints: list[Point2Dimensional], world: World) -> PathSegment:
         """
         :param waypoints: The waypoints of the segment, in any reference frames.
         :param world: The world the reference frames of the waypoints belong to.
@@ -108,7 +108,7 @@ class AdjoiningFreeSpaces:
 
     def path_from_to(
         self, *, start: PlaceInFreeSpace, goal: PlaceInFreeSpace
-    ) -> list[Point2] | None:
+    ) -> list[Point2Dimensional] | None:
         """
         :param start: Where the path begins.
         :param goal: Where the path ends.

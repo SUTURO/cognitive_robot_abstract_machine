@@ -37,7 +37,8 @@ from giskardpy.motion_statechart.context import ExternalDriveControl
 from giskardpy.motion_statechart.tasks.cartesian_tasks import CartesianOrientation
 
 from giskardpy.motion_statechart.ros_context import RosNodeAccess
-from krrood_spatial_math.spatial_types import Point3, Pose, Pose2D
+from krrood_spatial_math.spatial_types import Point3Dimensional, Pose3Dimensional
+from krrood_spatial_math.spatial_types_2_dimensional import Pose2Dimensional
 from semantic_digital_twin.adapters.world_entity_kwargs_tracker import (
     WorldEntityWithIDKwargsTracker,
 )
@@ -57,12 +58,12 @@ class NavigatesToTwoPoses(SequentialAction):
     creates only when it expands.
     """
 
-    first_pose: Pose2D
+    first_pose: Pose2Dimensional
     """
     Where the base navigates to first.
     """
 
-    second_pose: Pose2D
+    second_pose: Pose2Dimensional
     """
     Where the base navigates to afterwards.
     """
@@ -102,11 +103,11 @@ def drive_of(world: World) -> OmniDrive:
     return drive
 
 
-def goal_position_in(world: World) -> Point3:
+def goal_position_in(world: World) -> Point3Dimensional:
     """
     :return: A goal position for the base, away from where it starts.
     """
-    return Point3(x=1.0, y=2.0, reference_frame=world.root)
+    return Point3Dimensional(x=1.0, y=2.0, reference_frame=world.root)
 
 
 def compile_navigation(
@@ -175,7 +176,7 @@ def wait_for_messages(messages: list, *, count: int) -> None:
         time.sleep(0.01)
 
 
-def place_base_at(world: World, pose: Pose) -> None:
+def place_base_at(world: World, pose: Pose3Dimensional) -> None:
     """
     Put the base of `world` at `pose`, as tf reports it on the real robot.
     """
@@ -248,7 +249,7 @@ def test_pumas_is_not_sent_the_goal_when_the_base_already_stands_there(rclpy_nod
     goal_position = goal_position_in(world)
     place_base_at(
         world,
-        Pose.from_xyz_rpy(
+        Pose3Dimensional.from_xyz_rpy(
             x=goal_position.x, y=goal_position.y, reference_frame=world.root
         ),
     )
@@ -299,7 +300,7 @@ def test_the_drive_is_given_back_once_the_base_stands_at_the_goal(rclpy_node):
 
     place_base_at(
         world,
-        Pose.from_xyz_rpy(
+        Pose3Dimensional.from_xyz_rpy(
             x=goal_position.x, y=goal_position.y, reference_frame=world.root
         ),
     )
@@ -326,7 +327,7 @@ def test_the_navigation_succeeds_at_the_goal_position_in_any_orientation(rclpy_n
 
     place_base_at(
         world,
-        Pose.from_xyz_rpy(
+        Pose3Dimensional.from_xyz_rpy(
             x=goal_position.x,
             y=goal_position.y,
             yaw=math.pi,
@@ -356,7 +357,7 @@ def test_pumas_is_stopped_once_the_base_stands_at_the_goal(rclpy_node):
 
     place_base_at(
         world,
-        Pose.from_xyz_rpy(
+        Pose3Dimensional.from_xyz_rpy(
             x=goal_position.x, y=goal_position.y, reference_frame=world.root
         ),
     )
@@ -485,7 +486,7 @@ def test_the_action_has_pumas_drive_to_the_position_before_the_base_turns(
     only then turns the base on the spot to the orientation of its pose.
     """
     world, robot, extensions = hsr_apartment_context
-    planar_goal_pose = Pose2D.from_xy_yaw(
+    planar_goal_pose = Pose2Dimensional.from_xy_yaw(
         x=1.0, y=0.5, yaw=0.3, reference_frame=world.root
     )
     action = PumasNavigateAction(planar_goal_pose=planar_goal_pose)
@@ -519,7 +520,7 @@ def test_the_base_turns_on_the_spot_once_it_stands_at_the_position(
     """
     world, robot, extensions = hsr_apartment_context
     start = robot.drive.child.global_pose
-    planar_goal_pose = Pose2D.from_xy_yaw(
+    planar_goal_pose = Pose2Dimensional.from_xy_yaw(
         x=start.x, y=start.y, yaw=float(start.yaw) + 1.0, reference_frame=world.root
     )
     action = PumasNavigateAction(planar_goal_pose=planar_goal_pose)
@@ -543,7 +544,7 @@ def test_a_navigation_of_a_plan_is_driven_by_pumas(hsr_apartment_context):
     The Pumas executor puts a Pumas action in the place of a navigation.
     """
     world, robot, extensions = hsr_apartment_context
-    planar_goal_pose = Pose2D.from_xy_yaw(
+    planar_goal_pose = Pose2Dimensional.from_xy_yaw(
         x=1.0, y=0.5, yaw=0.3, reference_frame=world.root
     )
     plan = Sequence(nodes=[NavigateAction(planar_goal_pose=planar_goal_pose)])
@@ -568,8 +569,8 @@ def test_the_navigations_an_action_creates_are_driven_by_pumas(hsr_apartment_con
     action creates when it expands.
     """
     world, robot, extensions = hsr_apartment_context
-    first_pose = Pose2D.from_xy_yaw(x=1.0, y=0.5, yaw=0.3, reference_frame=world.root)
-    second_pose = Pose2D.from_xy_yaw(x=1.5, y=0.0, yaw=0.0, reference_frame=world.root)
+    first_pose = Pose2Dimensional.from_xy_yaw(x=1.0, y=0.5, yaw=0.3, reference_frame=world.root)
+    second_pose = Pose2Dimensional.from_xy_yaw(x=1.5, y=0.0, yaw=0.0, reference_frame=world.root)
     action = NavigatesToTwoPoses(first_pose=first_pose, second_pose=second_pose)
     executor = PumasPlanExecutor(
         context=StatechartContext.with_extensions(world=world, extensions=extensions)

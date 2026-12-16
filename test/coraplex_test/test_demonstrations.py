@@ -9,7 +9,7 @@ would serve.
 
 import threading
 from contextlib import contextmanager
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, fields
 from datetime import timedelta
 from enum import StrEnum
 from uuid import UUID
@@ -26,9 +26,9 @@ from coraplex.demonstrations import RobotDemonstration, RobotDemonstrationRosSes
 from coraplex.exceptions import PerceptionWithoutPhysicalSimulation
 from coraplex.perception import CameraFrameCapture
 from krrood_spatial_math.spatial_types import (
-    HomogeneousTransformationMatrix,
-    Point3,
-    Vector3,
+    HomogeneousTransformationMatrix3Dimensional,
+    Point3Dimensional,
+    Vector3Dimensional,
 )
 from semantic_digital_twin.adapters.multi_sim import MujocoSim, SimulatedPerception
 from semantic_digital_twin.datastructures.prefixed_name import PrefixedName
@@ -54,6 +54,9 @@ from coraplex.plans.executors import (
     RealRobotPlanExecutor,
 )
 from coraplex.plans.failures import MotionExceededSimulationTimeLimit
+from coraplex.robot_plans.plan_transformations import (
+    WriteTheOdometryInsteadOfCommandingAPose,
+)
 from cramph.statechart import Statechart
 from ..pytest_environment import runs_in_continuous_integration
 
@@ -120,7 +123,7 @@ class RecordingSimulatedPerception(SimulatedPerception):
         self.recorded_steps.append(RunStep.STOP_PERCEIVING)
 
 
-@dataclass
+@dataclass(kw_only=True)
 class RecordingRobotSpecification(RobotSpecification):
     """
     A robot that records the worlds it is put into instead of being put into them.
@@ -131,7 +134,7 @@ class RecordingRobotSpecification(RobotSpecification):
     The worlds the robot was put into, in order.
     """
 
-    def spawn(self, world: World) -> None:
+    def spawn(self, *, world: World) -> None:
         self.spawned_into.append(world)
 
 
@@ -212,29 +215,33 @@ class RecordingDemonstration(RobotDemonstration):
             return self.world
         return super().build_simulated_world()
 
-    def is_scene_populated(self, world: World) -> bool:
+    def is_scene_populated(self, *, world: World) -> bool:
         return self.scene_already_populated
 
-    def populate_scene(self, world: World) -> None:
+    def populate_scene(self, *, world: World) -> None:
         self.populated_scene_roots.append(world.root.id)
 
-    def build_context_extensions(self, world: World) -> list[ContextExtension]:
-        return robot_extensions(world.get_semantic_annotations_by_type(MinimalRobot)[0])
+    def build_context_extensions(self, *, world: World) -> list[ContextExtension]:
+        return robot_extensions(
+            world.get_semantic_annotations_by_type(
+                semantic_annotation_type=MinimalRobot
+            )[0]
+        )
 
-    def build_statechart(self, context: StatechartContext) -> Statechart:
+    def build_statechart(self, *, context: StatechartContext) -> Statechart:
         statechart = Statechart(context=context)
         statechart.add_node(
-            node=FunctionCall(function=lambda: self.run_plan_body(context))
+            node=FunctionCall(function=lambda: self.run_plan_body(context=context))
         )
         return statechart
 
     @contextmanager
-    def segment_events(self, world: World) -> Iterator[None]:
+    def segment_events(self, *, world: World) -> Iterator[None]:
         self.segmenting_events = True
         yield
         self.segmenting_events = False
 
-    def run_plan_body(self, context: StatechartContext) -> None:
+    def run_plan_body(self, *, context: StatechartContext) -> None:
         """
         Record how the plan is executed, or fail if this demonstration is meant to.
 
@@ -247,20 +254,20 @@ class RecordingDemonstration(RobotDemonstration):
             self.simulation is not None and self.simulation.is_running()
         )
 
-    def build_simulation(self, world: World) -> MujocoSim:
+    def build_simulation(self, *, world: World) -> MujocoSim:
         """
         Differs from :meth:`RobotDemonstration.build_simulation` in also recording the
         step in :attr:`recorded_steps`.
         """
         self.recorded_steps.append(RunStep.BUILD_SIMULATION)
-        return super().build_simulation(world)
+        return super().build_simulation(world=world)
 
-    def create_executor(self, world: World) -> PlanExecutor:
+    def create_executor(self, *, world: World) -> PlanExecutor:
         """
         Differs from :meth:`RobotDemonstration.create_executor` in also recording the
         executor in :attr:`observed_executor`.
         """
-        self.observed_executor = super().create_executor(world)
+        self.observed_executor = super().create_executor(world=world)
         return self.observed_executor
 
     def tear_down(self) -> None:
@@ -301,12 +308,12 @@ class HingedSceneDemonstration(RecordingDemonstration):
     How far the hinge stands from the root of the scene along its x axis, in meters.
     """
 
-    def populate_scene(self, world: World) -> None:
+    def populate_scene(self, *, world: World) -> None:
         """
         Differs from :meth:`RecordingDemonstration.populate_scene` in also adding the
         opened door and the box.
         """
-        super().populate_scene(world)
+        super().populate_scene(world=world)
         door = Body(name=PrefixedName(HingedSceneBody.DOOR))
         box = Body(name=PrefixedName(HingedSceneBody.BOX))
         with world.modify_world():
@@ -314,8 +321,8 @@ class HingedSceneDemonstration(RecordingDemonstration):
                 world=world,
                 parent=world.root,
                 child=door,
-                axis=Vector3.Z(reference_frame=world.root),
-                parent_T_connection_expression=HomogeneousTransformationMatrix.from_xyz_rpy(
+                axis=Vector3Dimensional.Z(reference_frame=world.root),
+                parent_T_connection_expression=HomogeneousTransformationMatrix3Dimensional.from_xyz_rpy(
                     x=self.hinge_distance, reference_frame=world.root
                 ),
             )
@@ -387,7 +394,9 @@ def test_real_run_merges_the_scene_into_a_world_that_does_not_have_it(
         demonstration.tear_down()
 
     [scene_root_id] = demonstration.populated_scene_roots
-    scene_root = cylinder_bot_world.get_kinematic_structure_entity_by_id(scene_root_id)
+    scene_root = cylinder_bot_world.get_kinematic_structure_entity_by_id(
+        entity_id=scene_root_id
+    )
     assert acquired_world is cylinder_bot_world
     assert cylinder_bot_world.root is controller_root
     assert scene_root.parent_connection.parent is controller_root
@@ -398,7 +407,7 @@ def test_real_run_places_the_scene_where_it_lies_in_the_map(
     cylinder_bot_world, monkeypatch
 ):
     serve_from_the_controller(monkeypatch, cylinder_bot_world)
-    map_T_scene = HomogeneousTransformationMatrix.from_xyz_rpy(x=0.4, y=0.1, yaw=-0.06)
+    map_T_scene = HomogeneousTransformationMatrix3Dimensional.from_xyz_rpy(x=0.4, y=0.1, yaw=-0.06)
     demonstration = RecordingDemonstration(
         used_robot=MinimalRobot,
         executor_type=RealRobotPlanExecutor,
@@ -538,21 +547,21 @@ class FlooredSceneDemonstration(RecordingDemonstration):
     A demonstration whose scene has one floor.
     """
 
-    def populate_scene(self, world: World) -> None:
+    def populate_scene(self, *, world: World) -> None:
         """
         Differs from :meth:`RecordingDemonstration.populate_scene` in also adding the
         floor.
         """
-        super().populate_scene(world)
+        super().populate_scene(world=world)
         with world.modify_world():
             Floor.create_with_new_body_from_polytope_in_world(
                 name="floor",
                 world=world,
                 floor_polytope=[
-                    Point3(-3, -3, 0),
-                    Point3(3, -3, 0),
-                    Point3(3, 3, 0),
-                    Point3(-3, 3, 0),
+                    Point3Dimensional(-3, -3, 0),
+                    Point3Dimensional(3, -3, 0),
+                    Point3Dimensional(3, 3, 0),
+                    Point3Dimensional(-3, 3, 0),
                 ],
             )
 
@@ -589,6 +598,44 @@ def test_plan_runs_in_the_demonstrations_execution_environment(cylinder_bot_worl
 
     assert type(demonstration.observed_executor) is KinematicallySimulatedPlanExecutor
     assert demonstration.observed_executor.collision_avoidance is True
+
+
+def test_a_demonstration_adapts_the_plan_to_its_executor_as_it_says(
+    cylinder_bot_world,
+):
+    plan_adaptations = [WriteTheOdometryInsteadOfCommandingAPose()]
+    demonstration = RecordingDemonstration(
+        world=cylinder_bot_world,
+        used_robot=MinimalRobot,
+        executor_type=KinematicallySimulatedPlanExecutor,
+        plan_adaptations=plan_adaptations,
+    )
+
+    demonstration.run()
+
+    assert demonstration.observed_executor.plan_adaptations is plan_adaptations
+
+
+def test_a_demonstration_leaves_the_plan_adaptations_to_its_executor(
+    cylinder_bot_world,
+):
+    """
+    A demonstration that names no plan adaptations keeps those of its kind of executor.
+    """
+    demonstration = RecordingDemonstration(
+        world=cylinder_bot_world,
+        used_robot=MinimalRobot,
+        executor_type=KinematicallySimulatedPlanExecutor,
+    )
+
+    demonstration.run()
+
+    [default_adaptations] = [
+        executor_field.default_factory()
+        for executor_field in fields(KinematicallySimulatedPlanExecutor)
+        if executor_field.name == "plan_adaptations"
+    ]
+    assert demonstration.observed_executor.plan_adaptations == default_adaptations
 
 
 def test_run_returns_the_world_it_acted_on(cylinder_bot_world):
@@ -695,15 +742,15 @@ class PlanInPartsDemonstration(RecordingDemonstration):
     The executors the statecharts ran with, in order.
     """
 
-    def perform_plan(self, world: World) -> None:
+    def perform_plan(self, *, world: World) -> None:
         self.execute_statechart(
-            world,
-            lambda context: self.part_statechart(context, PlanPart.FIRST_STATECHART),
+            world=world,
+            build_statechart=lambda context: self.part_statechart(context, PlanPart.FIRST_STATECHART),
         )
         self.performed_parts.append(PlanPart.STEP_BETWEEN)
         self.execute_statechart(
-            world,
-            lambda context: self.part_statechart(context, PlanPart.SECOND_STATECHART),
+            world=world,
+            build_statechart=lambda context: self.part_statechart(context, PlanPart.SECOND_STATECHART),
         )
 
     def part_statechart(self, context: StatechartContext, part: PlanPart) -> Statechart:
@@ -718,12 +765,12 @@ class PlanInPartsDemonstration(RecordingDemonstration):
         )
         return statechart
 
-    def create_executor(self, world: World) -> PlanExecutor:
+    def create_executor(self, *, world: World) -> PlanExecutor:
         """
         Differs from :meth:`RecordingDemonstration.create_executor` in also recording
         every executor in :attr:`executors`.
         """
-        executor = super().create_executor(world)
+        executor = super().create_executor(world=world)
         self.executors.append(executor)
         return executor
 
@@ -945,7 +992,7 @@ def test_session_releases_a_context_it_started():
     process it ran in is left as it was found.
     """
     assert not rclpy.ok(), "another test left a ROS context running"
-    session = RobotDemonstrationRosSession.start("context_ownership_probe")
+    session = RobotDemonstrationRosSession.start(node_name="context_ownership_probe")
 
     assert session.owns_context
 
@@ -958,7 +1005,7 @@ def test_session_leaves_a_context_somebody_else_started(rclpy_node):
     Inside a process that already has a ROS context -- a test, or a larger application
     embedding the demonstration -- the session must not shut that context down.
     """
-    session = RobotDemonstrationRosSession.start("context_borrowing_probe")
+    session = RobotDemonstrationRosSession.start(node_name="context_borrowing_probe")
 
     assert not session.owns_context
 
@@ -974,7 +1021,7 @@ def test_a_callback_of_another_group_runs_while_one_is_busy(rclpy_node) -> None:
     A client announces itself to its controller from a callback group of its own, which
     has to be served while the node is busy choosing what the plan does next.
     """
-    session = RobotDemonstrationRosSession.start("busy_callback_probe")
+    session = RobotDemonstrationRosSession.start(node_name="busy_callback_probe")
     busy_callback_started = threading.Event()
     other_callback_ran_meanwhile = threading.Event()
     busy_callback_outcomes: list[bool] = []

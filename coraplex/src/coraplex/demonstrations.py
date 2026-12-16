@@ -30,10 +30,13 @@ from coraplex.plans.executors import (
     PlanExecutor,
     SimulatedPlanExecutor,
 )
+from coraplex.plans.plan_transformation import PlanTransformation
 from cramph.visualization import RvizVisualization, WorldVisualization
 from cramph.context import ContextExtension, StatechartContext
 from cramph.statechart import Statechart
-from krrood_spatial_math.spatial_types import HomogeneousTransformationMatrix
+from krrood_spatial_math.spatial_types import (
+    HomogeneousTransformationMatrix3Dimensional,
+)
 from semantic_digital_twin.adapters.multi_sim import MujocoSim, SimulatedPerception
 from semantic_digital_twin.adapters.ros.world_fetcher import (
     fetch_world_from_service,
@@ -70,7 +73,7 @@ exception. Joining it here ensures it has actually left that code first.
 """
 
 
-@dataclass
+@dataclass(kw_only=True)
 class RobotDemonstrationRosSession:
     """
     A ROS node whose executor is spun on a background thread.
@@ -101,7 +104,7 @@ class RobotDemonstrationRosSession:
     """
 
     @classmethod
-    def start(cls, node_name: str) -> RobotDemonstrationRosSession:
+    def start(cls, *, node_name: str) -> RobotDemonstrationRosSession:
         """
         Create a node and spin its executor, initializing rclpy if nothing else has.
 
@@ -121,7 +124,7 @@ class RobotDemonstrationRosSession:
         return session
 
     def fetch_world(
-        self, timeout_seconds: float = WORLD_FETCH_TIMEOUT_SECONDS
+        self, *, timeout_seconds: float = WORLD_FETCH_TIMEOUT_SECONDS
     ) -> World:
         """
         Fetch the world that a controller is serving.
@@ -150,7 +153,7 @@ class RobotDemonstrationRosSession:
 # %% demonstrations
 
 
-@dataclass
+@dataclass(kw_only=True)
 class RobotDemonstration(ABC):
     """
     A robot demonstration that performs its plan in the scene of :meth:`build_scene`,
@@ -180,6 +183,12 @@ class RobotDemonstration(ABC):
     collision_avoidance: bool = False
     """
     Whether collision avoidance is added to every motion state chart of this run.
+    """
+
+    plan_adaptations: list[PlanTransformation] | None = None
+    """
+    The plan transformations adapting the plan to how the executor runs it in this
+    run; ``None`` keeps the defaults of :attr:`executor_type`.
     """
 
     event_segmentation: bool = True
@@ -228,8 +237,8 @@ class RobotDemonstration(ABC):
     the scene to come to rest.
     """
 
-    map_T_scene: HomogeneousTransformationMatrix = field(
-        default_factory=HomogeneousTransformationMatrix
+    map_T_scene: HomogeneousTransformationMatrix3Dimensional = field(
+        default_factory=HomogeneousTransformationMatrix3Dimensional
     )
     """
     Where the root of the scene lies in the map frame the real robot localizes in.
@@ -279,7 +288,7 @@ class RobotDemonstration(ABC):
         """
 
     @abstractmethod
-    def is_scene_populated(self, world: World) -> bool:
+    def is_scene_populated(self, *, world: World) -> bool:
         """
         Whether ``world`` already holds the scene, for instance because the controller
         serving it was given the scene by an earlier run, in which case a real run does
@@ -289,7 +298,7 @@ class RobotDemonstration(ABC):
         :return: Whether ``world`` holds the scene already.
         """
 
-    def populate_scene(self, world: World) -> None:
+    def populate_scene(self, *, world: World) -> None:
         """
         Add what the plan needs to the freshly built map in ``world``, such as the
         objects it acts on and the semantic annotations of the furniture, see
@@ -301,7 +310,7 @@ class RobotDemonstration(ABC):
         """
 
     @abstractmethod
-    def build_context_extensions(self, world: World) -> list[ContextExtension]:
+    def build_context_extensions(self, *, world: World) -> list[ContextExtension]:
         """
         Build what the plan's nodes read from their context, at least the
         :class:`~coraplex.plans.context_extensions.RobotAccess` of the robot resolved in
@@ -310,12 +319,12 @@ class RobotDemonstration(ABC):
         """
 
     @abstractmethod
-    def build_statechart(self, context: StatechartContext) -> Statechart:
+    def build_statechart(self, *, context: StatechartContext) -> Statechart:
         """
         Build the statechart this demonstration performs, in `context`.
         """
 
-    def segment_events(self, world: World) -> AbstractContextManager:
+    def segment_events(self, *, world: World) -> AbstractContextManager:
         """
         Segment what happens in ``world`` into events while the plan is performed.
 
@@ -347,16 +356,18 @@ class RobotDemonstration(ABC):
         scene = self.scene_specification().create_world()
         self.populate_scene(world=scene)
         if not self.scene_joints_movable:
-            self.replace_joints_with_fixed_connections(scene)
+            self.replace_joints_with_fixed_connections(world=scene)
         # Without this the first drive over a floor adds its surface to the world. The
         # simulation then reloads and Giskard stops the real robot.
         with scene.modify_world():
-            for floor in scene.get_semantic_annotations_by_type(Floor):
+            for floor in scene.get_semantic_annotations_by_type(
+                semantic_annotation_type=Floor
+            ):
                 if floor.supporting_surface is None:
                     floor.calculate_supporting_surface()
         return scene
 
-    def replace_joints_with_fixed_connections(self, world: World) -> None:
+    def replace_joints_with_fixed_connections(self, *, world: World) -> None:
         """
         Replace every joint of ``world``, every connection with a degree of freedom that
         can be actuated, with a fixed connection of the same name that holds its child
@@ -388,7 +399,7 @@ class RobotDemonstration(ABC):
         :return: A world holding the scene and the robot.
         """
         world = self.build_scene()
-        self.robot_specification().spawn(world)
+        self.robot_specification().spawn(world=world)
         return world
 
     def fetch_real_world(self) -> World:
@@ -408,7 +419,7 @@ class RobotDemonstration(ABC):
         if not self.is_scene_populated(world=world):
             scene = self.build_scene()
             world.merge_world(
-                scene,
+                other=scene,
                 root_connection=FixedConnection(
                     parent=world.root,
                     child=scene.root,
@@ -424,7 +435,9 @@ class RobotDemonstration(ABC):
 
         :return: The world the plan is performed in.
         """
-        self.ros_session = RobotDemonstrationRosSession.start(self.ros_node_name)
+        self.ros_session = RobotDemonstrationRosSession.start(
+            node_name=self.ros_node_name
+        )
         if issubclass(self.executor_type, SimulatedPlanExecutor):
             if self.visualization is None and self.ros_node is not None:
                 self.visualization = RvizVisualization(
@@ -433,14 +446,14 @@ class RobotDemonstration(ABC):
             return self.build_simulated_world()
         return self.fetch_real_world()
 
-    def build_simulation(self, world: World) -> MujocoSim:
+    def build_simulation(self, *, world: World) -> MujocoSim:
         """
         :param world: The world the plan is performed in.
         :return: The physics of a physically simulated run, not started yet.
         """
         return MujocoSim(world=world, headless=self.headless)
 
-    def start_simulation(self, world: World) -> None:
+    def start_simulation(self, *, world: World) -> None:
         """
         Start the physics of a run of a
         :class:`~coraplex.plans.executors.PhysicallySimulatedPlanExecutor` with the
@@ -463,13 +476,13 @@ class RobotDemonstration(ABC):
             self.simulated_perception.mount_cameras(world=world)
         self.simulation = self.build_simulation(world=world)
         self.simulation.start_stepped_simulation()
-        self.simulation.step_simulation(self.settling_duration)
+        self.simulation.step_simulation(duration=self.settling_duration)
         if self.simulated_perception is not None:
             self.simulated_perception.start_perceiving(
                 simulation=self.simulation, ros_node=self.ros_node
             )
 
-    def create_executor(self, world: World) -> PlanExecutor:
+    def create_executor(self, *, world: World) -> PlanExecutor:
         """
         :param world: The world the plan is performed in.
         :return: An executor of :attr:`executor_type`, set up the way this demonstration
@@ -480,6 +493,10 @@ class RobotDemonstration(ABC):
         executor_type = self.executor_type
         if self.simulation is not None:
             executor_type = partial(executor_type, simulation=self.simulation)
+        if self.plan_adaptations is not None:
+            executor_type = partial(
+                executor_type, plan_adaptations=self.plan_adaptations
+            )
         executor = executor_type(
             context=StatechartContext.with_extensions(
                 world=world, extensions=self.build_context_extensions(world=world)
@@ -511,14 +528,14 @@ class RobotDemonstration(ABC):
         """
         try:
             world = self.acquire_world()
-            self.start_simulation(world)
+            self.start_simulation(world=world)
             for _ in range(self.repetitions):
                 self.perform_plan(world=world)
         finally:
             self.tear_down()
         return world
 
-    def perform_plan(self, world: World) -> None:
+    def perform_plan(self, *, world: World) -> None:
         """
         Perform the plan once against ``world``: the statechart of
         :meth:`build_statechart`, in one run of an executor.
@@ -526,11 +543,13 @@ class RobotDemonstration(ABC):
         :param world: The world the plan is performed in.
         """
         self.execute_statechart(
-            world, lambda context: self.build_statechart(context=context)
+            world=world,
+            build_statechart=lambda context: self.build_statechart(context=context),
         )
 
     def execute_statechart(
         self,
+        *,
         world: World,
         build_statechart: Callable[[StatechartContext], Statechart],
     ) -> None:
@@ -541,10 +560,12 @@ class RobotDemonstration(ABC):
         :param world: The world the statechart runs in.
         :param build_statechart: Builds the statechart in the executor's context.
         """
-        executor = self.create_executor(world)
+        executor = self.create_executor(world=world)
         statechart = build_statechart(executor.context)
         event_segmentation = (
-            self.segment_events(world) if self.event_segmentation else nullcontext()
+            self.segment_events(world=world)
+            if self.event_segmentation
+            else nullcontext()
         )
         with event_segmentation:
             executor.compile(statechart=statechart)

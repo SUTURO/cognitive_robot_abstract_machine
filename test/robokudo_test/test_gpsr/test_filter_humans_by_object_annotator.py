@@ -15,7 +15,10 @@ from robokudo.annotators.gpsr.filter_humans_by_object_annotator import (
     FilterHumansByObjectAnnotator,
 )
 from robokudo.types.annotation import Classification
-from krrood_spatial_math.spatial_types import HomogeneousTransformationMatrix, Point3
+from krrood_spatial_math.spatial_types import (
+    HomogeneousTransformationMatrix3Dimensional,
+    Point3Dimensional,
+)
 
 from ._gpsr_scene import GpsrScene
 
@@ -66,8 +69,8 @@ def test_region_without_direction_is_a_box_around_the_furniture(
     assert (
         bool(
             annotator.is_inside_box(
-                Point3.from_iterable(half_box * fraction_of_half_box),
-                Point3(0.0, 0.0, 0.0),
+                Point3Dimensional.from_iterable(half_box * fraction_of_half_box),
+                Point3Dimensional(0.0, 0.0, 0.0),
                 box_size(annotator),
             )
         )
@@ -100,8 +103,8 @@ def test_direction_keeps_one_side_of_the_furniture(
 
     assert (
         annotator.is_inside_box(
-            Point3.from_iterable(offset),
-            Point3(0.0, 0.0, 0.0),
+            Point3Dimensional.from_iterable(offset),
+            Point3Dimensional(0.0, 0.0, 0.0),
             box_size(annotator),
             direction,
             right,
@@ -159,8 +162,8 @@ class FurnitureSide:
         :return: Whether the annotator finds the person in the region of this side.
         """
         return annotator.is_inside_box(
-            Point3.from_iterable(offset),
-            Point3(0.0, 0.0, 0.0),
+            Point3Dimensional.from_iterable(offset),
+            Point3Dimensional(0.0, 0.0, 0.0),
             box_size(annotator),
             self.direction,
             np.array([1.0, 0.0, 0.0]),
@@ -271,8 +274,8 @@ def test_direction_keeps_the_height_limit() -> None:
     parameters = annotator.descriptor.parameters
 
     assert not annotator.is_inside_box(
-        Point3(parameters.box_x / 2.0, 0.0, parameters.box_z / 2.0 + 0.05),
-        Point3(0.0, 0.0, 0.0),
+        Point3Dimensional(parameters.box_x / 2.0, 0.0, parameters.box_z / 2.0 + 0.05),
+        Point3Dimensional(0.0, 0.0, 0.0),
         box_size(annotator),
         "right",
         np.array([1.0, 0.0, 0.0]),
@@ -287,8 +290,8 @@ def test_unknown_direction_searches_the_whole_box() -> None:
     annotator = furniture_filter()
 
     assert annotator.is_inside_box(
-        Point3(-0.5, 0.0, 0.0),
-        Point3(0.0, 0.0, 0.0),
+        Point3Dimensional(-0.5, 0.0, 0.0),
+        Point3Dimensional(0.0, 0.0, 0.0),
         box_size(annotator),
         "above",
         np.array([1.0, 0.0, 0.0]),
@@ -313,8 +316,8 @@ def test_unknown_direction_ends_at_the_border_of_the_whole_box(
     assert (
         bool(
             annotator.is_inside_box(
-                Point3.from_iterable(half_box * [fraction_of_half_width, 1.0, 1.0]),
-                Point3(0.0, 0.0, 0.0),
+                Point3Dimensional.from_iterable(half_box * [fraction_of_half_width, 1.0, 1.0]),
+                Point3Dimensional(0.0, 0.0, 0.0),
                 box_size(annotator),
                 "above",
                 np.array([1.0, 0.0, 0.0]),
@@ -445,7 +448,7 @@ def test_person_on_the_queried_side_of_the_furniture_is_kept() -> None:
     # The camera looks along the world x axis with the image right along the world -y
     # axis, as a robot's head camera does.
     scene = GpsrScene(
-        world_T_camera=HomogeneousTransformationMatrix.from_xyz_rpy(
+        world_T_camera=HomogeneousTransformationMatrix3Dimensional.from_xyz_rpy(
             roll=-math.pi / 2, yaw=-math.pi / 2
         )
     )

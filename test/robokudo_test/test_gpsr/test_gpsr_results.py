@@ -8,7 +8,9 @@ from __future__ import annotations
 from dataclasses import dataclass
 
 import pytest
-from krrood_spatial_math.spatial_types import HomogeneousTransformationMatrix
+from krrood_spatial_math.spatial_types import (
+    HomogeneousTransformationMatrix3Dimensional,
+)
 from py_trees.common import Status
 from robokudo.annotators.gpsr.belief_state import BeliefEntry, EntityType
 from robokudo.annotators.gpsr.gpsr_results import (
@@ -165,7 +167,7 @@ def test_answered_person_carries_its_position_in_the_world_frame(
     The person's position is answered in the world frame the camera pose refers to, not
     relative to the camera.
     """
-    scene.world_T_camera = HomogeneousTransformationMatrix.from_xyz_rpy(x=3.0, y=1.0)
+    scene.world_T_camera = HomogeneousTransformationMatrix3Dimensional.from_xyz_rpy(x=3.0, y=1.0)
     scene.query.obj.attribute = answered_query.queried_attribute
     annotator = answered_query.result_annotator()
     scene.place_in_pipeline(annotator)

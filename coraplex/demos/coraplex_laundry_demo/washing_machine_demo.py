@@ -21,11 +21,11 @@ from cramph.composites import Sequence
 from cramph.context import ContextExtension, StatechartContext
 from cramph.statechart import Statechart
 from krrood_spatial_math.spatial_types import (
-    Pose,
-    Pose2D,
+    Pose3Dimensional,
     RotationMatrix,
-    Vector3,
+    Vector3Dimensional,
 )
+from krrood_spatial_math.spatial_types_2_dimensional import Pose2Dimensional
 from semantic_digital_twin.grasping.grasp_candidates import GraspCandidate
 from semantic_digital_twin.predefined_maps.kitchen_environment import (
     KitchenEnvironment,
@@ -105,16 +105,16 @@ class LaundryDemonstration(RobotDemonstration):
         )
         grasp = GraspCandidate(
             door.handle,
-            Pose(
+            Pose3Dimensional(
                 orientation=RotationMatrix.from_vectors(
-                    x=Vector3(0, 0, -1, reference_frame=handle),
-                    y=Vector3(1, 0, 0, reference_frame=handle),
+                    x=Vector3Dimensional(0, 0, -1, reference_frame=handle),
+                    y=Vector3Dimensional(1, 0, 0, reference_frame=handle),
                 ).quaternion,
                 reference_frame=handle,
             ),
         )
         standing_pose = world.transform(
-            Pose.from_xyz_rpy(
+            Pose3Dimensional.from_xyz_rpy(
                 x=-self.standing_distance, reference_frame=washing_machine.root
             ),
             world.root,
@@ -124,7 +124,7 @@ class LaundryDemonstration(RobotDemonstration):
             node=Sequence(
                 nodes=[
                     ParkArmsAction(arms=robot.all_arms),
-                    NavigateAction(planar_goal_pose=Pose2D.from_pose(standing_pose)),
+                    NavigateAction(planar_goal_pose=Pose2Dimensional.from_pose(standing_pose)),
                     OpenAction(grasp_candidate=grasp, arm=arm),
                     ParkArmsAction(arms=robot.all_arms),
                 ]

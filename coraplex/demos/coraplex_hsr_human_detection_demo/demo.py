@@ -31,7 +31,10 @@ from cramph.statechart import Statechart
 from cramph.threaded_nodes import FunctionCall
 from krrood.patterns.called_positionally import called_positionally
 from krrood.patterns.path_enumeration import PathEnumeration
-from krrood_spatial_math.spatial_types import HomogeneousTransformationMatrix, Pose
+from krrood_spatial_math.spatial_types import (
+    HomogeneousTransformationMatrix3Dimensional,
+    Pose3Dimensional,
+)
 from robokudo.io.simulated_camera import RoboKudoSimulatedPerception
 from robokudo.scripts.query_test_client import PrettyResultPrinter
 from robokudo_msgs.action import Query
@@ -110,7 +113,7 @@ class HumanDetectionDemonstration(RobotDemonstration):
         default_factory=lambda: BodySpecification.box(
             SceneBody.FLOOR,
             Scale(8.0, 8.0, 0.02),
-            parent_T_self=HomogeneousTransformationMatrix.from_xyz_rpy(z=-0.01),
+            parent_T_self=HomogeneousTransformationMatrix3Dimensional.from_xyz_rpy(z=-0.01),
         )
     )
     """
@@ -160,7 +163,7 @@ class HumanDetectionDemonstration(RobotDemonstration):
             root_connection=FixedConnection(
                 parent=world.root,
                 child=human.root,
-                parent_T_connection_expression=HomogeneousTransformationMatrix.from_xyz_rpy(
+                parent_T_connection_expression=HomogeneousTransformationMatrix3Dimensional.from_xyz_rpy(
                     y=self.human_distance, yaw=-numpy.pi / 2
                 ),
             ),
@@ -184,7 +187,7 @@ class HumanDetectionDemonstration(RobotDemonstration):
         human = context.world.get_body_by_name(SceneBody.HUMAN)
         steps: list[StatechartNode] = [
             ParkArmsAction(arms=robot.all_arms),
-            FaceAtAction(look_target=Pose.from_xyz_rpy(reference_frame=human)),
+            FaceAtAction(look_target=Pose3Dimensional.from_xyz_rpy(reference_frame=human)),
         ]
         if self.simulated_perception is not None:
             query_task = RoboKudoQueryTask(query=self.query)
