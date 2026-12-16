@@ -5,9 +5,10 @@ The HSR starts in the door and tidies up the kitchen:
 1. Fanta from the dining table onto the shelf, next to the cola
 2. Soup from the dining table onto an empty shelf layer
 3. Chips from the dining table into the trash can
-4. Cereal from the small table (`coffee_table`) onto the dining table
-5. Milk from the small table onto the dining table, next to the cereal
-6. Asks for the dishwasher to be opened, waits 10 seconds and picks up the dishwasher tab
+4. Cereal from the small extra table (`coffee_table`) onto the dining table
+5. Mayonnaise from the small table onto the dining table, next to the cereal
+6. Picks up the dishwasher tab from the small table, carries it to the dishwasher, asks for the dishwasher to be opened
+   and waits 10 seconds
 
 > **Note:** picking up and placing are still placeholders. The robot drives, looks and speaks, but only parks its arm
 > where it should handle an object, and every object stays where it is.

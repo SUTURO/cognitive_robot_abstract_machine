@@ -89,7 +89,6 @@ class Station(Enum):
         furniture=KitchenFurniture.DINING_TABLE,
         facing_yaw=np.pi,
         edge_distance=0.635,
-        viewing_torso_state=TorsoState.HIGH,
     )
     """
     East of the dining table, on the open side of the room.
@@ -125,15 +124,4 @@ class Station(Enum):
     )
     """
     Before the dishwasher, out of the way of its door and of whoever opens it.
-    """
-
-    DISHWASHER_TAB = FurnitureApproach(
-        furniture=KitchenFurniture.COUNTER_TOP,
-        facing_yaw=0.0,
-        edge_distance=0.635,
-        leftward_offset=0.575,
-        viewing_torso_state=TorsoState.HIGH,
-    )
-    """
-    Before the dishwasher tab on the counter, beside the open door of the dishwasher.
     """

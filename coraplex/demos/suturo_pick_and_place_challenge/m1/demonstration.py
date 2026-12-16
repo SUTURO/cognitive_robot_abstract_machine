@@ -126,7 +126,7 @@ class ObjectTransport:
 class PickAndPlaceDemonstration(HasKitchenScene, NavigationDemonstration):
     """
     The HSR starts in the door, carries out :attr:`transports` one after the other, then
-    asks for the dishwasher to be opened and picks up the dishwasher tab.
+    picks up the dishwasher tab and asks for the dishwasher to be opened.
     """
 
     ros_node_name: str = "hsr_pick_and_place_m1_demo"
@@ -163,7 +163,7 @@ class PickAndPlaceDemonstration(HasKitchenScene, NavigationDemonstration):
                 destination=Station.DINING_TABLE,
             ),
             ObjectTransport(
-                transported_object=ChallengeObject.MILK,
+                transported_object=ChallengeObject.MAYONNAISE,
                 source=Station.SMALL_TABLE,
                 destination=Station.DINING_TABLE,
                 neighbour=ChallengeObject.CEREAL,
@@ -177,12 +177,13 @@ class PickAndPlaceDemonstration(HasKitchenScene, NavigationDemonstration):
     dishwasher_tab_transport: ObjectTransport = field(
         default_factory=lambda: ObjectTransport(
             transported_object=ChallengeObject.DISHWASHER_TAB,
-            source=Station.DISHWASHER_TAB,
+            source=Station.SMALL_TABLE,
             destination=None,
         )
     )
     """
-    What the robot does with the dishwasher tab once the dishwasher is open.
+    The dishwasher tab the robot picks up and holds while it asks for the dishwasher to
+    be opened.
     """
 
     dishwasher_opening_time: timedelta = timedelta(seconds=10)
@@ -242,8 +243,8 @@ class PickAndPlaceDemonstration(HasKitchenScene, NavigationDemonstration):
     def perform_plan(self, world: World) -> None:
         """
         Does what :meth:`~coraplex.demonstrations.RobotDemonstration.perform_plan` does,
-        then carries out :attr:`transports`, asks for the dishwasher to be opened and
-        carries out :attr:`dishwasher_tab_transport`.
+        then carries out :attr:`transports` and :attr:`dishwasher_tab_transport` and
+        asks for the dishwasher to be opened.
         """
         super().perform_plan(world)
         run = PlanRun(
@@ -254,8 +255,8 @@ class PickAndPlaceDemonstration(HasKitchenScene, NavigationDemonstration):
         )
         for transport in self.transports:
             run.transport_object(transport=transport)
-        run.ask_to_open_dishwasher()
         run.transport_object(transport=self.dishwasher_tab_transport)
+        run.ask_to_open_dishwasher()
 
     @staticmethod
     def build_sequence_statechart(

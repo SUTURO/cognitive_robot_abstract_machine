@@ -46,7 +46,7 @@ from semantic_digital_twin.world_description.geometry import Cylinder, Mesh
 from semantic_digital_twin.world_description.shape_collection import ShapeCollection
 from typing_extensions import TYPE_CHECKING
 
-from perception.shelf_ontology import BreakfastCereal, MilkDrink, Soda
+from perception.shelf_ontology import BreakfastCereal, PantryFood, Soda
 
 if TYPE_CHECKING:
     from semantic_digital_twin.semantic_annotations.mixins import (
@@ -79,7 +79,7 @@ class SceneFile(PathEnumeration):
     """
 
     CEREAL = ResourceDirectory.OBJECTS / "breakfast_cereal.stl"
-    MILK = ResourceDirectory.OBJECTS / "milk.stl"
+    MAYONNAISE = ResourceDirectory.OBJECTS / "mayonnaise.stl"
     SODA = ResourceDirectory.OBJECTS / "Static_CokeBottle.stl"
     DISHWASHER_TAB = ResourceDirectory.OBJECTS / "dishwasher_tab.stl"
 
@@ -108,13 +108,8 @@ class KitchenFurniture(StrEnum):
 
     COFFEE_TABLE = "coffee_table"
     """
-    The low table in front of the sofa in the living room, the small table of the
+    The low table in front of the sofa in the living room, the small extra table of the
     challenge.
-    """
-
-    COUNTER_TOP = "counter_top"
-    """
-    The worktop above the dishwasher, on which the dishwasher tab lies.
     """
 
     DISHWASHER = "dishwasher"
@@ -141,7 +136,7 @@ class ChallengeObject(StrEnum):
     """
 
     CEREAL = "cereal"
-    MILK = "milk"
+    MAYONNAISE = "mayonnaise"
     FANTA = "fanta"
     CHIPS = "chips"
     SOUP = "soup"
@@ -388,9 +383,9 @@ class KitchenScene:
     @classmethod
     def create_challenge_setup(cls) -> KitchenScene:
         """
-        :return: The setup of the challenge: cereal and milk on the small table, a
-            Fanta, chips and a soup can on the dining table, a dishwasher tab on the
-            counter beside the dishwasher, and a cola on an otherwise empty shelf.
+        :return: The setup of the challenge: cereal, mayonnaise and a dishwasher tab on
+            the small table, a Fanta, chips and a soup can on the dining table, and a
+            cola on an otherwise empty shelf.
         """
         return cls(
             table_objects={
@@ -402,10 +397,16 @@ class KitchenScene:
                         spot=SpotOnSurface(x=0.0, y=-0.15),
                     ),
                     MeshPlacement(
-                        annotation_type=MilkDrink,
-                        body_name=ChallengeObject.MILK,
-                        mesh_file=SceneFile.MILK,
+                        annotation_type=PantryFood,
+                        body_name=ChallengeObject.MAYONNAISE,
+                        mesh_file=SceneFile.MAYONNAISE,
                         spot=SpotOnSurface(x=0.0, y=0.15),
+                    ),
+                    MeshPlacement(
+                        annotation_type=DishwasherTab,
+                        body_name=ChallengeObject.DISHWASHER_TAB,
+                        mesh_file=SceneFile.DISHWASHER_TAB,
+                        spot=SpotOnSurface(x=0.0, y=0.35),
                     ),
                 ],
                 KitchenFurniture.DINING_TABLE: [
@@ -428,14 +429,6 @@ class KitchenScene:
                         diameter=0.067,
                         height=0.101,
                         spot=SpotOnSurface(x=0.15, y=0.3, yaw=np.pi),
-                    ),
-                ],
-                KitchenFurniture.COUNTER_TOP: [
-                    MeshPlacement(
-                        annotation_type=DishwasherTab,
-                        body_name=ChallengeObject.DISHWASHER_TAB,
-                        mesh_file=SceneFile.DISHWASHER_TAB,
-                        spot=SpotOnSurface(x=-0.19, y=0.575),
                     ),
                 ],
             },
