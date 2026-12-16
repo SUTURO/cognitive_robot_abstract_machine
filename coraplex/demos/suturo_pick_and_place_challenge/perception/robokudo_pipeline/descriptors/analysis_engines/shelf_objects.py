@@ -43,7 +43,7 @@ class AnalysisEngine(AnalysisEngineInterface):
     :class:`TexturedObject` first with the pose FoundationPose estimates.
     """
 
-    pretrained_model: str = str(ModelFile.ULTIMATE_MODEL_V26)
+    pretrained_model: str = str(ModelFile.ULTIMATE_MODEL_V11)
     """
     Absolute path of the YOLO weights, so RoboKudo's own models directory is not read.
     """
