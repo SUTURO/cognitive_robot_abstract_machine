@@ -338,7 +338,10 @@ class CameraPerception(Perception):
                         class_name=seen_object_pose.class_name,
                         region=HorizontalRegion.from_horizontal_fraction(
                             horizontal_fraction=float(
-                                (surface_box.max_y - seen_object_pose.robot_T_object.y)
+                                (
+                                    surface_box.max_y
+                                    - float(seen_object_pose.robot_T_object.y)
+                                )
                                 / (surface_box.max_y - surface_box.min_y)
                             )
                         ),
