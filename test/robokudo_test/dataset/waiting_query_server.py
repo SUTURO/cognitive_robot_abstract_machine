@@ -29,12 +29,6 @@ class WaitingQueryServer:
     The current query, taken up or still waiting, or ``None`` once it ended.
     """
 
-    def is_active(self) -> bool:
-        """
-        :return: Whether a pipeline took up the current query and has not finished it.
-        """
-        return self.query is not None and self.new_query is None
-
     def destroy(self) -> None:
         """
         Release nothing, as the stand-in holds no ROS resources.
