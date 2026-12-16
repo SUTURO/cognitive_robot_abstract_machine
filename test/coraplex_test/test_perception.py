@@ -16,6 +16,7 @@ import time
 from copy import deepcopy
 from dataclasses import dataclass, field
 from datetime import timedelta
+from enum import StrEnum
 from unittest.mock import Mock
 
 import numpy as np
@@ -23,7 +24,7 @@ import pytest
 import rclpy
 import coraplex.perception as perception_module
 from coraplex.robot_plans.actions.core.exceptions import DetectionTargetMissing
-from rclpy.action import ActionServer, CancelResponse
+from rclpy.action import ActionServer
 from rclpy.action.server import ServerGoalHandle
 from rclpy.callback_groups import ReentrantCallbackGroup
 from rclpy.executors import MultiThreadedExecutor, SingleThreadedExecutor
@@ -1771,12 +1772,39 @@ def test_detect_seats_action_asks_robokudo_on_the_real_robot(
 # %% the pinch RoboKudo's doing-laundry engine records on the laundry in the shared world
 
 
+class GraspAnswer(StrEnum):
+    """
+    How the stand-in doing-laundry engine answers a T-shirt pile query.
+    """
+
+    WITH_GRASP = "with_grasp"
+    """
+    It records its pinch on the laundry and answers with the grasp.
+    """
+
+    WITH_GRASP_RECORDED_LATER = "with_grasp_recorded_later"
+    """
+    It answers with the grasp and records the pinch only a moment later, as the
+    engine's world updates can arrive after its answer.
+    """
+
+    WITHOUT_GRASP = "without_grasp"
+    """
+    It found no grasp and answers with no designators.
+    """
+
+    ABORTED = "aborted"
+    """
+    It aborts the query.
+    """
+
+
 @dataclass(kw_only=True)
 class GraspRecordingQueryServer:
     """
-    Action server standing in for RoboKudo's doing-laundry engine: from when a query
-    arrives it records a fixed pinch on laundry of the world it shares, frame after
-    frame until the query is canceled, or, without a pinch, aborts the query at once.
+    Action server standing in for RoboKudo's doing-laundry engine, answering each query
+    once as its :attr:`answer` says, with a fixed pinch on laundry of the world it
+    shares.
     """
 
     laundry: Cloth
@@ -1784,29 +1812,24 @@ class GraspRecordingQueryServer:
     The laundry in the shared world the pinch is recorded on.
     """
 
-    world_T_grasp: HomogeneousTransformationMatrix | None
+    world_T_grasp: HomogeneousTransformationMatrix
     """
-    The pinch to record, None to record none.
+    The pinch to record.
     """
 
-    frame_period: timedelta = field(default=timedelta(milliseconds=50))
+    answer: GraspAnswer
     """
-    How long the server waits between two frames it records the pinch in.
+    How the server answers.
+    """
+
+    recording_delay: timedelta = field(default=timedelta(milliseconds=200))
+    """
+    How long after its answer the server records the pinch, when it records it later.
     """
 
     received_queries: list[str] = field(default_factory=list)
     """
     The names of the queries the server received, in order.
-    """
-
-    query_canceled: threading.Event = field(default_factory=threading.Event)
-    """
-    Set once a client canceled a streaming query.
-    """
-
-    stopped: threading.Event = field(default_factory=threading.Event)
-    """
-    Set once the server is stopped, which ends any stream still running.
     """
 
     node: Node = field(init=False)
@@ -1821,7 +1844,7 @@ class GraspRecordingQueryServer:
 
     executor: MultiThreadedExecutor = field(init=False)
     """
-    The executor serving cancel requests while a query streams.
+    The executor serving the queries.
     """
 
     thread: threading.Thread = field(init=False)
@@ -1835,43 +1858,52 @@ class GraspRecordingQueryServer:
             self.node,
             get_action(DoingLaundryInterface.QUERY_ACTION_TYPE),
             ROBOKUDO_QUERY_ACTION_NAME,
-            self.record_grasp,
+            self.answer_query,
             callback_group=ReentrantCallbackGroup(),
-            cancel_callback=lambda cancel_request: CancelResponse.ACCEPT,
         )
         self.executor = MultiThreadedExecutor()
         self.executor.add_node(self.node)
         self.thread = threading.Thread(target=self.executor.spin, daemon=True)
         self.thread.start()
 
-    @called_positionally
-    def record_grasp(self, goal_handle: ServerGoalHandle) -> Any:
+    def record_pinch(self) -> None:
         """
-        Record :attr:`world_T_grasp` as the pinch on :attr:`laundry` in every frame
-        until the query is canceled, or abort it without one.
+        Record :attr:`world_T_grasp` as the pinch on :attr:`laundry`.
+        """
+        with self.laundry._world.modify_world():
+            self.laundry.update_pinch_pose(pinch_pose=self.world_T_grasp.pose)
+
+    @called_positionally
+    def answer_query(self, goal_handle: ServerGoalHandle) -> Any:
+        """
+        Answer the query once as :attr:`answer` says.
 
         :param goal_handle: The query.
-        :return: The query's empty result.
+        :return: The query's result.
         """
+        from geometry_msgs.msg import PoseStamped
+        from robokudo_msgs.msg import ObjectDesignator
+
         self.received_queries.append(goal_handle.request.query)
         result = get_action(DoingLaundryInterface.QUERY_ACTION_TYPE).Result()
-        if self.world_T_grasp is None:
+        if self.answer is GraspAnswer.ABORTED:
             goal_handle.abort()
             return result
-        world = self.laundry._world
-        while not goal_handle.is_cancel_requested and not self.stopped.is_set():
-            with world.modify_world():
-                self.laundry.update_pinch_pose(pinch_pose=self.world_T_grasp.pose)
-            time.sleep(self.frame_period.total_seconds())
-        self.query_canceled.set()
-        goal_handle.canceled()
+        if self.answer is GraspAnswer.WITH_GRASP:
+            self.record_pinch()
+        if self.answer is GraspAnswer.WITH_GRASP_RECORDED_LATER:
+            threading.Timer(
+                self.recording_delay.total_seconds(), self.record_pinch
+            ).start()
+        if self.answer is not GraspAnswer.WITHOUT_GRASP:
+            result.res = [ObjectDesignator(pose=[PoseStamped()])]
+        goal_handle.succeed()
         return result
 
     def stop(self) -> None:
         """
-        End any stream and shut the server down.
+        Shut the server down.
         """
-        self.stopped.set()
         self.server.destroy()
         self.executor.shutdown()
         self.thread.join(timeout=2.0)
@@ -1879,22 +1911,22 @@ class GraspRecordingQueryServer:
 
 
 @pytest.fixture
-def doing_laundry_engine(rclpy_node, laundry):
+def doing_laundry_engine(rclpy_node, laundry, recorded_grasp):
     """
-    Start a stand-in doing-laundry engine recording whatever pinch a test asks it to on
-    the laundry.
+    Start a stand-in doing-laundry engine answering as a test asks it to, with the
+    recorded grasp as its pinch on the laundry.
     """
     pytest.importorskip("robokudo_msgs")
     started = []
 
-    def start(
-        world_T_grasp: HomogeneousTransformationMatrix | None,
-    ) -> GraspRecordingQueryServer:
+    def start(answer: GraspAnswer) -> GraspRecordingQueryServer:
         """
-        :param world_T_grasp: The pinch to record, None to record none.
+        :param answer: How the engine answers.
         :return: The started engine.
         """
-        server = GraspRecordingQueryServer(laundry=laundry, world_T_grasp=world_T_grasp)
+        server = GraspRecordingQueryServer(
+            laundry=laundry, world_T_grasp=recorded_grasp, answer=answer
+        )
         started.append(server)
         return server
 
@@ -1937,7 +1969,7 @@ def test_the_pinch_the_engine_records_on_the_laundry_is_observed(
     """
     The node succeeds once the engine recorded its pinch on the laundry.
     """
-    doing_laundry_engine(world_T_grasp=recorded_grasp)
+    doing_laundry_engine(answer=GraspAnswer.WITH_GRASP)
     node = LaundryGraspPerception(laundry=laundry)
     build_perception_task(node, laundry._world, rclpy_node)
 
@@ -1953,10 +1985,10 @@ def test_a_camera_frame_is_published_on_every_tick_after_the_query_is_sent(
     laundry, rclpy_node, doing_laundry_engine
 ) -> None:
     """
-    The engine reads frames for as long as its query runs, so a camera that publishes
-    only when asked is asked on every tick after the one sending the query.
+    The engine reads a frame for its query, so a camera that publishes only when asked
+    is asked on every tick after the one sending the query.
     """
-    doing_laundry_engine(world_T_grasp=None)
+    doing_laundry_engine(answer=GraspAnswer.ABORTED)
     node = LaundryGraspPerception(laundry=laundry)
     chart = build_perception_task(node, laundry._world, rclpy_node)
     published_frames = []
@@ -1983,7 +2015,7 @@ def test_a_pinch_recorded_before_the_query_is_not_taken_for_its_answer(
     """
     with laundry._world.modify_world():
         laundry.update_pinch_pose(pinch_pose=recorded_grasp.pose)
-    doing_laundry_engine(world_T_grasp=None)
+    doing_laundry_engine(answer=GraspAnswer.ABORTED)
     node = LaundryGraspPerception(laundry=laundry)
     build_perception_task(node, laundry._world, rclpy_node)
 
@@ -1998,7 +2030,7 @@ def test_the_engine_is_asked_for_its_t_shirt_pile_grasp(
     """
     The pinch on the laundry is what the engine records after the T-shirt pile query.
     """
-    engine = doing_laundry_engine(world_T_grasp=recorded_grasp)
+    engine = doing_laundry_engine(answer=GraspAnswer.WITH_GRASP)
     node = LaundryGraspPerception(laundry=laundry)
     build_perception_task(node, laundry._world, rclpy_node)
 
@@ -2008,31 +2040,49 @@ def test_the_engine_is_asked_for_its_t_shirt_pile_grasp(
     assert engine.received_queries == [DoingLaundryInterface.T_SHIRT_PILE_QUERY]
 
 
-def test_ending_the_node_cancels_the_streaming_query(
+def test_a_pinch_recorded_after_the_answer_is_waited_for(
     laundry, recorded_grasp, rclpy_node, doing_laundry_engine
 ) -> None:
     """
-    The engine streams until it is told to stop, so the node stops it once it is done.
+    The engine's world updates may arrive after its answer, so the node waits for the
+    pinch instead of failing when the answer arrives first.
     """
-    engine = doing_laundry_engine(world_T_grasp=recorded_grasp)
+    doing_laundry_engine(answer=GraspAnswer.WITH_GRASP_RECORDED_LATER)
     node = LaundryGraspPerception(laundry=laundry)
     build_perception_task(node, laundry._world, rclpy_node)
+
     node.on_start()
-    tick_until_observed(node)
 
-    node.on_end()
+    assert tick_until_observed(node) == ObservationStateValue.TRUE
+    assert laundry.pinch_pose.to_np().flatten().tolist() == (
+        pytest.approx(recorded_grasp.to_np().flatten().tolist())
+    )
 
-    assert engine.query_canceled.wait(timeout=10.0)
 
-
-def test_a_query_ended_without_a_grasp_fails_the_node(
+def test_an_answer_without_a_grasp_fails_the_node(
     laundry, rclpy_node, doing_laundry_engine
 ) -> None:
     """
-    A query the engine aborts before it recorded a pinch fails the node, instead of
-    leaving it waiting for a pinch that never comes.
+    An engine that found no grasp in its frame answers with none, which fails the node.
     """
-    doing_laundry_engine(world_T_grasp=None)
+    doing_laundry_engine(answer=GraspAnswer.WITHOUT_GRASP)
+    node = LaundryGraspPerception(laundry=laundry)
+    build_perception_task(node, laundry._world, rclpy_node)
+
+    node.on_start()
+
+    assert tick_until_observed(node) == ObservationStateValue.FALSE
+    assert laundry.pinch_pose is None
+
+
+def test_an_aborted_query_fails_the_node(
+    laundry, rclpy_node, doing_laundry_engine
+) -> None:
+    """
+    A query the engine aborts fails the node, instead of leaving it waiting for a pinch
+    that never comes.
+    """
+    doing_laundry_engine(answer=GraspAnswer.ABORTED)
     node = LaundryGraspPerception(laundry=laundry)
     build_perception_task(node, laundry._world, rclpy_node)
 

@@ -1040,8 +1040,8 @@ class DoingLaundryInterface(StrEnum):
 
     T_SHIRT_PILE_QUERY = "tshirt-pile"
     """
-    The query after which the engine records a grasp on the laundry in a basket in the
-    world it shares, frame after frame until the query is canceled.
+    The query the engine answers once with the grasp on the laundry in each basket in
+    view, recording each grasp as the pinch on the laundry in the world it shares.
     """
 
     FIND_BASKET_QUERY = "find-basket"
@@ -1127,13 +1127,6 @@ class DoingLaundryQuery:
         self.action_client.send_goal_async(
             get_action(DoingLaundryInterface.QUERY_ACTION_TYPE).Goal(query=self.query)
         ).add_done_callback(self._keep_goal_handle)
-
-    def cancel(self) -> None:
-        """
-        Cancel the query, if the engine accepted it.
-        """
-        if self.goal_handle is not None and self.goal_handle.accepted:
-            self.goal_handle.cancel_goal_async()
 
     @called_positionally
     def _keep_goal_handle(self, goal_response: Future) -> None:
@@ -1313,8 +1306,12 @@ class LaundryBasketPerception(SucceedsOnObservingTrue, FailsOnObservingFalse):
 class LaundryGraspPerception(SucceedsOnObservingTrue, FailsOnObservingFalse):
     """
     Statechart node that asks RoboKudo's doing-laundry engine where to take hold of the
-    laundry in a basket and observes the first pinch the engine records on the laundry
-    in the world it shares after the query. Ending the node cancels the query.
+    laundry in a basket, which the engine records as the pinch on the laundry in the
+    world it shares, and observes that pinch once the engine answered with a grasp.
+
+    .. note::
+       The engine's world updates may arrive after its answer, so the node waits until
+       the laundry holds a pinch other than the one it held before the query.
     """
 
     laundry: Cloth
@@ -1381,8 +1378,9 @@ class LaundryGraspPerception(SucceedsOnObservingTrue, FailsOnObservingFalse):
     def on_tick(self) -> ObservationStateValue | None:
         """
         :meth:`StatechartNode.on_tick`, sending the query once started, publishing a
-        camera frame on every later tick, and observing true once the engine recorded a
-        pinch on the laundry and false once the query ended without one.
+        camera frame on every later tick, and observing true once the engine answered
+        with a grasp and recorded its pinch on the laundry, and false once the engine
+        rejected the query or answered it without a grasp.
 
         :raises PerceptionSourceUnavailable: If RoboKudo's query action is not served
             within :attr:`server_timeout`.
@@ -1391,26 +1389,23 @@ class LaundryGraspPerception(SucceedsOnObservingTrue, FailsOnObservingFalse):
             self._send_query()
             return None
         CameraFrameCapture.capture_available_frame(context=self.context)
-        pinch = self.laundry.pinch_pose
-        if pinch is not None and pinch is not self._pinch_before_query:
-            world = self.context.world
-            world_T_pinch = world.transform(pinch, world.root)
-            logger.info(
-                f"RoboKudo recorded a pinch on the laundry at "
-                f"x={float(world_T_pinch.x):.2f} y={float(world_T_pinch.y):.2f} "
-                f"z={float(world_T_pinch.z):.2f} in {world.root.name}."
-            )
-            return ObservationStateValue.TRUE
-        if self._query.was_rejected or self._query.has_ended:
-            logger.warning(
-                "RoboKudo ended the T-shirt pile query without recording a pinch."
-            )
+        if self._query.was_rejected:
+            logger.warning("RoboKudo rejected the T-shirt pile query.")
             return ObservationStateValue.FALSE
-        return None
-
-    def on_end(self) -> None:
-        """
-        :meth:`StatechartNode.on_end`, canceling the query, which the engine otherwise
-        streams until a newer query arrives.
-        """
-        self._query.cancel()
+        if not self._query.has_ended:
+            return None
+        designators = self._query.result.result().result.res
+        if not any(designator.pose for designator in designators):
+            logger.warning("RoboKudo answered the T-shirt pile query without a grasp.")
+            return ObservationStateValue.FALSE
+        pinch = self.laundry.pinch_pose
+        if pinch is None or pinch is self._pinch_before_query:
+            return None
+        world = self.context.world
+        world_T_pinch = world.transform(pinch, world.root)
+        logger.info(
+            f"RoboKudo recorded a pinch on the laundry at "
+            f"x={float(world_T_pinch.x):.2f} y={float(world_T_pinch.y):.2f} "
+            f"z={float(world_T_pinch.z):.2f} in {world.root.name}."
+        )
+        return ObservationStateValue.TRUE
