@@ -220,9 +220,9 @@ class ChallengeObjectClassNames(Enum):
         challenge_object=ChallengeObject.CEREAL,
         class_names=(TexturedObject.MUESLI_VITALIS_BOX_NUTMIX,),
     )
-    MILK = DetectedChallengeObject(
-        challenge_object=ChallengeObject.MILK,
-        class_names=(TexturedObject.MILK_MILSANI_PACK_LACTOSEFREE,),
+    MAYONNAISE = DetectedChallengeObject(
+        challenge_object=ChallengeObject.MAYONNAISE,
+        class_names=(TexturedObject.MAYONNAISE_REMIA_BOTTLE,),
     )
     FANTA = DetectedChallengeObject(
         challenge_object=ChallengeObject.FANTA,
