@@ -276,7 +276,8 @@ class CameraPerception(Perception):
 
     robot_base: KinematicStructureEntity
     """
-    The root of the robot, from whose view an object stands on the left or the right.
+    The root of the robot, from whose view an object stands on the left or the right; an
+    object hanging below it is held by the robot.
     """
 
     contact_tolerance: float = 0.03
@@ -416,6 +417,9 @@ class CameraPerception(Perception):
         :return: The objects of the challenge among ``seen_object_poses`` that the robot
             does not hold.
         """
+        robot_bodies = self.world.get_kinematic_structure_entities_of_branch(
+            self.robot_base
+        )
         seen_objects = []
         for seen_object_pose in seen_object_poses:
             challenge_object = ChallengeObjectClassNames.find_challenge_object(
@@ -424,12 +428,12 @@ class CameraPerception(Perception):
             if challenge_object is None:
                 continue
             body = self.world.get_semantic_annotation_by_name(challenge_object).root
-            if body.parent_connection.parent is not self.world.root:
+            if body in robot_bodies:
                 # Temporary diagnostics; remove after.
                 self.querying.ros_node.get_logger().info(
-                    f"[see_objects]   {challenge_object} left out as held: its parent "
-                    f"is {body.parent_connection.parent.name.name}, not the world's "
-                    f"root {self.world.root.name.name}"
+                    f"[see_objects]   {challenge_object} left out as held: it hangs "
+                    f"below {self.robot_base.name.name}, on "
+                    f"{body.parent_connection.parent.name.name}"
                 )
                 continue
             body_bottom = (
