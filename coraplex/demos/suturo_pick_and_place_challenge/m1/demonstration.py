@@ -2,7 +2,7 @@
 The high-level plan of the pick-and-place demonstration of milestone 1: where the robot
 drives, what it says, and in which order it handles the objects.
 
-What it sees comes from :class:`~m1.perception.Perception`, how it picks up and places
+What it sees comes from :class:`~m1.robot_perception.Perception`, how it picks up and places
 objects from :class:`~m1.manipulation.Manipulation`.
 """
 
@@ -30,7 +30,7 @@ from typing_extensions import TYPE_CHECKING
 
 from demo_furniture_navigation import NavigationDemonstration
 from m1.manipulation import ArmManipulation, Manipulation, PlacementTarget
-from m1.perception import (
+from m1.robot_perception import (
     CameraPerception,
     Perception,
     ShelfLayerChoice,

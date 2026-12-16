@@ -1,7 +1,6 @@
 # Perception demos
 
-The RoboKudo pipeline and the YOLO weights are in [`robokudo_pipeline/`](robokudo_pipeline/README.md), which every demo
-of the challenge shares, milestone 1 included.
+The RoboKudo pipeline and the YOLO weights are in [`robokudo_pipeline/`](robokudo_pipeline/README.md).
 
 ## Before you start
 
@@ -26,10 +25,10 @@ Every path must lie in this repository. If not, put its packages first:
 export PYTHONPATH=$(ls -d <repository>/*/src | paste -sd:):$PYTHONPATH
 ```
 
-`iai_objects` has to be built after every new mesh, such as the dishwasher tab's, or RoboKudo does not find it:
+`iai_objects` has to be built after every new mesh.
 
 ```bash
-cd ~/ros_ws && colcon build --packages-select iai_objects
+cd ~/ros_ws && colcon build --packages-select iai_objects --merge-install
 ```
 
 ## `robot/` – on the real HSR
@@ -71,22 +70,9 @@ Giskard (`hsr_velocity.py`) starts as usual.
 
 Tests: `python -m pytest perception/robot/tests`.
 
-## `simulation/` – kinematic simulation in RViz2
-
-Set up the terminal as in [Before you start](#before-you-start); neither Giskard nor RoboKudo is needed.
-
-| Demo | Command | What the robot does |
-|---|---|---|
-| Shelf choice RViz | `python -m perception.simulation.shelf_choice_rviz_demo` | Drives before the cupboard, looks at its shelf layers from the top down and logs what stands on each, then takes the milk off the dining table and puts it onto the shelf layer that fits it best, logging why. |
-
-Follow it in RViz2 on `/semworld/viz_marker`; what the robot would say is logged in the terminal. The objects come from the
-world model, not from a camera.
-
-Tests: `python -m pytest perception/simulation/tests`.
-
 ## Shared code
 
-Every demo of the challenge, milestone 1 included, can import these:
+Every demo of the challenge can import these:
 
 - `shelf_ontology.py`: the categories of the RoboCup@Home rulebook, the class in the ontology of every class the YOLO
   model detects, and the choice of the shelf layer.

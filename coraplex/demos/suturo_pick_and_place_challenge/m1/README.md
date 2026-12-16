@@ -70,7 +70,7 @@ RViz another number.
 ### In PyCharm
 
 Right-click `run_kinematic_simulation.py` and choose *Run*, then add `ROS_DOMAIN_ID=87` to the environment variables of
-its run configuration. Do not mark `m1` as a sources root: its `perception.py` would hide the `perception` folder.
+its run configuration.
 
 ## On the real robot
 
@@ -121,7 +121,7 @@ Toya says the sentences with its own speech engine through `TalkAction`, and wai
 
 | Who | What to implement | Where to return it |
 |---|---|---|
-| Sedef | `Perception` in `perception.py`: which objects stand on a surface and the sentence about them, and which shelf layer suits an object and why | `create_perception` in `demonstration.py` |
+| Sedef | `Perception` in `robot_perception.py`: which objects stand on a surface and the sentence about them, and which shelf layer suits an object and why | `create_perception` in `demonstration.py` |
 | Marc | `Manipulation` in `manipulation.py`: the steps for picking up and placing an object | `create_manipulation` in `demonstration.py` |
 
 The docstrings of the two interfaces say what the plan expects. The order of the plan is in `demonstration.py`, the
