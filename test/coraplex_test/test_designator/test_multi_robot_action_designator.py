@@ -70,6 +70,7 @@ from coraplex.robot_plans.actions.core.robot_body import (
 )
 from coraplex.robot_plans.plan_transformations import (
     GetReadyToDriveToPickUp,
+    LiftHandAboveSupportBeforePickUp,
     OpenDrawerBeforeMoveAndPickUp,
     ParkArmsBeforeFirstAction,
 )
@@ -1859,7 +1860,18 @@ def test_a_room_search_moves_a_seen_object_without_turning_it(
 
     expand(search, robot_extensions(robot))
 
-    looks = [
+    assert {
+        look.detect.trust_detected_orientation for look in room_search_looks(search)
+    } == {False}
+
+
+def room_search_looks(search: SearchRoomAction) -> list[LookAtAndDetectAction]:
+    """
+    :param search: An expanded room search.
+    :return: The looks of all its surface searches, from close by and from another
+        direction.
+    """
+    return [
         look
         for surface_searches in (
             search.search_of_surface,
@@ -1868,7 +1880,43 @@ def test_a_room_search_moves_a_seen_object_without_turning_it(
         for surface_search in surface_searches.values()
         for look in surface_search.looks
     ]
-    assert {look.detect.trust_detected_orientation for look in looks} == {False}
+
+
+def test_a_room_search_asked_to_detect_only_in_its_room_hands_it_to_every_detection(
+    hsr_in_the_living_room: HSRB,
+) -> None:
+    """
+    Asked to, the search lets only what is seen in the searched room count, so an object
+    seen through a door in another room is not taken for the one searched for.
+    """
+    robot = hsr_in_the_living_room
+    world = robot._world
+    kitchen = world.get_semantic_annotation_by_name("kitchen")
+    search = SearchRoomAction(object_type=Milk, room=kitchen, detects_only_in_room=True)
+
+    expand(search, robot_extensions(robot))
+
+    assert {look.detect.detection_room for look in room_search_looks(search)} == {
+        kitchen
+    }
+
+
+def test_a_room_search_lets_what_it_detects_count_wherever_it_is_by_default(
+    hsr_in_the_living_room: HSRB,
+) -> None:
+    """
+    Unless asked to detect only in its room, the search hands no room to its detections,
+    so they answer with whatever is seen.
+    """
+    robot = hsr_in_the_living_room
+    world = robot._world
+    search = SearchRoomAction(
+        object_type=Milk, room=world.get_semantic_annotation_by_name("kitchen")
+    )
+
+    expand(search, robot_extensions(robot))
+
+    assert {look.detect.detection_room for look in room_search_looks(search)} == {None}
 
 
 def test_a_surface_search_raises_the_torso_just_high_enough_to_overlook_the_top(
@@ -2201,6 +2249,128 @@ def test_a_pick_up_only_gets_ready_to_drive_before_it_drives(
         FaceAndLookAtAction,
         PickUpAction,
     ]
+
+
+def lifted_pick_up_from(*, robot: HSRB, surface_name: str) -> MoveAndPickUpAction:
+    """
+    :return: A pick-up of a milk in the middle of the surface by the parked arm of the
+        robot, rewritten by :class:`GetReadyToDriveToPickUp` and
+        :class:`LiftHandAboveSupportBeforePickUp`.
+    """
+    world = robot._world
+    [arm] = robot.all_arms
+    arm.get_joint_state_by_type(StaticJointState.PARK).apply_to(world)
+    milk = place_on(
+        surface=world.get_semantic_annotation_by_name(surface_name),
+        annotation_type=Milk,
+        name="milk",
+    )
+    move_and_pick_up = MoveAndPickUpAction.from_standing_position(
+        standing_position=Pose2D(reference_frame=world.root),
+        grasp=milk.grasp_candidates()[0],
+        arm=arm,
+    )
+    executor = simulated_executor(
+        [
+            *robot_extensions(robot),
+            PlanRewriting(
+                transformations=[
+                    GetReadyToDriveToPickUp(),
+                    LiftHandAboveSupportBeforePickUp(),
+                ]
+            ),
+        ]
+    )
+    executor.prepare(statechart_of(executor, Sequence(nodes=[move_and_pick_up])))
+    return move_and_pick_up
+
+
+def test_a_pick_up_moves_the_torso_once_the_robot_stands_and_faces_the_object(
+    hsr_in_the_living_room: HSRB,
+) -> None:
+    """
+    The torso stays low for the drive and moves only between facing the object and
+    reaching for it.
+    """
+    move_and_pick_up = lifted_pick_up_from(
+        robot=hsr_in_the_living_room, surface_name="counter_top"
+    )
+
+    assert [type(step) for step in move_and_pick_up.nodes] == [
+        GetReadyToDriveAction,
+        NavigateAction,
+        FaceAndLookAtAction,
+        MoveTorsoAction,
+        PickUpAction,
+    ]
+
+
+@pytest.mark.parametrize(
+    ("surface_name", "torso_state"),
+    [("counter_top", TorsoState.MID), ("coffee_table", TorsoState.LOW)],
+)
+def test_a_pick_up_lifts_the_parked_hand_above_the_surface_of_the_object(
+    hsr_in_the_living_room: HSRB, surface_name: str, torso_state: TorsoState
+) -> None:
+    """
+    The parked hand of the HSR hangs below the top of the counter with the torso low, so
+    the reach would sweep it through the edge of the counter; a coffee table is low
+    enough for the hand to stay where it is.
+    """
+    move_and_pick_up = lifted_pick_up_from(
+        robot=hsr_in_the_living_room, surface_name=surface_name
+    )
+
+    [torso_move] = [
+        step for step in move_and_pick_up.nodes if isinstance(step, MoveTorsoAction)
+    ]
+    assert torso_move.torso_state is torso_state
+
+
+@pytest.mark.parametrize(
+    "surface_name", ["counter_top", "dining_table", "desk", "coffee_table"]
+)
+def test_a_pick_up_raises_the_torso_only_as_far_as_the_hand_needs(
+    hsr_in_the_living_room: HSRB, surface_name: str
+) -> None:
+    """
+    The pick-up moves the torso to the lowest state in which the lowest point of the
+    parked hand is at least the clearance above the bottom of the object.
+    """
+    robot = hsr_in_the_living_room
+    world = robot._world
+    move_and_pick_up = lifted_pick_up_from(robot=robot, surface_name=surface_name)
+    [torso_move] = [
+        step for step in move_and_pick_up.nodes if isinstance(step, MoveTorsoAction)
+    ]
+    hand = move_and_pick_up.pick_up.arm.end_effector
+    lowest_hand_height = {}
+    with world.reset_state_context():
+        for joint_state in robot.get_torso().joint_states:
+            joint_state.apply_to(world)
+            lowest_hand_height[joint_state.state_type] = (
+                hand.as_bounding_box_collection_in_frame(world.root)
+                .bounding_box()
+                .min_z
+            )
+    graspable = move_and_pick_up.pick_up.grasp_candidate.graspable
+    object_bottom = (
+        graspable.root.collision.as_bounding_box_collection_in_frame(world.root)
+        .bounding_box()
+        .min_z
+    )
+    lowest_hand_allowed = (
+        object_bottom + LiftHandAboveSupportBeforePickUp().hand_clearance
+    )
+
+    assert torso_move.torso_state is min(
+        (
+            state
+            for state, height in lowest_hand_height.items()
+            if height >= lowest_hand_allowed
+        ),
+        key=lowest_hand_height.get,
+    )
 
 
 def test_a_pick_up_stands_further_from_the_counter_by_its_free_floor_clearance(
