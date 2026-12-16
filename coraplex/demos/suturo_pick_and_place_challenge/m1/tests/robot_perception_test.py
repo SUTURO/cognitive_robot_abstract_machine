@@ -15,6 +15,7 @@ from dataclasses import dataclass, field
 
 import numpy as np
 import pytest
+from coraplex.demonstrations import RobotDemonstrationRosSession
 from coraplex.perception import RoboKudoQuerying
 from coraplex.plans.executors import KinematicallySimulatedPlanExecutor
 from geometry_msgs.msg import Point, PoseStamped
@@ -22,6 +23,7 @@ from geometry_msgs.msg import Pose as PoseMessage
 from robokudo_msgs.msg import ObjectDesignator
 from semantic_digital_twin.semantic_annotations.mixins import HasRootBody
 from semantic_digital_twin.world import World
+from semantic_digital_twin.world_description.connections import FixedConnection
 from std_msgs.msg import Header
 
 from m1.demonstration import PickAndPlaceDemonstration
@@ -143,6 +145,35 @@ def kitchen() -> Iterator[Kitchen]:
     demonstration.tear_down()
 
 
+@pytest.fixture(scope="module")
+def kitchen_fixed_to_the_map() -> Iterator[Kitchen]:
+    """
+    :return: The kitchen of milestone 1 fixed below a map root, as the world the real
+        robot's controller serves holds it, built once for all tests of this module.
+    """
+    demonstration = PickAndPlaceDemonstration(
+        executor_type=KinematicallySimulatedPlanExecutor
+    )
+    demonstration.ros_session = RobotDemonstrationRosSession.start(
+        demonstration.ros_node_name
+    )
+    world = World.create_with_root_body()
+    scene = demonstration.build_scene()
+    world.merge_world(
+        scene, root_connection=FixedConnection(parent=world.root, child=scene.root)
+    )
+    robot = demonstration.robot_specification().spawn(world)
+    querying = FixedAnswerQuerying(ros_node=demonstration.ros_node)
+    yield Kitchen(
+        world=world,
+        perception=CameraPerception(
+            world=world, querying=querying, robot_base=robot.root
+        ),
+        querying=querying,
+    )
+    demonstration.tear_down()
+
+
 # %% what the robot sees on a surface
 
 
@@ -238,6 +269,89 @@ def test_held_object_stays_in_the_hand(kitchen: Kitchen) -> None:
     held_pose = fanta.root.global_pose.to_np()
     with kitchen.world.modify_world():
         kitchen.world.move_branch(branch_root=fanta.root, new_parent=kitchen.world.root)
+    assert observation.seen_objects == []
+    assert np.allclose(held_pose, world_T_fanta)
+
+
+def test_object_in_the_kitchen_fixed_to_the_map_is_seen(
+    kitchen_fixed_to_the_map: Kitchen,
+) -> None:
+    """
+    An object of the challenge RoboKudo sees on the surface is among the seen objects,
+    though it hangs below the kitchen rather than the world's root.
+    """
+    kitchen_fixed_to_the_map.querying.answer = [
+        designator_above_surface(
+            surface=kitchen_fixed_to_the_map.dining_table,
+            class_name=TexturedObject.SODA_FANTA_CAN_ZERO,
+            height=0.06,
+        )
+    ]
+    observation = kitchen_fixed_to_the_map.perception.see_objects(
+        surface=kitchen_fixed_to_the_map.dining_table
+    )
+    assert observation.seen_objects == [ChallengeObject.FANTA]
+
+
+def test_object_in_the_kitchen_fixed_to_the_map_stands_where_it_was_seen(
+    kitchen_fixed_to_the_map: Kitchen,
+) -> None:
+    """
+    An object of the challenge hanging below the kitchen is moved in the world model to
+    where RoboKudo saw it.
+    """
+    designator = designator_above_surface(
+        surface=kitchen_fixed_to_the_map.dining_table,
+        class_name=TexturedObject.SODA_FANTA_CAN_ZERO,
+        height=0.06,
+        leftward_offset=0.1,
+    )
+    kitchen_fixed_to_the_map.querying.answer = [designator]
+    kitchen_fixed_to_the_map.perception.see_objects(
+        surface=kitchen_fixed_to_the_map.dining_table
+    )
+    world = kitchen_fixed_to_the_map.world
+    seen_position = (
+        world.transform(RoboKudoQuerying.pose_in(world, designator.pose[0]), world.root)
+        .position.to_np()[:2]
+        .astype(float)
+    )
+    fanta = world.get_semantic_annotation_by_name(ChallengeObject.FANTA)
+    assert np.allclose(
+        fanta.root.global_pose.position.to_np()[:2].astype(float), seen_position
+    )
+
+
+def test_held_object_in_the_kitchen_fixed_to_the_map_stays_in_the_hand(
+    kitchen_fixed_to_the_map: Kitchen,
+) -> None:
+    """
+    An object the robot holds stays where it is in the hand, and is not among the
+    objects seen on the surface, even when RoboKudo sees it there.
+    """
+    world = kitchen_fixed_to_the_map.world
+    fanta = world.get_semantic_annotation_by_name(ChallengeObject.FANTA)
+    kitchen_parent = fanta.root.parent_connection.parent
+    world_T_fanta = fanta.root.global_pose.to_np()
+    with world.modify_world():
+        world.move_branch(
+            branch_root=fanta.root,
+            new_parent=kitchen_fixed_to_the_map.perception.robot_base,
+        )
+    kitchen_fixed_to_the_map.querying.answer = [
+        designator_above_surface(
+            surface=kitchen_fixed_to_the_map.dining_table,
+            class_name=TexturedObject.SODA_FANTA_CAN_ZERO,
+            height=0.06,
+            leftward_offset=-0.2,
+        )
+    ]
+    observation = kitchen_fixed_to_the_map.perception.see_objects(
+        surface=kitchen_fixed_to_the_map.dining_table
+    )
+    held_pose = fanta.root.global_pose.to_np()
+    with world.modify_world():
+        world.move_branch(branch_root=fanta.root, new_parent=kitchen_parent)
     assert observation.seen_objects == []
     assert np.allclose(held_pose, world_T_fanta)
 
