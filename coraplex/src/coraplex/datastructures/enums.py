@@ -28,6 +28,23 @@ class ReachFraction(FloatEnum):
     """
 
 
+class GripperContact(Enum):
+    """
+    What a gripper may touch while it takes hold of an object.
+    """
+
+    ANYTHING = auto()
+    """
+    Anything around the object, such as the walls of a drawer it reaches into.
+    """
+
+    GRASPED_OBJECT_ONLY = auto()
+    """
+    Only the object it takes, keeping clear of everything else, such as the table under
+    the object.
+    """
+
+
 class PerceptionSource(Enum):
     """
     The kinds of source a perception query can be answered by.

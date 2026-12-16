@@ -13,6 +13,7 @@ from dataclasses import dataclass, field
 import numpy as np
 
 
+from coraplex.datastructures.enums import GripperContact
 from coraplex.robot_plans.actions.base import Action
 from cramph.data_types import Framework
 from cramph.node import StatechartNode
@@ -29,6 +30,10 @@ from krrood.patterns.mixin import ParameterMixin
 from krrood.symbolic_math.symbolic_math import FloatVariable
 from giskardpy.motion_statechart.cruise_velocities import DefaultCruiseVelocity
 from giskardpy.motion_statechart.tasks.cartesian_tasks import CartesianPose
+from semantic_digital_twin.collision_checking.collision_rules import (
+    AllowCollisionForEndEffector,
+    AllowCollisionRule,
+)
 from semantic_digital_twin.datastructures.definitions import TorsoState
 from semantic_digital_twin.datastructures.robots.gripper_configuration import (
     GripperConfiguration,
@@ -106,6 +111,33 @@ class HasGraspCandidateParameter(ParameterMixin):
     One of the object's own
     :meth:`~semantic_digital_twin.semantic_annotations.mixins.IsGraspable.grasp_candidates`.
     """
+
+
+@dataclass(kw_only=True, eq=False)
+class HasGripperContactParameter(ParameterMixin):
+    """
+    Mixin for actions whose gripper takes hold of an object.
+    """
+
+    gripper_contact: GripperContact = GripperContact.ANYTHING
+    """
+    What the gripper may touch while it takes hold of the object.
+    """
+
+    def create_gripper_allowance(
+        self, *, end_effector: EndEffector, grasped_object: Body
+    ) -> AllowCollisionRule:
+        """
+        :param end_effector: The gripper taking hold of ``grasped_object``.
+        :param grasped_object: The body the gripper takes hold of.
+        :return: A new allowance for ``end_effector`` to touch what
+            :attr:`gripper_contact` permits; with
+            :attr:`GripperContact.GRASPED_OBJECT_ONLY` the object may touch anything,
+            the table it is lifted off included.
+        """
+        if self.gripper_contact is GripperContact.GRASPED_OBJECT_ONLY:
+            return AllowCollisionForBodies(bodies={grasped_object})
+        return AllowCollisionForEndEffector(end_effector=end_effector)
 
 
 @dataclass(kw_only=True, eq=False)

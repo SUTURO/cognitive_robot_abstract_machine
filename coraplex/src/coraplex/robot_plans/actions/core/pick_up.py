@@ -28,6 +28,7 @@ from coraplex.robot_plans.mixins import (
     HasGraspApproach,
     HasGraspCandidateParameter,
     HasGraspDetectionThresholdParameter,
+    HasGripperContactParameter,
     HasMaxGraspClosingVelocityParameter,
     HasLiftCruiseLinearVelocityParameter,
     HasObjectFrictionParameter,
@@ -65,6 +66,7 @@ class ReachAction(
     OperatesGripper,
     SequentialAction,
     HasGraspCandidateParameter,
+    HasGripperContactParameter,
     HasArmParameter,
     HasGraspApproach,
     HasPreApproachCruiseLinearVelocityParameter,
@@ -89,10 +91,15 @@ class ReachAction(
 
     def create_temporary_collision_rules(self) -> list[CollisionRule]:
         """
-        :return: An allowance for the gripper to touch the surroundings of the grasp it
-            comes down onto.
+        :return: The allowance of :meth:`create_gripper_allowance` for the gripper
+            coming down onto the grasp.
         """
-        return [AllowCollisionForEndEffector(end_effector=self.arm.end_effector)]
+        return [
+            self.create_gripper_allowance(
+                end_effector=self.arm.end_effector,
+                grasped_object=self.grasp_candidate.graspable.root,
+            )
+        ]
 
     def create_steps(self) -> list[StatechartNode]:
         poses = self.grasp_pose_sequence(
@@ -132,6 +139,7 @@ class PickUpAction(
     ReattachesBranches,
     SequentialAction,
     HasGraspCandidateParameter,
+    HasGripperContactParameter,
     HasArmParameter,
     HasGraspApproach,
     HasPreApproachCruiseLinearVelocityParameter,
@@ -174,6 +182,7 @@ class PickUpAction(
         return [
             GraspingAction(
                 grasp_candidate=self.grasp_candidate,
+                gripper_contact=self.gripper_contact,
                 arm=self.arm,
                 approach_clearance=self.approach_clearance,
                 retreat_distance=self.retreat_distance,
@@ -194,11 +203,17 @@ class PickUpAction(
 
     def create_temporary_collision_rules(self) -> list[CollisionRule]:
         """
-        :return: An allowance for the gripper to touch the surroundings of its object,
-            which it is around from reaching for it until it has lifted it clear, the
-            moment the object is put under it included.
+        :return: The allowance of :meth:`create_gripper_allowance`, from reaching
+            for the object until it has lifted it clear, the moment the object is put
+            under the gripper included.
         """
-        return [AllowCollisionForEndEffector(end_effector=self.arm.end_effector)]
+        return [
+            self.create_gripper_allowance(
+                end_effector=self.arm.end_effector,
+                grasped_object=self.grasp_candidate.graspable.root,
+            )
+        ]
+
 
     def create_steps(self) -> list[StatechartNode]:
         return [
@@ -243,6 +258,7 @@ class GraspingAction(
     OperatesGripper,
     SequentialAction,
     HasGraspCandidateParameter,
+    HasGripperContactParameter,
     HasArmParameter,
     HasGraspApproach,
     HasPreApproachCruiseLinearVelocityParameter,
@@ -287,15 +303,21 @@ class GraspingAction(
 
     def create_temporary_collision_rules(self) -> list[CollisionRule]:
         """
-        :return: An allowance for the gripper to touch the surroundings of the grasp it
-            reaches and closes on.
+        :return: The allowance of :meth:`create_gripper_allowance` for the gripper
+            reaching and closing on the grasp.
         """
-        return [AllowCollisionForEndEffector(end_effector=self.arm.end_effector)]
+        return [
+            self.create_gripper_allowance(
+                end_effector=self.arm.end_effector,
+                grasped_object=self.grasp_candidate.graspable.root,
+            )
+        ]
 
     def create_steps(self) -> list[StatechartNode]:
         return [
             ReachAction(
                 grasp_candidate=self.grasp_candidate,
+                gripper_contact=self.gripper_contact,
                 arm=self.arm,
                 approach_clearance=self.approach_clearance,
                 retreat_distance=self.retreat_distance,
