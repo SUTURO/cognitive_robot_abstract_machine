@@ -239,6 +239,33 @@ def test_pumas_is_sent_a_goal_facing_the_way_the_base_travels(rclpy_node):
     )
 
 
+def test_pumas_is_not_sent_the_goal_when_the_base_already_stands_there(rclpy_node):
+    """
+    A base already standing at the goal position sends Pumas no goal, which could reach
+    Pumas only after the stop the navigation sends as it ends.
+    """
+    world = build_map_with_base()
+    goal_position = goal_position_in(world)
+    place_base_at(
+        world,
+        Pose.from_xyz_rpy(
+            x=goal_position.x, y=goal_position.y, reference_frame=world.root
+        ),
+    )
+    goals = received_goals(rclpy_node)
+    navigation = PumasNavigation(goal_position=goal_position, drive=drive_of(world))
+    executor = compile_navigation(
+        ros_node=rclpy_node, world=world, navigation=navigation
+    )
+    wait_until_pumas_listens(navigation)
+
+    executor.tick_until_end(timeout=10)
+    wait_for_messages(goals, count=1)
+
+    assert navigation.life_cycle_state == LifeCycleValue.SUCCEEDED
+    assert goals == []
+
+
 def test_giskard_leaves_the_drive_to_pumas_while_it_drives(rclpy_node):
     """
     A running navigation has Giskard leave the drive alone.

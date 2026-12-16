@@ -16,7 +16,6 @@ from coraplex.robot_plans.actions.core.navigation import NavigateAction
 from cramph.composites import Sequence
 from cramph.context import ContextExtension, StatechartContext
 from cramph.statechart import Statechart
-from krrood.patterns.called_positionally import called_positionally
 from krrood_spatial_math.spatial_types import HomogeneousTransformationMatrix, Pose2D
 from semantic_digital_twin.predefined_maps.kitchen_environment import (
     KitchenEnvironment,
@@ -83,32 +82,22 @@ class IslandCornerDemonstration(RobotDemonstration):
         return WorldSpecification(world_source=KitchenEnvironment())
 
     def robot_specification(self) -> RobotSpecification:
-        """
-        :return: The HSR at :attr:`robot_start`.
-        """
         return RobotSpecification(
             semantic_annotation_type=self.used_robot,
             odometry_T_robot_start=self.robot_start,
         )
 
-    @called_positionally
-    def is_scene_populated(self, world: World) -> bool:
+    def is_scene_populated(self, *, world: World) -> bool:
         return bool(world.get_semantic_annotations_by_type(KitchenIsland))
 
-    @called_positionally
-    def build_context_extensions(self, world: World) -> list[ContextExtension]:
+    def build_context_extensions(self, *, world: World) -> list[ContextExtension]:
         return [
             RobotAccess(
                 robot=world.get_semantic_annotations_by_type(self.used_robot)[0]
             )
         ]
 
-    @called_positionally
-    def build_statechart(self, context: StatechartContext) -> Statechart:
-        """
-        Drive to the south-west corner of the island, then around its west end to its
-        north side.
-        """
+    def build_statechart(self, *, context: StatechartContext) -> Statechart:
         [island] = context.world.get_semantic_annotations_by_type(KitchenIsland)
         kitchen = island.root.parent_connection.parent
         outline = island.as_bounding_box_collection_in_frame(kitchen).bounding_box()

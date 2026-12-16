@@ -180,7 +180,8 @@ class PumasNavigation(SucceedsOnObservingTrue, MotionStatechartNode):
 
     def on_tick(self) -> ObservationStateValue | None:
         """
-        Publish the goal of Pumas as soon as Pumas listens; the observation of
+        Publish the goal of Pumas as soon as Pumas listens, unless the base already
+        stands within :attr:`position_threshold` of it; the observation of
         :meth:`build_artifacts` decides whether the base arrived.
 
         :raises NavigationGoalNotHeard: If Pumas does not listen within
