@@ -5,7 +5,7 @@ layer it chooses for an object.
 Run it from the ``suturo_pick_and_place_challenge`` folder, with ROS 2 and the ROS
 workspace sourced::
 
-    python -m pytest m1/tests/perception_test.py
+    python -m pytest m1/tests/robot_perception_test.py
 """
 
 from __future__ import annotations
@@ -25,7 +25,7 @@ from semantic_digital_twin.world import World
 from std_msgs.msg import Header
 
 from m1.demonstration import PickAndPlaceDemonstration
-from m1.perception import (
+from m1.robot_perception import (
     CameraPerception,
     ChallengeObjectClassNames,
     ShelfLayerContents,
