@@ -17,6 +17,7 @@ from giskardpy.middleware.ros2.robot_interface_config import (
     StandAloneRobotInterfaceConfig,
 )
 from giskardpy.middleware.ros2.server_config import GiskardServerConfig
+from giskardpy.motion_statechart.context import ExternalDriveControl
 from semantic_digital_twin.adapters.ros.input_synchronization import (
     LatestJointPositionSource,
     PendingJointPositionSource,
@@ -286,6 +287,26 @@ def test_a_drive_command_without_a_drive_commands_the_only_drive_of_the_world(
     [drive] = giskard.world.get_connections_by_type(OmniDrive)
     [publisher] = giskard.motion_server.control_loop.command_publishers
     assert publisher.connection is drive
+
+
+def test_a_drive_command_follows_the_external_drive_control_of_the_goals(
+    init_background_node,
+    pr2_world_specification,
+) -> None:
+    """
+    The drive publisher reads the external drive control the goals of Giskard write to.
+    """
+    giskard = closed_loop_pr2(DriveCommandingInterface(), pr2_world_specification)
+
+    giskard.setup()
+
+    [publisher] = giskard.motion_server.control_loop.command_publishers
+    assert (
+        publisher.external_drive_control
+        is giskard.executor.context.require_extension(
+            extension_type=ExternalDriveControl
+        )
+    )
 
 
 def test_a_drive_command_without_a_drive_in_a_world_without_a_drive_raises(

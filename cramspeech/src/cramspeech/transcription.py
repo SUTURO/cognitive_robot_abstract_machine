@@ -4,20 +4,21 @@ Turning recorded speech into text with faster-whisper.
 
 from __future__ import annotations
 
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from enum import StrEnum
 from functools import cached_property
 
 from faster_whisper import WhisperModel
 from faster_whisper.feature_extractor import FeatureExtractor
 from krrood.patterns.classproperty import classproperty
+from typing_extensions import TYPE_CHECKING
 
-from cramspeech.exceptions import SampleRateMismatch
-from cramspeech.microphone import Recording
+if TYPE_CHECKING:
+    from cramspeech.microphone import Recording
 
 
 # %% Transcript
-@dataclass
+@dataclass(kw_only=True)
 class Transcript:
     """
     What a :class:`WhisperTranscriber` understood in a recording.
@@ -89,7 +90,7 @@ class WhisperComputeType(StrEnum):
     """
 
 
-@dataclass
+@dataclass(kw_only=True)
 class WhisperTranscriber:
     """
     Transcribes speech with faster-whisper.
@@ -115,6 +116,18 @@ class WhisperTranscriber:
     Number format the model runs in.
     """
 
+    hotwords: list[str] = field(default_factory=list)
+    """
+    Words and phrases the speech is likely to hold, such as names and objects, so that
+    Whisper prefers them over similar sounding words.
+
+    .. note::
+        faster-whisper keeps only the first 223 tokens of the hotwords, half of
+        Whisper's context of 448 tokens, and drops the rest without warning. With its
+        comma an English word takes about 2 tokens and a German compound up to 6, so
+        about 90 English or 40 German hotwords fit. List the most important ones first.
+    """
+
     @cached_property
     def model(self) -> WhisperModel:
         """
@@ -129,21 +142,18 @@ class WhisperTranscriber:
         """
         return FeatureExtractor().sampling_rate
 
-    def transcribe(self, recording: Recording) -> Transcript:
+    def transcribe(self, *, recording: Recording) -> Transcript:
         """
         :param recording: Speech recorded at :attr:`sample_rate`.
         :return: The text spoken in the recording, empty when nobody spoke.
         :raises SampleRateMismatch: When the recording is not at :attr:`sample_rate`.
         """
-        if recording.sample_rate != self.sample_rate:
-            raise SampleRateMismatch(
-                recording_sample_rate=recording.sample_rate,
-                model_sample_rate=self.sample_rate,
-            )
+        recording.require_sample_rate(model_sample_rate=self.sample_rate)
         segments, _ = self.model.transcribe(
             recording.waveform,
             language=self.language,
             beam_size=self.beam_size,
             vad_filter=True,
+            hotwords=", ".join(self.hotwords),
         )
         return Transcript(text=" ".join(segment.text.strip() for segment in segments))
