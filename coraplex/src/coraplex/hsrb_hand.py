@@ -1,7 +1,5 @@
 """
 Driving the hand of the real HSRB through the grasp action of its gripper controller.
-
-.. note:: Importing this module needs ``tmc_control_msgs``.
 """
 
 from __future__ import annotations

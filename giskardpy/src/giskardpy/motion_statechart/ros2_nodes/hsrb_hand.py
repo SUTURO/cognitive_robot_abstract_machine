@@ -2,17 +2,19 @@
 Driving the hand of the real HSRB through the ``tmc_control_msgs/GripperApplyEffort``
 grasp action its gripper controller serves.
 
-.. note:: Importing this module needs ``tmc_control_msgs``.
+.. note:: Building a node of this module needs ``tmc_control_msgs``; importing it does not.
 """
 
 from __future__ import annotations
 
 import logging
 from dataclasses import dataclass, field
-from enum import Enum
+from enum import Enum, StrEnum
+from functools import partial
 
 from rclpy.task import Future
-from tmc_control_msgs.action import GripperApplyEffort
+from rosidl_runtime_py.utilities import get_action
+from typing_extensions import TYPE_CHECKING
 
 from cramph.data_types import ObservationStateValue
 from cramph.node import StatechartNode
@@ -27,6 +29,9 @@ from semantic_digital_twin.datastructures.robots.gripper_configuration import (
     GripperConfiguration,
 )
 from semantic_digital_twin.robots.hsrb import HSRBAction, HSRBGripper
+
+if TYPE_CHECKING:
+    from tmc_control_msgs.action import GripperApplyEffort
 
 logger = logging.getLogger(__name__)
 
@@ -50,16 +55,30 @@ class HSRBHandEffort(float, Enum):
     """
 
 
+# %% the grasp action interface
+
+
+class HSRBHandInterface(StrEnum):
+    """
+    The ROS interfaces of the hand's gripper controller, by their type names.
+    """
+
+    GRASP_ACTION_TYPE = "tmc_control_msgs/action/GripperApplyEffort"
+    """
+    The grasp action, which drives the hand with a torque until it stalls.
+    """
+
+
 # %% the grasp action server task
 
 
 @dataclass(eq=False, repr=False, kw_only=True)
 class HSRBHandActionServerTask(
     ActionServerTask[
-        GripperApplyEffort,
-        GripperApplyEffort.Goal,
-        GripperApplyEffort.Result,
-        GripperApplyEffort.Feedback,
+        "GripperApplyEffort",
+        "GripperApplyEffort.Goal",
+        "GripperApplyEffort.Result",
+        "GripperApplyEffort.Feedback",
     ],
     MovesGripperToConfiguration,
 ):
@@ -73,11 +92,12 @@ class HSRBHandActionServerTask(
     The name the gripper controller serves the grasp action under.
     """
 
-    message_type: type[GripperApplyEffort] = field(
-        default=GripperApplyEffort, kw_only=True
+    message_type: type = field(
+        default_factory=partial(get_action, HSRBHandInterface.GRASP_ACTION_TYPE),
+        kw_only=True,
     )
     """
-    The ROS2 action interface type.
+    The ROS2 action interface type, :attr:`HSRBHandInterface.GRASP_ACTION_TYPE`.
     """
 
     effort: float
@@ -123,7 +143,7 @@ class HSRBHandActionServerTask(
                 raise NoHSRBHandEffort(end_effector=end_effector, state_type=state_type)
 
     def build_action_goal(self) -> None:
-        self._action_goal = GripperApplyEffort.Goal(effort=float(self.effort))
+        self._action_goal = self.message_type.Goal(effort=float(self.effort))
         self._goal_rejected = False
 
     def goal_response_callback(self, future: Future) -> None:

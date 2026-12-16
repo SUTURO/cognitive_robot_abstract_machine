@@ -7,6 +7,7 @@ from __future__ import annotations
 
 from enum import StrEnum
 from functools import partial
+from importlib.util import find_spec
 
 import pytest
 from control_msgs.action import FollowJointTrajectory, ParallelGripperCommand
@@ -17,6 +18,7 @@ from rclpy.action import ActionServer
 from rclpy.action.server import ServerGoalHandle
 from rclpy.node import Node
 from rclpy.service import Service
+from rosidl_runtime_py.utilities import get_action
 from std_srvs.srv import Trigger
 from typing_extensions import Any, Iterator
 
@@ -42,6 +44,11 @@ from giskardpy.motion_statechart.ros2_nodes.action_servers import (
 )
 from giskardpy.motion_statechart.ros2_nodes.hsr_gripper import (
     HSRBGripperTrajectoryTask,
+)
+from giskardpy.motion_statechart.ros2_nodes.hsrb_hand import (
+    HSRBHandActionServerTask,
+    HSRBHandEffort,
+    HSRBHandInterface,
 )
 from giskardpy.motion_statechart.ros2_nodes.robotiq import (
     RobotiqGripperActionServerTask,
@@ -78,13 +85,15 @@ class RosName(StrEnum):
     FLEXGRIP_ACTION = "flexgrip"
     ROBOTIQ_GRIPPER_ACTION = "robotiq_gripper"
     HSRB_GRIPPER_TRAJECTORY_ACTION = "hsrb_gripper_trajectory"
+    HSRB_HAND_GRASP_ACTION = "hsrb_hand_grasp"
 
 
 def _cases() -> list[NodeRoundTripCase]:
     """
-    :return: One case per motion statechart node class that talks to ROS.
+    :return: One case per motion statechart node class that talks to ROS and can be
+        built here.
     """
-    return [
+    cases = [
         NodeRoundTripCase(
             ForceTorqueNode,
             lambda world: [ForceTorqueNode(topic_name=RosName.WRENCH_TOPIC)],
@@ -166,6 +175,19 @@ def _cases() -> list[NodeRoundTripCase]:
             ],
         ),
     ]
+    if _hsrb_hand_interface_is_installed():
+        cases.append(
+            NodeRoundTripCase(
+                HSRBHandActionServerTask,
+                lambda world: [
+                    HSRBHandActionServerTask(
+                        action_topic=RosName.HSRB_HAND_GRASP_ACTION,
+                        effort=HSRBHandEffort.CLOSE,
+                    )
+                ],
+            )
+        )
+    return cases
 
 
 def _node_types_never_added_to_a_statechart() -> set[type[StatechartNode]]:
@@ -173,6 +195,25 @@ def _node_types_never_added_to_a_statechart() -> set[type[StatechartNode]]:
     :return: The node classes that only hold what their subclasses share.
     """
     return {TopicNode, TopicSubscriberNode, TopicPublisherNode}
+
+
+def _hsrb_hand_interface_is_installed() -> bool:
+    """
+    :return: Whether the package of the HSRB hand's grasp action is installed, which only
+        installations for the real HSRB have.
+    """
+    package, _, _ = HSRBHandInterface.GRASP_ACTION_TYPE.partition("/")
+    return find_spec(package) is not None
+
+
+def _node_types_whose_interface_is_missing() -> set[type[StatechartNode]]:
+    """
+    :return: The node classes that cannot be built here, since their ROS interface is
+        not installed.
+    """
+    if _hsrb_hand_interface_is_installed():
+        return set()
+    return {HSRBHandActionServerTask}
 
 
 # %% sender and receiver
@@ -208,16 +249,24 @@ def gripper_action_servers(rclpy_node: Node) -> Iterator[list[ActionServer]]:
     """
     :return: The action servers the gripper tasks wait for before they are built.
     """
+    actions = [
+        (Grip, RosName.GRIP_ACTION),
+        (Flexgrip, RosName.FLEXGRIP_ACTION),
+        (ParallelGripperCommand, RosName.ROBOTIQ_GRIPPER_ACTION),
+        (FollowJointTrajectory, RosName.HSRB_GRIPPER_TRAJECTORY_ACTION),
+    ]
+    if _hsrb_hand_interface_is_installed():
+        actions.append(
+            (
+                get_action(HSRBHandInterface.GRASP_ACTION_TYPE),
+                RosName.HSRB_HAND_GRASP_ACTION,
+            )
+        )
     servers = [
         ActionServer(
             rclpy_node, action, name, partial(_finish_the_goal_at_once, action)
         )
-        for action, name in (
-            (Grip, RosName.GRIP_ACTION),
-            (Flexgrip, RosName.FLEXGRIP_ACTION),
-            (ParallelGripperCommand, RosName.ROBOTIQ_GRIPPER_ACTION),
-            (FollowJointTrajectory, RosName.HSRB_GRIPPER_TRAJECTORY_ACTION),
-        )
+        for action, name in actions
     ]
     yield servers
     for server in servers:
@@ -259,7 +308,11 @@ def cases() -> list[NodeRoundTripCase]:
 
 @pytest.fixture()
 def node_types_needing_a_case() -> set[type[StatechartNode]]:
-    return concrete_node_types(ros2_nodes) - _node_types_never_added_to_a_statechart()
+    return (
+        concrete_node_types(ros2_nodes)
+        - _node_types_never_added_to_a_statechart()
+        - _node_types_whose_interface_is_missing()
+    )
 
 
 @pytest.fixture()
