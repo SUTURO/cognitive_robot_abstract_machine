@@ -72,6 +72,7 @@ from semantic_digital_twin.world_description.world_entity import (
 from semantic_digital_twin.world_description.graph_of_convex_sets.adjoining import (
     AdjoiningFreeSpaces,
     PlaceInFreeSpace,
+    express_planar_point,
 )
 
 # %% driving the base
@@ -303,7 +304,9 @@ class PathPlanningNavigateAction(
         """
         if self.start is None:
             return Point2Dimensional.from_pose(pose=self.robot.root.global_pose)
-        return self.world.transform(spatial_object=self.start.position, target_frame=self.world.root)
+        return express_planar_point(
+            world=self.world, point=self.start.position, target_frame=self.world.root
+        )
 
     @property
     def _floor(self) -> Floor:
@@ -392,8 +395,10 @@ class PathPlanningNavigateAction(
         waypoints = self._waypoints()
         poses = []
         for waypoint, next_waypoint in zip(waypoints[1:], waypoints[2:]):
-            next_position = self.world.transform(
-                spatial_object=next_waypoint, target_frame=waypoint.reference_frame
+            next_position = express_planar_point(
+                world=self.world,
+                point=next_waypoint,
+                target_frame=waypoint.reference_frame,
             )
             poses.append(
                 Pose2Dimensional(
@@ -416,8 +421,10 @@ class PathPlanningNavigateAction(
         :raises NavigationGoalOutsideFreeSpace: If the base cannot stand at the target.
         """
         start_floor = self._floor
-        target_position = self.world.transform(
-            spatial_object=self.planar_goal_pose.position, target_frame=self.world.root
+        target_position = express_planar_point(
+            world=self.world,
+            point=self.planar_goal_pose.position,
+            target_frame=self.world.root,
         )
         level_floors = self._floors_level_with(floor=start_floor)
         target_floor = next(
@@ -434,8 +441,10 @@ class PathPlanningNavigateAction(
             for floor in floors
         ]
         goal_free_space = free_spaces[floors.index(target_floor)]
-        target_in_free_space = self.world.transform(
-            spatial_object=target_position, target_frame=goal_free_space.search_space.reference_frame
+        target_in_free_space = express_planar_point(
+            world=self.world,
+            point=target_position,
+            target_frame=goal_free_space.search_space.reference_frame,
         )
         if not goal_free_space.is_free(point=target_in_free_space):
             raise NavigationGoalOutsideFreeSpace(goal=self.planar_goal_pose)

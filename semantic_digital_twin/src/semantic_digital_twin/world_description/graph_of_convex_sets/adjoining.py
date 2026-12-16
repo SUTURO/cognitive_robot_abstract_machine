@@ -14,10 +14,39 @@ import rustworkx as rx
 
 from krrood_spatial_math.spatial_types_2_dimensional import Point2Dimensional
 from semantic_digital_twin.world import World
+from semantic_digital_twin.world_description.world_entity import (
+    KinematicStructureEntity,
+)
 from semantic_digital_twin.world_description.geometry import PlanarBoundingBox
 from semantic_digital_twin.world_description.graph_of_convex_sets.boxes import (
     PlanarGraphOfBoundingBoxes,
 )
+
+# %% expressing planar points across planes
+
+
+def express_planar_point(
+    *,
+    world: World,
+    point: Point2Dimensional,
+    target_frame: KinematicStructureEntity,
+) -> Point2Dimensional:
+    """
+    :param world: The world the frames of `point` and `target_frame` belong to.
+    :param point: A point on the x-y plane of its reference frame.
+    :param target_frame: The frame whose x-y plane the point is projected onto.
+    :return: `point`, lifted into space and projected onto the x-y plane of
+        `target_frame`, which need not be the plane of `point`, such as the plane of
+        another floor's free space.
+    """
+    if point.reference_frame == target_frame:
+        return point
+    return Point2Dimensional.from_point_3_dimensional(
+        point=world.transform(
+            spatial_object=point.to_point_3_dimensional(), target_frame=target_frame
+        )
+    )
+
 
 # %% places and the segments between them
 
@@ -65,7 +94,10 @@ class PathSegment:
         """
         positions = np.array(
             [
-                world.transform(spatial_object=waypoint, target_frame=world.root).to_np()[:2]
+                world.transform(
+                    spatial_object=waypoint.to_point_3_dimensional(),
+                    target_frame=world.root,
+                ).to_np()[:2]
                 for waypoint in waypoints
             ]
         )
@@ -145,8 +177,10 @@ class AdjoiningFreeSpaces:
             return None
 
         waypoints = [
-            self.world.transform(
-                spatial_object=start.position, target_frame=start.free_space.search_space.reference_frame
+            express_planar_point(
+                world=self.world,
+                point=start.position,
+                target_frame=start.free_space.search_space.reference_frame,
             )
         ]
         for source, target in itertools.pairwise(paths[goal_index]):
