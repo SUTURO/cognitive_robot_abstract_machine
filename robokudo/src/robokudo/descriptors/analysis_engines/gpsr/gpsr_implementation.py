@@ -313,7 +313,7 @@ class AnalysisEngine(AnalysisEngineInterface):
 
         task_scheduling = Sequence(name="Task Scheduling", memory=True)
         task_scheduling.add_child(
-            child=QueryBasedScheduler(tasks=task_trees, filter_fn=select_route)
+            child=QueryBasedScheduler(tasks=task_trees, filter_function=select_route)
         )
 
         gpsr_pipeline = Pipeline("GPSR")

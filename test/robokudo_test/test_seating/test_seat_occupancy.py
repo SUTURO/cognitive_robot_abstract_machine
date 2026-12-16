@@ -6,6 +6,7 @@ Tests for estimating which seats are occupied by humans.
 
 from __future__ import annotations
 
+from robokudo.annotators.seat_occupancy import SeatOccupancyAnnotatorParameters
 import numpy as np
 
 from robokudo.annotators.gpsr.sitting import HumanPosture
@@ -63,7 +64,7 @@ def test_standing_human_leaves_seat_free(seat_distance: float) -> None:
 
 
 def test_distant_human_leaves_seat_free(
-    parameters: SeatOccupancyAnnotator.Descriptor.Parameters, seat_distance: float
+    parameters: SeatOccupancyAnnotatorParameters, seat_distance: float
 ) -> None:
     """
     A sitting human farther from a seat than the maximum occupant distance leaves it
@@ -122,7 +123,7 @@ def test_standing_overrules_sitting(seat_distance: float) -> None:
 
 
 def test_sitting_human_occupies_seat(
-    parameters: SeatOccupancyAnnotator.Descriptor.Parameters, seat_distance: float
+    parameters: SeatOccupancyAnnotatorParameters, seat_distance: float
 ) -> None:
     """
     A sitting human close to a seat occupies it.
@@ -140,7 +141,7 @@ def test_sitting_human_occupies_seat(
 
 
 def test_human_occupies_only_the_close_seat(
-    parameters: SeatOccupancyAnnotator.Descriptor.Parameters, seat_distance: float
+    parameters: SeatOccupancyAnnotatorParameters, seat_distance: float
 ) -> None:
     """
     Of two seats, a sitting human occupies only the one close to them.
@@ -178,7 +179,7 @@ def test_human_with_unclear_posture_occupies_seat_when_configured(
 
 
 def test_seat_beyond_reach_is_not_annotated(
-    parameters: SeatOccupancyAnnotator.Descriptor.Parameters,
+    parameters: SeatOccupancyAnnotatorParameters,
 ) -> None:
     """
     A seat farther from the camera than the maximum seat distance gets no occupancy.
@@ -234,7 +235,7 @@ def test_seat_region_is_annotated_like_a_seat(seat_distance: float) -> None:
 
 
 def test_seat_region_under_single_seat_is_left_out(
-    parameters: SeatOccupancyAnnotator.Descriptor.Parameters, seat_distance: float
+    parameters: SeatOccupancyAnnotatorParameters, seat_distance: float
 ) -> None:
     """
     A seat region closer to a single seat than the minimum seat spacing gets no

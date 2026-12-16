@@ -6,6 +6,7 @@ estimates a grasp pose for each handle.
 from __future__ import annotations
 
 # %% Imports
+from robokudo.annotators.open_vocabulary_object_detection_annotator import OpenVocabularyObjectDetectionDescriptor
 from py_trees.composites import Sequence
 
 from robokudo.analysis_engine import SubtreeInterface
@@ -43,7 +44,7 @@ class Subtree(SubtreeInterface):
         """
         :return: The sequence that finds doors and handles by text and answers with their poses.
         """
-        detector_descriptor = OpenVocabularyObjectDetectionAnnotator.Descriptor()
+        detector_descriptor = OpenVocabularyObjectDetectionDescriptor()
         detector_descriptor.parameters.classes = [
             DoorObjectClass.DOOR.value,
             DoorObjectClass.HANDLE.value,

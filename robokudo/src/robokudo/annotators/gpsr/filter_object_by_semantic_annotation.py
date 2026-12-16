@@ -40,7 +40,7 @@ class FilterObjectBySemanticAnnotation(SemanticTypeMappingAnnotator):
 
         :return: :attr:`Status.SUCCESS`.
         """
-        query = self.get_cas().get(CASViews.QUERY)
+        query = self.get_cas().get(view_name=CASViews.QUERY)
         # Receptionist sends the type itself, the GPSR dispatcher sends 'object' with
         # the type in the description.
         query_type = query.obj.type

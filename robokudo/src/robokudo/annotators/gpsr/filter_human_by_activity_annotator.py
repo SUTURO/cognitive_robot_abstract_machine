@@ -45,7 +45,7 @@ class FilterHumanByActivityAnnotator(BaseAnnotator):
 
         :return: :attr:`Status.SUCCESS`.
         """
-        query = self.get_cas().get(CASViews.QUERY)
+        query = self.get_cas().get(view_name=CASViews.QUERY)
         attributes = query.obj.attribute
         cas = self.get_cas()
         matching_human_hypotheses = []
@@ -103,7 +103,7 @@ class FilterHumanByActivityAnnotator(BaseAnnotator):
         :param cas: The CAS whose color image and persons are drawn.
         :param matching_human_hypotheses: The persons the filter keeps.
         """
-        image = cas.get(CASViews.COLOR_IMAGE)
+        image = cas.get(view_name=CASViews.COLOR_IMAGE)
         if image is None:
             return
         image = image.copy()

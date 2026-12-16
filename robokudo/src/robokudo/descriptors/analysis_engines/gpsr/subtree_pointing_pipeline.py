@@ -5,6 +5,8 @@ The GPSR subtree that finds the persons pointing in the queried direction.
 from __future__ import annotations
 
 # %% Imports
+from robokudo.annotators.human_and_pose import HumanAndPoseDescriptor
+from robokudo.annotators.gpsr.pointing import HumanPointingAnnotatorDescriptor
 import py_trees
 import robokudo.analysis_engine
 from robokudo.annotators.cluster_position import ClusterPositionAnnotator
@@ -27,11 +29,11 @@ class Subtree(robokudo.analysis_engine.SubtreeInterface):
         :param name: Name of this subtree.
         :return: The sequence that answers with the persons pointing in the queried direction.
         """
-        human_descriptor = HumanAndPoseAnnotator.Descriptor()
+        human_descriptor = HumanAndPoseDescriptor()
         human_descriptor.parameters.global_with_depth = True
         human_descriptor.parameters.generate_clouds_for_keypoints = True
 
-        pointing_descriptor = HumanPointingAnnotator.Descriptor()
+        pointing_descriptor = HumanPointingAnnotatorDescriptor()
         pointing_descriptor.parameters.pointing_length_meters = 5
         pointing_descriptor.parameters.maximum_pointing_angle = 35
 

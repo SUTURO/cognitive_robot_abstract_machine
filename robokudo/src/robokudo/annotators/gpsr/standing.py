@@ -5,6 +5,9 @@ Keypoint rule for the standing posture.
 from __future__ import annotations
 
 # %% Imports
+from dataclasses import dataclass, field
+from robokudo.datastructures.annotator_descriptor import AnnotatorDescriptor
+from robokudo.datastructures.annotator_parameters import AnnotatorParameters
 import copy
 from timeit import default_timer
 
@@ -26,7 +29,65 @@ if TYPE_CHECKING:
 # %% standing rule
 
 
-class HumanStandingAnnotator(BaseAnnotator):
+@dataclass(kw_only=True)
+class HumanStandingAnnotatorParameters(AnnotatorParameters):
+    """
+    Thresholds of the standing rule.
+    """
+    raise_on_failure: bool = False
+    """
+    Whether a failure raises an error.
+    """
+    keypoint_confidence_threshold: float = 0.5
+    """
+    Smallest confidence of a keypoint for the rule to trust it.
+    """
+    minimum_relative_height: float = 0.6
+    """
+    Smallest share of the vertical extent of the keypoints in the sum of
+    their vertical and horizontal extent for which the person stands.
+    """
+    maximum_relative_width: float = 0.45
+    """
+    Largest share of the horizontal extent of the keypoints in the sum of
+    their vertical and horizontal extent for which the person stands.
+    """
+    minimum_shoulder_over_hip: float = 0.25
+    """
+    Smallest height of the shoulders above the hip, relative to the vertical
+    extent of the keypoints, for which the person stands.
+    """
+    minimum_hip_over_knee: float = 0.3
+    """
+    Smallest height of the hip above the knee, relative to the vertical
+    extent of the keypoints, for which the person stands.
+    """
+    minimum_nose_over_shoulder: float = 0.1
+    """
+    Smallest height of the nose above the shoulders, relative to the
+    vertical extent of the keypoints, for which the person stands.
+    """
+    minimum_body_height: float = 20
+    """
+    Smallest vertical extent of the keypoints in the image, in pixels, for
+    which the posture is decided.
+    """
+
+
+@dataclass(kw_only=True)
+class HumanStandingAnnotatorDescriptor(AnnotatorDescriptor[HumanStandingAnnotatorParameters]):
+    """
+    Configuration of the standing rule.
+    """
+    parameters: HumanStandingAnnotatorParameters = field(
+        default_factory=HumanStandingAnnotatorParameters.from_defaults
+    )
+    """
+    The settings of :class:`HumanStandingAnnotator`, starting from the application defaults.
+    """
+
+
+class HumanStandingAnnotator(BaseAnnotator[HumanStandingAnnotatorDescriptor]):
     """
     Annotates every person whose image keypoints show a standing posture.
 
@@ -35,76 +96,16 @@ class HumanStandingAnnotator(BaseAnnotator):
     have to follow each other from top to bottom at clear distances.
     """
 
-    class Descriptor(BaseAnnotator.Descriptor):
-        """
-        Configuration of the standing rule.
-        """
-
-        class Parameters:
-            """
-            Thresholds of the standing rule.
-            """
-
-            def __init__(self) -> None:
-                """
-                Start with the default thresholds of the standing rule.
-                """
-                self.raise_on_failure: bool = False
-                """
-                Whether a failure raises an error.
-                """
-
-                self.keypoint_confidence_threshold: float = 0.5
-                """
-                Smallest confidence of a keypoint for the rule to trust it.
-                """
-
-                self.minimum_relative_height: float = 0.6
-                """
-                Smallest share of the vertical extent of the keypoints in the sum of
-                their vertical and horizontal extent for which the person stands.
-                """
-                self.maximum_relative_width: float = 0.45
-                """
-                Largest share of the horizontal extent of the keypoints in the sum of
-                their vertical and horizontal extent for which the person stands.
-                """
-                self.minimum_shoulder_over_hip: float = 0.25
-                """
-                Smallest height of the shoulders above the hip, relative to the vertical
-                extent of the keypoints, for which the person stands.
-                """
-                self.minimum_hip_over_knee: float = 0.30
-                """
-                Smallest height of the hip above the knee, relative to the vertical
-                extent of the keypoints, for which the person stands.
-                """
-                self.minimum_nose_over_shoulder: float = 0.10
-                """
-                Smallest height of the nose above the shoulders, relative to the
-                vertical extent of the keypoints, for which the person stands.
-                """
-                self.minimum_body_height: float = 20
-                """
-                Smallest vertical extent of the keypoints in the image, in pixels, for
-                which the posture is decided.
-                """
-
-        parameters = Parameters()
-        """
-        Default parameters on the class. Each descriptor instance gets its own copy.
-        """
-
     def __init__(
         self,
         name: str = "HumanStandingAnnotator",
-        descriptor: HumanStandingAnnotator.Descriptor | None = None,
+        descriptor: HumanStandingAnnotatorDescriptor | None = None,
     ) -> None:
         """
         :param name: Name of this annotator in the tree.
         :param descriptor: Configuration of this annotator.
         """
-        super().__init__(name, descriptor)
+        super().__init__(name=name, descriptor=descriptor)
         self.color: np.ndarray | None = None
         """
         The color image of the last update.
@@ -124,8 +125,8 @@ class HumanStandingAnnotator(BaseAnnotator):
         """
         start_timer = default_timer()
 
-        self.color = self.get_cas().get(CASViews.COLOR_IMAGE)
-        self.cloud = self.get_cas().get(CASViews.CLOUD)
+        self.color = self.get_cas().get(view_name=CASViews.COLOR_IMAGE)
+        self.cloud = self.get_cas().get(view_name=CASViews.CLOUD)
 
         human_hypotheses = self.get_cas().filter_annotations_by_type(type_to_include=HumanHypothesis)
 

@@ -9,7 +9,9 @@ import numpy as np
 import pytest
 from py_trees.common import Status
 from robokudo.annotators.clip_annotator import CLIPAnnotator
-from robokudo.annotators.cluster_pose_bb import ClusterPoseBBAnnotator
+from robokudo.annotators.cluster_pose_bounding_box import (
+    ClusterPoseBoundingBoxAnnotator,
+)
 from robokudo.annotators.gpsr.belief_state import BeliefEntry, EntityType
 from robokudo.annotators.gpsr.generate_all_annotations import GenerateAllQueryResult
 from robokudo.annotators.gpsr.type_mapping_annotator import TypeMappingAnnotator
@@ -220,7 +222,7 @@ def test_pose_is_answered_in_the_map() -> None:
         PoseAnnotation(
             translation=[1.0, 0.0, 2.0],
             rotation=[0.0, 0.0, 1.0, 0.0],
-            source=ClusterPoseBBAnnotator.__name__,
+            source=ClusterPoseBoundingBoxAnnotator.__name__,
         )
     )
 
@@ -231,7 +233,7 @@ def test_pose_is_answered_in_the_map() -> None:
     position = pose.pose.position
     assert (position.x, position.y, position.z) == pytest.approx((4.0, 1.0, 2.0))
     assert pose.header.frame_id == "map"
-    assert list(object_designator.pose_source) == [ClusterPoseBBAnnotator.__name__]
+    assert list(object_designator.pose_source) == [ClusterPoseBoundingBoxAnnotator.__name__]
 
 
 def test_position_is_answered_with_the_orientation_of_the_camera() -> None:
@@ -266,7 +268,7 @@ def test_pose_orientation_is_answered_in_the_map() -> None:
         PoseAnnotation(
             translation=[1.0, 0.0, 2.0],
             rotation=[0.0, 0.0, 1.0, 0.0],
-            source=ClusterPoseBBAnnotator.__name__,
+            source=ClusterPoseBoundingBoxAnnotator.__name__,
         )
     )
 

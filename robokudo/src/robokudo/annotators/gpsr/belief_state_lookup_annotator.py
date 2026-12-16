@@ -44,7 +44,7 @@ class BeliefStateLookupAnnotator(BaseAnnotator):
 
         :return: :attr:`Status.SUCCESS`.
         """
-        query = self.get_cas().get(CASViews.QUERY)
+        query = self.get_cas().get(view_name=CASViews.QUERY)
         uid = query.obj.uid.strip()
         result = Query.Result()
         state = BeliefStateAnnotator._state

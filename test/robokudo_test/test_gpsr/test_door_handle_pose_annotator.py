@@ -5,6 +5,8 @@ Tests for estimating a grasp pose for a door handle from the depth image of the 
 from __future__ import annotations
 
 # %% Imports
+from robokudo.annotators.gpsr.door_handle_pose_annotator import DoorHandlePoseAnnotatorDescriptor
+from robokudo.annotators.gpsr.door_handle_pose_annotator import DoorHandlePoseAnnotatorParameters
 import numpy as np
 import pytest
 from py_trees.common import Status
@@ -40,7 +42,7 @@ def handle_estimator() -> DoorHandlePoseAnnotator:
     """
     :return: A door handle annotator with its own default parameters.
     """
-    return DoorHandlePoseAnnotator(descriptor=DoorHandlePoseAnnotator.Descriptor())
+    return DoorHandlePoseAnnotator(descriptor=DoorHandlePoseAnnotatorDescriptor())
 
 
 def horizontal_handle() -> Rect:
@@ -247,7 +249,7 @@ def test_handle_axis_of_an_even_handle_points_to_the_door_center(
 def test_handle_outside_the_reach_of_the_gripper_is_dropped(
     door_scene: DoorScene,
     handle_estimator: DoorHandlePoseAnnotator,
-    standing_out: Callable[[DoorHandlePoseAnnotator.Descriptor.Parameters], float],
+    standing_out: Callable[[DoorHandlePoseAnnotatorParameters], float],
 ) -> None:
     """
     Handle outside the reach of the gripper is dropped.
@@ -395,7 +397,7 @@ def test_door_beyond_the_valid_depth_has_no_plane() -> None:
     Door beyond the valid depth has no plane.
     """
     handle_estimator = DoorHandlePoseAnnotator(
-        descriptor=DoorHandlePoseAnnotator.Descriptor()
+        descriptor=DoorHandlePoseAnnotatorDescriptor()
     )
     _, farthest_valid_depth = handle_estimator.descriptor.parameters.valid_depth_range
     door_scene = DoorScene(door_distance=farthest_valid_depth + 1.0)

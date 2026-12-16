@@ -5,6 +5,7 @@ Tests for GPSR annotator configuration.
 from __future__ import annotations
 
 # %% Imports
+from robokudo.annotators.gpsr.sitting import HumanSittingAnnotatorDescriptor
 import pytest
 from robokudo.annotators.gpsr.filter_objects_by_area import FilterObjectsByArea
 from robokudo.annotators.gpsr.lying import HumanLyingAnnotator
@@ -45,7 +46,7 @@ def test_supplied_descriptor_is_preserved() -> None:
     """
     An explicitly configured descriptor belongs to the annotator.
     """
-    descriptor = HumanSittingAnnotator.Descriptor()
+    descriptor = HumanSittingAnnotatorDescriptor()
     annotator = HumanSittingAnnotator(descriptor=descriptor)
 
     assert annotator.descriptor is descriptor

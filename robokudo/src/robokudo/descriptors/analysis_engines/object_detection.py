@@ -6,6 +6,8 @@ detection.
 from __future__ import annotations
 
 # %% imports
+from robokudo.annotators.lambda_function import LambdaFunctionDescriptor
+from robokudo.annotators.open_vocabulary_object_detection_annotator import OpenVocabularyObjectDetectionDescriptor
 from enum import StrEnum
 
 from py_trees.composites import Sequence
@@ -118,7 +120,7 @@ class AnalysisEngine(AnalysisEngineInterface):
         camera = CollectionReaderAnnotator(
             descriptor=CollectionReaderDescriptorFactory.create_descriptor(camera="hsr_ros2")
         )
-        detector_descriptor = OpenVocabularyObjectDetectionAnnotator.Descriptor()
+        detector_descriptor = OpenVocabularyObjectDetectionDescriptor()
         detector_parameters = detector_descriptor.parameters
         detector_parameters.precision_mode = True
         detector_parameters.segment_anything_model_path = str(
@@ -157,14 +159,14 @@ class AnalysisEngine(AnalysisEngineInterface):
                     if isinstance(annotation, Classification):
                         annotation.classname = cas.query.obj.type
 
-        labelling_descriptor = LambdaFunctionAnnotator.Descriptor()
+        labelling_descriptor = LambdaFunctionDescriptor()
         labelling_descriptor.parameters.func = label_detections_with_the_queried_kind
 
         task_scheduling = Sequence(name="Task Scheduling", memory=True)
         task_scheduling.add_child(
             child=QueryBasedScheduler(
                 tasks={ObjectRoute.DETECTION: Sequence(name="Detection", memory=True)},
-                filter_fn=select_route,
+                filter_function=select_route,
             )
         )
         pipeline = Pipeline("ObjectDetection")

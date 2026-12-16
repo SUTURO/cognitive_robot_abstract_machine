@@ -5,6 +5,7 @@ Tests for detecting faces in the color image and turning each face into a person
 from __future__ import annotations
 
 # %% Imports
+from robokudo.annotators.gpsr.face_detector import FaceDetectorDescriptor
 import numpy as np
 import pytest
 from py_trees.common import Status
@@ -48,7 +49,7 @@ def face_finder(with_point_generation: bool) -> FaceDetector:
         the depth image.
     :return: A face detector with its own default parameters.
     """
-    detector = FaceDetector(descriptor=FaceDetector.Descriptor())
+    detector = FaceDetector(descriptor=FaceDetectorDescriptor())
     detector.descriptor.parameters.with_point_generation = with_point_generation
     return detector
 
@@ -64,8 +65,8 @@ def place_depth(scene: GpsrScene, ratio: float, distance_in_millimeters: int) ->
     """
     height, width = scene.color_image().shape[:2]
     scene.cas.set(
-        CASViews.DEPTH_IMAGE,
-        np.full(
+        view_name=CASViews.DEPTH_IMAGE,
+        value=np.full(
             (int(height * ratio), int(width * ratio)),
             distance_in_millimeters,
             dtype=np.uint16,

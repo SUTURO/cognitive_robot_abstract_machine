@@ -279,7 +279,7 @@ class PumasNavigation(SucceedsOnObservingTrue, MotionStatechartNode):
         :return: :meth:`goal_facing_travel_direction`, stamped now.
         """
         message = PoseToRos2StampedConverter.convert(
-            self.goal_facing_travel_direction()
+            data=self.goal_facing_travel_direction()
         )
         message.header.frame_id = str(self.world.root.name.name)
         message.header.stamp = self.ros_node.get_clock().now().to_msg()

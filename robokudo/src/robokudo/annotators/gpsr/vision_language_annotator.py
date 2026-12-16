@@ -5,6 +5,9 @@ Asks a local vision language model about every detected person.
 from __future__ import annotations
 
 # %% Imports
+from dataclasses import dataclass, field
+from robokudo.datastructures.annotator_descriptor import AnnotatorDescriptor
+from robokudo.datastructures.annotator_parameters import AnnotatorParameters
 import base64
 from enum import IntEnum
 from io import BytesIO
@@ -16,7 +19,7 @@ from llama_cpp.llama_chat_format import Qwen25VLChatHandler
 from PIL import Image
 from py_trees.common import Status
 
-from robokudo.annotators.core import BaseAnnotator, ThreadedAnnotator
+from robokudo.annotators.core import ThreadedAnnotator
 from robokudo.cas import CASViews
 from robokudo.types.human import ActivityAnnotation
 from robokudo.types.scene import HumanHypothesis
@@ -44,7 +47,61 @@ class GpuLayers(IntEnum):
 # %% vision language annotator
 
 
-class VisionLanguageAnnotator(ThreadedAnnotator):
+@dataclass(kw_only=True)
+class VisionLanguageAnnotatorParameters(AnnotatorParameters):
+    """
+    Parameters of the vision language annotator.
+    """
+    model_repository: str = 'unsloth/Qwen2.5-VL-3B-Instruct-GGUF'
+    """
+    The Hugging Face repository that holds the model files. They are
+    downloaded into the Hugging Face cache on first use.
+    """
+    model_file: str = 'Qwen2.5-VL-3B-Instruct-Q4_K_M.gguf'
+    """
+    The language model, in :attr:`model_repository`.
+    """
+    projector_file: str = 'mmproj-F16.gguf'
+    """
+    The image projector of the model, in :attr:`model_repository`.
+    """
+    context_length: int = 4096
+    """
+    How many tokens the model reads and writes per question.
+    """
+    use_gpu: bool = True
+    """
+    Whether llama.cpp puts the model on the GPU, as far as it was built with
+    GPU support.
+    """
+    temperature: float = 0.0001
+    """
+    Sampling temperature of the answers.
+    """
+    system_prompt: str = 'You are a robot vision system. Answer questions about people in images in one short sentence. When asked about appearance, always use the format: "[color] [item]". Example: blue jeans, white t-shirt, brown hair. Never explain, never greet, just answer.'
+    """
+    The instructions the model gets before every question.
+    """
+    question: str = 'What clothing is this person wearing and what colors?'
+    """
+    The question asked about every person.
+    """
+
+
+@dataclass(kw_only=True)
+class VisionLanguageAnnotatorDescriptor(AnnotatorDescriptor[VisionLanguageAnnotatorParameters]):
+    """
+    Configuration of the vision language annotator.
+    """
+    parameters: VisionLanguageAnnotatorParameters = field(
+        default_factory=VisionLanguageAnnotatorParameters.from_defaults
+    )
+    """
+    The settings of :class:`VisionLanguageAnnotator`, starting from the application defaults.
+    """
+
+
+class VisionLanguageAnnotator(ThreadedAnnotator[VisionLanguageAnnotatorDescriptor]):
     """
     Asks a local vision language model a question about the crop of every person and
     annotates the person with the answer.
@@ -52,77 +109,16 @@ class VisionLanguageAnnotator(ThreadedAnnotator):
     Persons with an empty answer are left without annotation.
     """
 
-    class Descriptor(BaseAnnotator.Descriptor):
-        """
-        Configuration of the vision language annotator.
-        """
-
-        class Parameters:
-            """
-            Parameters of the vision language annotator.
-            """
-
-            def __init__(self) -> None:
-                """
-                Start with the default model files and question.
-                """
-                self.model_repository: str = "unsloth/Qwen2.5-VL-3B-Instruct-GGUF"
-                """
-                The Hugging Face repository that holds the model files. They are
-                downloaded into the Hugging Face cache on first use.
-                """
-                self.model_file: str = "Qwen2.5-VL-3B-Instruct-Q4_K_M.gguf"
-                """
-                The language model, in :attr:`model_repository`.
-                """
-                self.projector_file: str = "mmproj-F16.gguf"
-                """
-                The image projector of the model, in :attr:`model_repository`.
-                """
-                self.context_length: int = 4096
-                """
-                How many tokens the model reads and writes per question.
-                """
-                self.use_gpu: bool = True
-                """
-                Whether llama.cpp puts the model on the GPU, as far as it was built with
-                GPU support.
-                """
-                self.temperature: float = 0.0001
-                """
-                Sampling temperature of the answers.
-                """
-                self.system_prompt: str = (
-                    "You are a robot vision system. Answer questions about people in "
-                    "images in one short sentence. When asked about appearance, always "
-                    'use the format: "[color] [item]". Example: blue jeans, white '
-                    "t-shirt, brown hair. Never explain, never greet, just answer."
-                )
-                """
-                The instructions the model gets before every question.
-                """
-                self.question: str = (
-                    "What clothing is this person wearing and what colors?"
-                )
-                """
-                The question asked about every person.
-                """
-
-        parameters = Parameters()
-        """
-        Default parameters on the class. Each descriptor instance gets its own copy.
-        """
-
     def __init__(
         self,
         name: str = "VisionLanguageAnnotator",
-        descriptor: VisionLanguageAnnotator.Descriptor | None = None,
+        descriptor: VisionLanguageAnnotatorDescriptor | None = None,
     ) -> None:
         """
         :param name: Name of this annotator in the tree.
         :param descriptor: Configuration of this annotator.
         """
-        super().__init__(name, descriptor)
+        super().__init__(name=name, descriptor=descriptor)
         self.model: Llama | None = None
         """
         The vision language model, loaded at the first question.
@@ -142,7 +138,7 @@ class VisionLanguageAnnotator(ThreadedAnnotator):
             self.feedback_message = "No humans found"
             return Status.FAILURE
 
-        color = self.get_cas().get(CASViews.COLOR_IMAGE)
+        color = self.get_cas().get(view_name=CASViews.COLOR_IMAGE)
         image = Image.fromarray(cv2.cvtColor(color, cv2.COLOR_BGR2RGB))
         for human_hypothesis in human_hypotheses:
             region = human_hypothesis.roi.roi

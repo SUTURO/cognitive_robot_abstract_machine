@@ -5,6 +5,7 @@ Tests for keeping only the persons near the piece of furniture a query names.
 from __future__ import annotations
 
 # %% Imports
+from robokudo.annotators.gpsr.filter_humans_by_object_annotator import FilterHumansByObjectAnnotatorDescriptor
 import math
 from dataclasses import dataclass
 
@@ -34,7 +35,7 @@ def furniture_filter(
         furniture.
     """
     annotator = FilterHumansByObjectAnnotator(
-        descriptor=FilterHumansByObjectAnnotator.Descriptor()
+        descriptor=FilterHumansByObjectAnnotatorDescriptor()
     )
     annotator.descriptor.parameters.target_type = target_type
     return annotator
@@ -69,7 +70,7 @@ def test_region_without_direction_is_a_box_around_the_furniture(
     assert (
         bool(
             annotator.is_inside_box(
-                Point3Dimensional.from_iterable(half_box * fraction_of_half_box),
+                Point3Dimensional.from_iterable(data=half_box * fraction_of_half_box),
                 Point3Dimensional(0.0, 0.0, 0.0),
                 box_size(annotator),
             )
@@ -103,7 +104,7 @@ def test_direction_keeps_one_side_of_the_furniture(
 
     assert (
         annotator.is_inside_box(
-            Point3Dimensional.from_iterable(offset),
+            Point3Dimensional.from_iterable(data=offset),
             Point3Dimensional(0.0, 0.0, 0.0),
             box_size(annotator),
             direction,
@@ -162,7 +163,7 @@ class FurnitureSide:
         :return: Whether the annotator finds the person in the region of this side.
         """
         return annotator.is_inside_box(
-            Point3Dimensional.from_iterable(offset),
+            Point3Dimensional.from_iterable(data=offset),
             Point3Dimensional(0.0, 0.0, 0.0),
             box_size(annotator),
             self.direction,
@@ -316,7 +317,7 @@ def test_unknown_direction_ends_at_the_border_of_the_whole_box(
     assert (
         bool(
             annotator.is_inside_box(
-                Point3Dimensional.from_iterable(half_box * [fraction_of_half_width, 1.0, 1.0]),
+                Point3Dimensional.from_iterable(data=half_box * [fraction_of_half_width, 1.0, 1.0]),
                 Point3Dimensional(0.0, 0.0, 0.0),
                 box_size(annotator),
                 "above",

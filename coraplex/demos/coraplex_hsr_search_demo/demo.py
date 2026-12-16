@@ -105,8 +105,8 @@ class SceneFile(PathEnumeration):
         return annotation_type.get_annotation_specification(
             name=name,
             root_specification=BodySpecification.mesh(
-                name,
-                str(self),
+                name=name,
+                filename=str(self),
                 connection_specification=Connection6DoFSpecification(),
             ),
         )

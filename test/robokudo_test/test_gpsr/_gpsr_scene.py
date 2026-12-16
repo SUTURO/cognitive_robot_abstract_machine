@@ -5,6 +5,8 @@ the annotators under test read.
 
 from __future__ import annotations
 
+from semantic_digital_twin.world import World
+
 # %% Imports
 import copy
 from dataclasses import dataclass, field
@@ -152,20 +154,25 @@ class GpsrScene:
             timestamp_nanoseconds=self.timestamp_nanoseconds,
         )
 
-    def place_in_pipeline(self, annotator: BaseAnnotator) -> CAS:
+    def place_in_pipeline(
+        self, annotator: BaseAnnotator, *, world: World | None = None
+    ) -> CAS:
         """
         Set the annotator up in a pipeline whose CAS holds the scene.
 
         :param annotator: The annotator to set up.
+        :param world: The world the pipeline perceives into, an empty one if None.
         :return: The CAS the annotator reads and writes.
         """
         annotator.setup()
         pipeline = Pipeline("Sequence")
+        if world is not None:
+            pipeline.world = world
         pipeline.add_child(child=annotator)
         pipeline.setup()
         self.cas = annotator.get_cas()
-        self.cas.set(CASViews.COLOR_IMAGE, self.color_image())
-        self.cas.set(CASViews.CLOUD, o3d.geometry.PointCloud())
+        self.cas.set(view_name=CASViews.COLOR_IMAGE, value=self.color_image())
+        self.cas.set(view_name=CASViews.CLOUD, value=o3d.geometry.PointCloud())
         if self.query is not None:
             self.cas.set_ref(view_name=CASViews.QUERY, value=self.query)
         self.cas.camera_observation = self.camera_observation()

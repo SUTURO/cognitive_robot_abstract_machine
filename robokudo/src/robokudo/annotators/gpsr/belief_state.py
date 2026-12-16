@@ -467,20 +467,20 @@ class BeliefStateAnnotator(robokudo.annotators.core.BaseAnnotator):
             if isinstance(annotation, PoseAnnotation):
                 try:
                     world_pose = transform_pose_from_camera_to_world(cas, annotation)
-                    position = Point3Dimensional.from_iterable(world_pose.translation)
-                    orientation = Quaternion.from_iterable(world_pose.rotation)
+                    position = Point3Dimensional.from_iterable(data=world_pose.translation)
+                    orientation = Quaternion.from_iterable(data=world_pose.rotation)
                 except Exception:
-                    position = Point3Dimensional.from_iterable(annotation.translation)
-                    orientation = Quaternion.from_iterable(annotation.rotation)
+                    position = Point3Dimensional.from_iterable(data=annotation.translation)
+                    orientation = Quaternion.from_iterable(data=annotation.rotation)
             elif isinstance(annotation, PositionAnnotation) and position is None:
                 pose_like = PoseAnnotation()
                 pose_like.translation = list(annotation.translation)
                 pose_like.rotation = [0.0, 0.0, 0.0, 1.0]
                 try:
                     world_pose = transform_pose_from_camera_to_world(cas, pose_like)
-                    position = Point3Dimensional.from_iterable(world_pose.translation)
+                    position = Point3Dimensional.from_iterable(data=world_pose.translation)
                 except Exception:
-                    position = Point3Dimensional.from_iterable(annotation.translation)
+                    position = Point3Dimensional.from_iterable(data=annotation.translation)
 
             if isinstance(annotation, BoundingBox3DAnnotation):
                 dimensions = [

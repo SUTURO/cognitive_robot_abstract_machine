@@ -7,6 +7,7 @@ CLIP is replaced by a stand-in that reports probabilities the test chooses.
 from __future__ import annotations
 
 # %% Imports
+from robokudo.annotators.gpsr.human_activity_annotator import HumanActivityAnnotatorDescriptor
 import numpy as np
 import pytest
 from py_trees.common import Status
@@ -35,7 +36,7 @@ def activity_annotator(
     :return: An activity annotator with its own default parameters, scoring with the
         stand-in.
     """
-    return HumanActivityAnnotator(descriptor=HumanActivityAnnotator.Descriptor())
+    return HumanActivityAnnotator(descriptor=HumanActivityAnnotatorDescriptor())
 
 
 # %% posture
@@ -303,9 +304,9 @@ def test_crops_are_handed_to_clip_in_rgb_order(
     Crops are handed to CLIP in RGB order.
     """
     cas = scene.place_in_pipeline(activity_annotator)
-    blue_green_red = np.zeros_like(cas.get(CASViews.COLOR_IMAGE))
+    blue_green_red = np.zeros_like(cas.get(view_name=CASViews.COLOR_IMAGE))
     blue_green_red[:, :] = [0, 0, 255]
-    cas.set(CASViews.COLOR_IMAGE, blue_green_red)
+    cas.set(view_name=CASViews.COLOR_IMAGE, value=blue_green_red)
     scene.add_human()
 
     activity_annotator.compute()

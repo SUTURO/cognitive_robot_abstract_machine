@@ -132,7 +132,7 @@ def annotate_in_order(
     pipeline = Pipeline()
     pipeline.add_children(annotators)
     pipeline.setup()
-    pipeline.cas.set(CASViews.COLOR_IMAGE, MarkedRegionImage().color_image())
+    pipeline.cas.set(view_name=CASViews.COLOR_IMAGE, value=MarkedRegionImage().color_image())
     pipeline.cas.annotations.extend(annotations)
     for annotator in annotators:
         assert annotator.update() == Status.SUCCESS

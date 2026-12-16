@@ -73,7 +73,7 @@ class GenerateAllQueryResult(BaseAnnotator):
 
         :return: :attr:`Status.SUCCESS`.
         """
-        query = self.get_cas().get(CASViews.QUERY)
+        query = self.get_cas().get(view_name=CASViews.QUERY)
         queried_location = query.obj.location
         if queried_location == "":
             filter_by_room = False

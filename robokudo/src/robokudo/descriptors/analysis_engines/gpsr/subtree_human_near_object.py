@@ -5,6 +5,11 @@ The GPSR subtree that finds the persons near the queried furniture.
 from __future__ import annotations
 
 # %% Imports
+from robokudo.annotators.gpsr.filter_humans_by_object_annotator import FilterHumansByObjectAnnotatorDescriptor
+from robokudo.annotators.gpsr.filter_humans_by_object_annotator import FilterHumansByObjectAnnotatorParameters
+from robokudo.annotators.human_and_pose import HumanAndPoseDescriptor
+from robokudo.annotators.yolo_annotator import YoloDescriptor
+from robokudo.annotators.yolo_annotator import YoloParameters
 import json
 from enum import StrEnum
 
@@ -80,8 +85,8 @@ class YoloFurnitureSetup(robokudo.annotators.core.BaseAnnotator):
 
     def __init__(
         self,
-        yolo_parameters: YoloAnnotator.Descriptor.Parameters,
-        filter_parameters: FilterHumansByObjectAnnotator.Descriptor.Parameters,
+        yolo_parameters: YoloParameters,
+        filter_parameters: FilterHumansByObjectAnnotatorParameters,
     ) -> None:
         """
         :param yolo_parameters: Configuration of the furniture detector.
@@ -109,8 +114,8 @@ class YoloFurnitureSetup(robokudo.annotators.core.BaseAnnotator):
         :return: :attr:`Status.SUCCESS`.
         """
         cas = self.get_cas()
-        if cas.contains(CASViews.QUERY):
-            query = cas.get(CASViews.QUERY)
+        if cas.contains(view_name=CASViews.QUERY):
+            query = cas.get(view_name=CASViews.QUERY)
             location = query.obj.location
             if location in Furniture:
                 class_names = json.loads(
@@ -163,7 +168,7 @@ class Subtree(robokudo.analysis_engine.SubtreeInterface):
         :param box_z: Height of the search box in meters, if set.
         :return: The sequence that answers with the persons near the queried furniture.
         """
-        yolo_descriptor = YoloAnnotator.Descriptor()
+        yolo_descriptor = YoloDescriptor()
         yolo_descriptor.parameters.precision_mode = True
         yolo_descriptor.parameters.ros_package_name = "robokudo_suturo"
         yolo_descriptor.parameters.pretrained_model = "yolov8n.pt"
@@ -172,7 +177,7 @@ class Subtree(robokudo.analysis_engine.SubtreeInterface):
         )
         yolo_descriptor.parameters.threshold = 0.6
 
-        filter_descriptor = FilterHumansByObjectAnnotator.Descriptor()
+        filter_descriptor = FilterHumansByObjectAnnotatorDescriptor()
         if direction is not None:
             filter_descriptor.parameters.direction = direction
         if box_x is not None:
@@ -182,7 +187,7 @@ class Subtree(robokudo.analysis_engine.SubtreeInterface):
         if box_z is not None:
             filter_descriptor.parameters.box_z = box_z
 
-        human_descriptor = HumanAndPoseAnnotator.Descriptor()
+        human_descriptor = HumanAndPoseDescriptor()
         human_descriptor.parameters.global_with_depth = True
 
         sequence = py_trees.composites.Sequence(

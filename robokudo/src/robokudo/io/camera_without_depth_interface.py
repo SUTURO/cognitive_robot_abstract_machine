@@ -114,13 +114,13 @@ class OpenCVCameraWithoutDepthInterface(CameraInterface):
             return self.video_capture.grab()
 
         grabbed = False
-        for _ in range(self.camera_config.maximum_buffered_frames + 1):
+        for _ in range(self.camera_configuration.maximum_buffered_frames + 1):
             grab_start = time.monotonic()
             grabbed = self.video_capture.grab()
             grab_seconds = time.monotonic() - grab_start
             if (
                 not grabbed
-                or grab_seconds >= self.camera_config.buffered_frame_grab_seconds
+                or grab_seconds >= self.camera_configuration.buffered_frame_grab_seconds
             ):
                 return grabbed
         return grabbed

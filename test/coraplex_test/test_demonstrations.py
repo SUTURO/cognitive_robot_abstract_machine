@@ -40,7 +40,7 @@ from semantic_digital_twin.world import World
 from semantic_digital_twin.world_description.connections import (
     Connection6DoF,
     FixedConnection,
-    RevoluteConnection,
+    ScrewAxisConnection,
 )
 from semantic_digital_twin.world_description.world_entity import Body
 from cramph.threaded_nodes import FunctionCall
@@ -317,11 +317,13 @@ class HingedSceneDemonstration(RecordingDemonstration):
         door = Body(name=PrefixedName(name=HingedSceneBody.DOOR))
         box = Body(name=PrefixedName(name=HingedSceneBody.BOX))
         with world.modify_world():
-            hinge = RevoluteConnection.create_with_dofs(
+            hinge = ScrewAxisConnection.create_with_dofs(
                 world=world,
                 parent=world.root,
                 child=door,
-                axis=Vector3Dimensional.Z(reference_frame=world.root),
+                screw_axis=ScrewAxisConnection.create_revolute_screw_axis(
+                    axis=Vector3Dimensional.Z(reference_frame=world.root)
+                ),
                 parent_T_connection_expression=HomogeneousTransformationMatrix3Dimensional.from_xyz_rpy(
                     x=self.hinge_distance, reference_frame=world.root
                 ),
@@ -484,7 +486,7 @@ def test_the_joints_of_the_scene_move_by_default(
     """
     door = scene_with_movable_joints.get_body_by_name(name=HingedSceneBody.DOOR)
 
-    assert type(door.parent_connection) is RevoluteConnection
+    assert door.parent_connection.behaves_like_a_revolute_connection
 
 
 def test_the_joints_of_a_scene_that_must_not_move_become_fixed_connections(

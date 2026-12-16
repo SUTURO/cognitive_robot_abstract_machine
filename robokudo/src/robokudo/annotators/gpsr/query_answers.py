@@ -116,7 +116,9 @@ class GenerateResult(BaseAnnotator):
         """
         converter = Position2ODConverter()
         for position in positions:
-            converter.convert(position, self.get_cas(), object_designator)
+            converter.convert(
+                annotation=position, cas=self.get_cas(), object_designator=object_designator
+            )
 
 
 # %% posture answers
@@ -141,7 +143,7 @@ class GenerateHumanPostureResult(GenerateResult):
 
         :return: :attr:`Status.SUCCESS`.
         """
-        query = self.get_cas().get(CASViews.QUERY)
+        query = self.get_cas().get(view_name=CASViews.QUERY)
 
         human_hypotheses = self.get_cas().filter_annotations_by_type(type_to_include=HumanHypothesis)
         query_result = []

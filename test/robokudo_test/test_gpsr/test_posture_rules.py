@@ -5,6 +5,9 @@ Tests for deciding from the image keypoints of a person whether they stand, sit 
 from __future__ import annotations
 
 # %% Imports
+from robokudo.annotators.gpsr.lying import HumanLyingAnnotatorDescriptor
+from robokudo.annotators.gpsr.sitting import HumanSittingAnnotatorDescriptor
+from robokudo.annotators.gpsr.standing import HumanStandingAnnotatorDescriptor
 from dataclasses import dataclass
 
 import pytest
@@ -99,7 +102,7 @@ def test_upper_body_at_the_confidence_threshold_counts(scene: GpsrScene) -> None
     """
     Upper body at the confidence threshold counts.
     """
-    annotator = HumanStandingAnnotator(descriptor=HumanStandingAnnotator.Descriptor())
+    annotator = HumanStandingAnnotator(descriptor=HumanStandingAnnotatorDescriptor())
     threshold = annotator.descriptor.parameters.keypoint_confidence_threshold
     posture = BodyPosture.standing().with_confidence(threshold, PoseKeypoint.NOSE)
 
@@ -114,7 +117,7 @@ def test_upper_body_below_the_confidence_threshold_is_not_decided(
     """
     Upper body below the confidence threshold is not decided.
     """
-    annotator = HumanStandingAnnotator(descriptor=HumanStandingAnnotator.Descriptor())
+    annotator = HumanStandingAnnotator(descriptor=HumanStandingAnnotatorDescriptor())
     posture = BodyPosture.standing().with_confidence(
         unreliable_confidence(annotator), PoseKeypoint.NOSE
     )
@@ -126,7 +129,7 @@ def test_one_visible_leg_is_enough_to_stand(scene: GpsrScene) -> None:
     """
     One visible leg is enough to stand.
     """
-    annotator = HumanStandingAnnotator(descriptor=HumanStandingAnnotator.Descriptor())
+    annotator = HumanStandingAnnotator(descriptor=HumanStandingAnnotatorDescriptor())
     posture = BodyPosture.standing().with_confidence(
         unreliable_confidence(annotator), PoseKeypoint.LEFT_HIP, PoseKeypoint.LEFT_KNEE
     )
@@ -140,7 +143,7 @@ def test_standing_without_a_visible_leg_is_not_decided(scene: GpsrScene) -> None
     """
     Standing without a visible leg is not decided.
     """
-    annotator = HumanStandingAnnotator(descriptor=HumanStandingAnnotator.Descriptor())
+    annotator = HumanStandingAnnotator(descriptor=HumanStandingAnnotatorDescriptor())
     posture = BodyPosture.standing().with_confidence(
         unreliable_confidence(annotator),
         PoseKeypoint.LEFT_HIP,
@@ -197,7 +200,7 @@ def test_one_visible_side_is_enough_to_sit(scene: GpsrScene) -> None:
     """
     One visible side is enough to sit.
     """
-    annotator = HumanSittingAnnotator(descriptor=HumanSittingAnnotator.Descriptor())
+    annotator = HumanSittingAnnotator(descriptor=HumanSittingAnnotatorDescriptor())
     posture = BodyPosture.sitting().with_confidence(
         unreliable_confidence(annotator),
         PoseKeypoint.LEFT_HIP,
@@ -214,7 +217,7 @@ def test_sitting_without_a_visible_side_is_not_decided(scene: GpsrScene) -> None
     """
     Sitting without a visible side is not decided.
     """
-    annotator = HumanSittingAnnotator(descriptor=HumanSittingAnnotator.Descriptor())
+    annotator = HumanSittingAnnotator(descriptor=HumanSittingAnnotatorDescriptor())
     posture = BodyPosture.sitting().with_confidence(
         unreliable_confidence(annotator),
         PoseKeypoint.LEFT_HIP,
@@ -275,7 +278,7 @@ def test_knees_at_the_largest_hip_to_knee_drop_are_sitting(scene: GpsrScene) -> 
     """
     Knees at the largest hip to knee drop are sitting.
     """
-    annotator = HumanSittingAnnotator(descriptor=HumanSittingAnnotator.Descriptor())
+    annotator = HumanSittingAnnotator(descriptor=HumanSittingAnnotatorDescriptor())
     largest_drop = annotator.descriptor.parameters.maximum_relative_hip_knee_height
 
     posture = sitting_with_knees_lowered_to(largest_drop)
@@ -291,7 +294,7 @@ def test_knees_beyond_the_largest_hip_to_knee_drop_are_not_sitting(
     """
     Knees beyond the largest hip to knee drop are not sitting.
     """
-    annotator = HumanSittingAnnotator(descriptor=HumanSittingAnnotator.Descriptor())
+    annotator = HumanSittingAnnotator(descriptor=HumanSittingAnnotatorDescriptor())
     largest_drop = annotator.descriptor.parameters.maximum_relative_hip_knee_height
 
     posture = sitting_with_knees_lowered_to(largest_drop + 0.01)
@@ -321,7 +324,7 @@ def test_shins_just_longer_than_the_least_knee_to_ankle_drop_are_sitting(
     """
     Shins just longer than the least knee to ankle drop are sitting.
     """
-    annotator = HumanSittingAnnotator(descriptor=HumanSittingAnnotator.Descriptor())
+    annotator = HumanSittingAnnotator(descriptor=HumanSittingAnnotatorDescriptor())
     annotator.descriptor.parameters.minimum_relative_knee_ankle_height = 0.7
     least_drop = annotator.descriptor.parameters.minimum_relative_knee_ankle_height
 
@@ -338,7 +341,7 @@ def test_shins_shorter_than_the_least_knee_to_ankle_drop_are_not_sitting(
     """
     Shins shorter than the least knee to ankle drop are not sitting.
     """
-    annotator = HumanSittingAnnotator(descriptor=HumanSittingAnnotator.Descriptor())
+    annotator = HumanSittingAnnotator(descriptor=HumanSittingAnnotatorDescriptor())
     annotator.descriptor.parameters.minimum_relative_knee_ankle_height = 0.7
     least_drop = annotator.descriptor.parameters.minimum_relative_knee_ankle_height
 
@@ -355,7 +358,7 @@ def knee_rule_annotator() -> HumanSittingAnnotator:
     """
     :return: A sitting rule that also counts a knee at hip height as sitting.
     """
-    annotator = HumanSittingAnnotator(descriptor=HumanSittingAnnotator.Descriptor())
+    annotator = HumanSittingAnnotator(descriptor=HumanSittingAnnotatorDescriptor())
     annotator.descriptor.parameters.knee_at_hip_height_is_sitting = True
     return annotator
 
@@ -408,7 +411,7 @@ def test_knee_rule_is_off_by_default(scene: GpsrScene) -> None:
     """
     Without the knee rule, a person with hidden ankles is not decided as sitting.
     """
-    annotator = HumanSittingAnnotator(descriptor=HumanSittingAnnotator.Descriptor())
+    annotator = HumanSittingAnnotator(descriptor=HumanSittingAnnotatorDescriptor())
     posture = sitting_without_ankles(annotator)
 
     assert scene.decide_activities(annotator, posture.keypoint_annotation()) == []
@@ -617,7 +620,7 @@ def test_lying_is_not_decided_without_visible_legs(scene: GpsrScene) -> None:
     """
     Lying is not decided without visible legs.
     """
-    annotator = HumanLyingAnnotator(descriptor=HumanLyingAnnotator.Descriptor())
+    annotator = HumanLyingAnnotator(descriptor=HumanLyingAnnotatorDescriptor())
     posture = BodyPosture.lying().with_confidence(
         unreliable_confidence(annotator),
         PoseKeypoint.LEFT_HIP,

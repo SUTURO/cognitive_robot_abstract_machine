@@ -280,8 +280,8 @@ class LabMilkTransportDemonstration(RobotDemonstration):
         milk = Milk.get_annotation_specification(
             name=SceneBody.MILK,
             root_specification=BodySpecification.mesh(
-                SceneBody.MILK,
-                str(SceneFile.MILK),
+                name=SceneBody.MILK,
+                filename=str(SceneFile.MILK),
                 connection_specification=Connection6DoFSpecification(),
             ),
         ).spawn(world=world)

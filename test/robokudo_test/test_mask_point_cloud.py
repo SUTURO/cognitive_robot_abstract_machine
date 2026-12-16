@@ -39,10 +39,10 @@ def annotator_on_half_resolution_depth() -> MaskPointCloudAnnotator:
     pipeline = Pipeline("MaskPointCloud")
     pipeline.add_child(child=annotator)
     cas = annotator.get_cas()
-    cas.set(CASViews.COLOR_IMAGE, numpy.zeros((8, 8, 3), dtype=numpy.uint8))
-    cas.set(CASViews.DEPTH_IMAGE, numpy.full((4, 4), 1000, dtype=numpy.uint16))
+    cas.set(view_name=CASViews.COLOR_IMAGE, value=numpy.zeros((8, 8, 3), dtype=numpy.uint8))
+    cas.set(view_name=CASViews.DEPTH_IMAGE, value=numpy.full((4, 4), 1000, dtype=numpy.uint16))
     cas.set(
-        CASViews.COLOR_TO_DEPTH_RATIO, ColorToDepthRatio(horizontal=0.5, vertical=0.5)
+        view_name=CASViews.COLOR_TO_DEPTH_RATIO, value=ColorToDepthRatio(horizontal=0.5, vertical=0.5)
     )
     camera_model = PinholeCameraModel(
         image_resolution=CameraResolution(width=8, height=8),

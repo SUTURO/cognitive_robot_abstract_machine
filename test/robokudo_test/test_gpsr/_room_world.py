@@ -46,7 +46,7 @@ class TwoRoomWorld:
         """
         world = World()
         with world.modify_world():
-            world.add_body(Body(name=PrefixedName(name="map")))
+            world.add_body(body=Body(name=PrefixedName(name="map")))
         with world.modify_world():
             rooms = [
                 self._room(world, self.kitchen_name, minimum_x=0.0, maximum_x=4.0),

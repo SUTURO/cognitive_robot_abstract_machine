@@ -6,6 +6,7 @@ vocabulary detection and vision language.
 from __future__ import annotations
 
 # %% Imports
+from robokudo.annotators.gpsr.human_activity_annotator import HumanActivityAnnotatorParameters
 from py_trees.common import Status
 from robokudo_msgs.action import Query
 from robokudo_msgs.msg import ObjectDesignator
@@ -57,7 +58,7 @@ class GenerateWavingRaisingResult(GenerateResult):
 
         :return: :attr:`Status.SUCCESS`.
         """
-        query = self.get_cas().get(CASViews.QUERY)
+        query = self.get_cas().get(view_name=CASViews.QUERY)
 
         human_hypotheses = self.get_cas().filter_annotations_by_type(type_to_include=HumanHypothesis)
         query_result = []
@@ -110,7 +111,7 @@ class GeneratePointingResult(GenerateResult):
 
         :return: :attr:`Status.SUCCESS`.
         """
-        query = self.get_cas().get(CASViews.QUERY)
+        query = self.get_cas().get(view_name=CASViews.QUERY)
 
         human_hypotheses = self.get_cas().filter_annotations_by_type(type_to_include=HumanHypothesis)
         query_result = []
@@ -172,7 +173,7 @@ class GenerateHumanActivityResult(GenerateResult):
 
         :return: :attr:`Status.SUCCESS`.
         """
-        query = self.get_cas().get(CASViews.QUERY)
+        query = self.get_cas().get(view_name=CASViews.QUERY)
 
         human_hypotheses = self.get_cas().filter_annotations_by_type(type_to_include=HumanHypothesis)
         if query.obj.location:
@@ -208,7 +209,7 @@ class GenerateHumanActivityResult(GenerateResult):
                 if activity.source == HumanActivityAnnotator.__name__:
                     if (
                         activity.type
-                        in HumanActivityAnnotator.Descriptor.Parameters().posture_labels
+                        in HumanActivityAnnotatorParameters().posture_labels
                     ):
                         object_designator.attribute.append(activity.type)
                     elif activity.type == HumanGesture.POINTING and pointing_directions:
@@ -311,7 +312,7 @@ class GenerateOpenVocabularyResult(GenerateResult):
             otherwise :attr:`Status.SUCCESS`.
         :raises MissingObjectClassification: If an object has no classification.
         """
-        query = self.get_cas().get(CASViews.QUERY)
+        query = self.get_cas().get(view_name=CASViews.QUERY)
 
         if query.obj.type == QueryType.HUMAN or query.obj.type == QueryType.HUMANS:
             human_hypotheses = self.get_cas().filter_annotations_by_type(
@@ -423,7 +424,7 @@ class GenerateVisionLanguageResult(GenerateResult):
 
         :return: :attr:`Status.SUCCESS`.
         """
-        query = self.get_cas().get(CASViews.QUERY)
+        query = self.get_cas().get(view_name=CASViews.QUERY)
         query_result = []
         for human_hypothesis in self.get_cas().filter_annotations_by_type(
             type_to_include=HumanHypothesis

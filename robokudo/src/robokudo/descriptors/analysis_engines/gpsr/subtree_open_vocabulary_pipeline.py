@@ -6,6 +6,9 @@ by an attribute, with open-vocabulary detection.
 from __future__ import annotations
 
 # %% Imports
+from robokudo.annotators.gpsr.filter_objects_by_region import FilterObjectsByRegionDescriptor
+from robokudo.annotators.human_and_pose import HumanAndPoseDescriptor
+from robokudo.annotators.open_vocabulary_object_detection_annotator import OpenVocabularyObjectDetectionDescriptor
 from py_trees.composites import Sequence
 
 from robokudo.analysis_engine import SubtreeInterface
@@ -87,7 +90,7 @@ class Subtree(SubtreeInterface):
         :return: The sequence that searches for what the query describes and answers with it.
         """
         detector = OpenVocabularyObjectDetectionAnnotator(
-            descriptor=OpenVocabularyObjectDetectionAnnotator.Descriptor()
+            descriptor=OpenVocabularyObjectDetectionDescriptor()
         )
 
         def select_branch(query: Query.Goal) -> str:
@@ -118,7 +121,7 @@ class Subtree(SubtreeInterface):
                 return "HumanPipeline"
             return "InvalidQuery"
 
-        human_descriptor = HumanAndPoseAnnotator.Descriptor()
+        human_descriptor = HumanAndPoseDescriptor()
         human_descriptor.parameters.global_with_depth = True
         human_detection = Sequence(name="Human Detection", memory=True)
         human_detection.add_child(child=HumanAndPoseAnnotator(descriptor=human_descriptor))
@@ -130,14 +133,14 @@ class Subtree(SubtreeInterface):
         sequence = Sequence(name="subtree_open_vocabulary_pipeline", memory=True)
         sequence.add_children(
             [
-                QueryBasedScheduler(tasks=branches, filter_fn=select_branch),
+                QueryBasedScheduler(tasks=branches, filter_function=select_branch),
                 detector,
                 ClusterPositionAnnotator(),
             ]
         )
         if self.with_room_filter:
             sequence.add_child(
-                child=FilterObjectsByRegion(descriptor=FilterObjectsByRegion.Descriptor())
+                child=FilterObjectsByRegion(descriptor=FilterObjectsByRegionDescriptor())
             )
         sequence.add_children(
             [

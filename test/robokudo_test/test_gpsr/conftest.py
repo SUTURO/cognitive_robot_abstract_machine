@@ -5,6 +5,7 @@ Fixtures shared by the tests of the GPSR perception.
 from __future__ import annotations
 
 # %% Imports
+from robokudo.annotators.gpsr.human_activity_annotator import HumanActivityAnnotatorParameters
 import inspect
 import json
 import shutil
@@ -115,7 +116,7 @@ def scoring_clip(monkeypatch: pytest.MonkeyPatch) -> ScoringModelAndProcessor:
     :param monkeypatch: Replaces the CLIP loaders.
     :return: The stand-in.
     """
-    posture_texts = HumanActivityAnnotator.Descriptor.Parameters().posture_texts
+    posture_texts = HumanActivityAnnotatorParameters().posture_texts
     clip = ScoringModelAndProcessor(
         model=ScoringModel(posture_texts=tuple(posture_texts))
     )

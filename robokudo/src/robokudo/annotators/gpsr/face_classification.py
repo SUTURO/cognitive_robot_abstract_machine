@@ -5,6 +5,9 @@ Classification of detected faces against a directory of known face images.
 from __future__ import annotations
 
 # %% Imports
+from dataclasses import dataclass, field
+from robokudo.datastructures.annotator_descriptor import AnnotatorDescriptor
+from robokudo.datastructures.annotator_parameters import AnnotatorParameters
 import copy
 from timeit import default_timer
 
@@ -31,45 +34,51 @@ if TYPE_CHECKING:
 
 
 # %% face classification
-class FaceClassification(robokudo.annotators.core.BaseAnnotator):
+@dataclass(kw_only=True)
+class FaceClassificationParameters(AnnotatorParameters):
+    """
+    Known face images and classification threshold.
+    """
+    face_directory: Path | None = None
+    """
+    Directory containing face images.
+    """
+    file_names: list[str] = field(default_factory=lambda: [])
+    """
+    Names of face image files to load.
+    """
+    labels: list[str] = field(default_factory=lambda: [])
+    """
+    Person label for each face image.
+    """
+    maximum_face_distance: float = 0.45
+    """
+    Maximum distance for matching face encodings.
+    """
+
+
+@dataclass(kw_only=True)
+class FaceClassificationDescriptor(AnnotatorDescriptor[FaceClassificationParameters]):
+    """
+    Configuration of face classification.
+    """
+    parameters: FaceClassificationParameters = field(
+        default_factory=FaceClassificationParameters.from_defaults
+    )
+    """
+    The settings of :class:`FaceClassification`, starting from the application defaults.
+    """
+
+
+class FaceClassification(robokudo.annotators.core.BaseAnnotator[FaceClassificationDescriptor]):
     """
     Classifies detected faces with the face_recognition library.
     """
 
-    class Descriptor(robokudo.annotators.core.BaseAnnotator.Descriptor):
-        """
-        Configuration of face classification.
-        """
-
-        class Parameters:
-            """
-            Known face images and classification threshold.
-            """
-
-            def __init__(self) -> None:
-                """
-                Start without a face directory or known faces.
-                """
-                self.face_directory: Path | None = None
-                """Directory containing face images."""
-                self.file_names: list[str] = []
-                """Names of face image files to load."""
-                self.labels: list[str] = []
-                """Person label for each face image."""
-                self.maximum_face_distance: float = 0.45
-                """Maximum distance for matching face encodings."""
-
-        parameters = (
-            Parameters()
-        )  # overwrite the parameters explicitly to enable auto-completion
-        """
-        Default parameters on the class. Each descriptor instance gets its own copy.
-        """
-
     def __init__(
         self,
         name: str = "FaceClassification",
-        descriptor: FaceClassification.Descriptor | None = None,
+        descriptor: FaceClassificationDescriptor | None = None,
     ) -> None:
         """
         Load the known faces of the descriptor.
@@ -79,7 +88,7 @@ class FaceClassification(robokudo.annotators.core.BaseAnnotator):
         :raises FaceImageDirectoryMissing: If no face directory is configured.
         :raises FaceLabelsMismatch: If images and labels differ in number.
         """
-        super().__init__(name, descriptor)
+        super().__init__(name=name, descriptor=descriptor)
         self.rk_logger.debug("%s.__init__()" % self.get_class_name())
         self.known_face_encodings = []
         """Encodings of the known faces."""
@@ -132,7 +141,7 @@ class FaceClassification(robokudo.annotators.core.BaseAnnotator):
         start_timer = default_timer()
         self.load_faces()
 
-        color = self.get_cas().get(CASViews.COLOR_IMAGE)
+        color = self.get_cas().get(view_name=CASViews.COLOR_IMAGE)
 
         human_hypotheses = self.get_cas().filter_annotations_by_type(
             type_to_include=robokudo.types.scene.HumanHypothesis

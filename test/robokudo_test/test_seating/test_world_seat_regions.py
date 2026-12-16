@@ -6,6 +6,7 @@ Tests for the seat places of the shared world as seats of the free seat detectio
 
 from __future__ import annotations
 
+from robokudo.annotators.seat_occupancy import SeatOccupancyAnnotatorParameters
 import pytest
 from krrood_spatial_math.spatial_types import (
     HomogeneousTransformationMatrix3Dimensional,
@@ -119,8 +120,8 @@ def regions_seen_by(
     :return: The world seat regions it added to the CAS.
     """
     annotator = WorldSeatRegionAnnotator()
-    annotator.world = world
     pipeline = Pipeline()
+    pipeline.world = world
     pipeline.add_child(child=annotator)
     pipeline.setup()
     camera_body = Body(name=PrefixedName(name="camera"))
@@ -138,7 +139,7 @@ def regions_seen_by(
     )
     pipeline.cas.pointcloud_camera_model = camera_model
     pipeline.cas.color_to_depth_ratio = ColorToDepthRatio()
-    pipeline.cas.set(CASViews.COLOR_IMAGE, MarkedRegionImage().color_image())
+    pipeline.cas.set(view_name=CASViews.COLOR_IMAGE, value=MarkedRegionImage().color_image())
     annotator.update()
     return pipeline.cas.filter_annotations_by_type(type_to_include=WorldSeatRegion)
 
@@ -250,7 +251,7 @@ def world_seat_region(x: float, z: float) -> WorldSeatRegion:
 
 
 def test_a_chair_detected_on_a_world_seat_region_is_left_out(
-    parameters: SeatOccupancyAnnotator.Descriptor.Parameters, seat_distance: float
+    parameters: SeatOccupancyAnnotatorParameters, seat_distance: float
 ) -> None:
     """
     A chair detected closer to a world seat region than the minimum seat spacing is the
@@ -265,7 +266,7 @@ def test_a_chair_detected_on_a_world_seat_region_is_left_out(
 
 
 def test_a_chair_detected_apart_from_a_world_seat_region_is_annotated_too(
-    parameters: SeatOccupancyAnnotator.Descriptor.Parameters, seat_distance: float
+    parameters: SeatOccupancyAnnotatorParameters, seat_distance: float
 ) -> None:
     """
     A chair detected farther from a world seat region than the minimum seat spacing is
@@ -280,7 +281,7 @@ def test_a_chair_detected_apart_from_a_world_seat_region_is_annotated_too(
 
 
 def test_another_seat_region_on_a_world_seat_region_is_left_out(
-    parameters: SeatOccupancyAnnotator.Descriptor.Parameters, seat_distance: float
+    parameters: SeatOccupancyAnnotatorParameters, seat_distance: float
 ) -> None:
     """
     A seat region that is no world seat region, lying on one, is the same place.

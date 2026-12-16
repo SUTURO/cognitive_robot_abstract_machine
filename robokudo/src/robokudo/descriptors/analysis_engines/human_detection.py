@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 # %% imports
+from robokudo.annotators.human_and_pose import HumanAndPoseDescriptor
 from enum import StrEnum
 
 from py_trees.composites import Sequence
@@ -61,7 +62,7 @@ class AnalysisEngine(AnalysisEngineInterface):
         camera = CollectionReaderAnnotator(
             descriptor=CollectionReaderDescriptorFactory.create_descriptor(camera="hsr_ros2")
         )
-        human_descriptor = HumanAndPoseAnnotator.Descriptor()
+        human_descriptor = HumanAndPoseDescriptor()
         human_descriptor.parameters.global_with_depth = True
 
         def select_route(query: Query.Goal) -> HumanRoute | None:
@@ -95,7 +96,7 @@ class AnalysisEngine(AnalysisEngineInterface):
         task_scheduling.add_child(
             child=QueryBasedScheduler(
                 tasks={HumanRoute.DETECTION: detection, HumanRoute.POSTURE: posture},
-                filter_fn=select_route,
+                filter_function=select_route,
             )
         )
         pipeline = Pipeline("HumanDetection")

@@ -5,6 +5,7 @@ The GPSR subtree that finds the persons waving or raising the queried arm.
 from __future__ import annotations
 
 # %% Imports
+from robokudo.annotators.human_and_pose import HumanAndPoseDescriptor
 import py_trees
 import robokudo.analysis_engine
 from robokudo.annotators.cluster_position import ClusterPositionAnnotator
@@ -40,7 +41,7 @@ class Subtree(robokudo.analysis_engine.SubtreeInterface):
         :return: The sequence that answers with the persons showing the queried gesture.
         """
         # HumanAndPoseAnnotator defaults to False, the position of a person needs depth
-        human_descriptor = HumanAndPoseAnnotator.Descriptor()
+        human_descriptor = HumanAndPoseDescriptor()
         human_descriptor.parameters.global_with_depth = True
 
         sequence = py_trees.composites.Sequence(

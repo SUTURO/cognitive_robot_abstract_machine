@@ -5,6 +5,9 @@ Zero-shot classification of the postures and gestures of persons with CLIP.
 from __future__ import annotations
 
 # %% Imports
+from dataclasses import dataclass, field
+from robokudo.datastructures.annotator_descriptor import AnnotatorDescriptor
+from robokudo.datastructures.annotator_parameters import AnnotatorParameters
 from enum import StrEnum
 from timeit import default_timer
 
@@ -15,7 +18,7 @@ from PIL import Image, ImageDraw, ImageOps
 from py_trees.common import Status
 from transformers import CLIPModel, CLIPProcessor
 
-from robokudo.annotators.core import BaseAnnotator, ThreadedAnnotator
+from robokudo.annotators.core import ThreadedAnnotator
 from robokudo.cas import CASViews
 from robokudo.types.annotation import Encoding
 from robokudo.types.human import ActivityAnnotation
@@ -51,7 +54,75 @@ class HumanGesture(StrEnum):
 # %% CLIP activity annotator
 
 
-class HumanActivityAnnotator(ThreadedAnnotator):
+@dataclass(kw_only=True)
+class HumanActivityAnnotatorParameters(AnnotatorParameters):
+    """
+    Parameters of the CLIP activity annotator.
+    """
+    posture_texts: tuple[str, ...] = ('a person standing upright with arms at their sides', 'a person sitting upright with torso vertical', 'a person lying down with their body mostly horizontal', 'a person crouching or squatting low')
+    """
+    The texts CLIP compares the crop of the whole person with, one per
+    posture.
+    """
+    posture_labels: tuple[str, ...] = ('Standing', 'Sitting', 'Lying', 'Crouching')
+    """
+    The posture annotated for each text of :attr:`posture_texts`, in the
+    same order.
+    """
+    gesture_texts: tuple[str, ...] = ('a person waving hello with an open palm', 'a person with their arm extended out pointing at something', 'a person with one arm raised up in the air', 'a person standing with both arms down at their sides')
+    """
+    The texts CLIP compares the crop of the upper body with, one per
+    gesture.
+    """
+    gesture_labels: tuple[HumanGesture, ...] = (HumanGesture.WAVING, HumanGesture.POINTING, HumanGesture.RAISING, HumanGesture.NONE)
+    """
+    The gesture annotated for each text of :attr:`gesture_texts`, in the
+    same order.
+    """
+    gesture_threshold: float = 0.65
+    """
+    Smallest probability of a gesture for it to be annotated. A person
+    without such a gesture is annotated with :attr:`HumanGesture.NONE`.
+    """
+    maximum_gestures_per_person: int = 1
+    """
+    How many gestures reaching the threshold are annotated per person, the
+    most probable first.
+    """
+    clip_model_name: str = 'openai/clip-vit-large-patch14'
+    """
+    Name of the pretrained CLIP model.
+    """
+    clip_processor_name: str = 'openai/clip-vit-large-patch14'
+    """
+    Name of the pretrained CLIP processor.
+    """
+    upper_body_padding_fraction: float = 0.2
+    """
+    Fraction of the width of a person added on each side of the upper body
+    crop, as far as the image reaches.
+    """
+    upper_body_height_fraction: float = 0.6
+    """
+    Fraction of the height of a person, from the top, that the upper body
+    crop covers.
+    """
+
+
+@dataclass(kw_only=True)
+class HumanActivityAnnotatorDescriptor(AnnotatorDescriptor[HumanActivityAnnotatorParameters]):
+    """
+    Configuration of the CLIP activity annotator.
+    """
+    parameters: HumanActivityAnnotatorParameters = field(
+        default_factory=HumanActivityAnnotatorParameters.from_defaults
+    )
+    """
+    The settings of :class:`HumanActivityAnnotator`, starting from the application defaults.
+    """
+
+
+class HumanActivityAnnotator(ThreadedAnnotator[HumanActivityAnnotatorDescriptor]):
     """
     Annotates every person with the posture and gesture CLIP finds most probable.
 
@@ -60,102 +131,10 @@ class HumanActivityAnnotator(ThreadedAnnotator):
     also gets its CLIP embedding.
     """
 
-    class Descriptor(BaseAnnotator.Descriptor):
-        """
-        Configuration of the CLIP activity annotator.
-        """
-
-        class Parameters:
-            """
-            Parameters of the CLIP activity annotator.
-            """
-
-            def __init__(self) -> None:
-                """
-                Start with the default texts, labels and CLIP model.
-                """
-                self.posture_texts: tuple[str, ...] = (
-                    "a person standing upright with arms at their sides",
-                    "a person sitting upright with torso vertical",
-                    "a person lying down with their body mostly horizontal",
-                    "a person crouching or squatting low",
-                )
-                """
-                The texts CLIP compares the crop of the whole person with, one per
-                posture.
-                """
-                self.posture_labels: tuple[str, ...] = (
-                    "Standing",
-                    "Sitting",
-                    "Lying",
-                    "Crouching",
-                )
-                """
-                The posture annotated for each text of :attr:`posture_texts`, in the
-                same order.
-                """
-
-                self.gesture_texts: tuple[str, ...] = (
-                    "a person waving hello with an open palm",
-                    "a person with their arm extended out pointing at something",
-                    "a person with one arm raised up in the air",
-                    "a person standing with both arms down at their sides",
-                )
-                """
-                The texts CLIP compares the crop of the upper body with, one per
-                gesture.
-                """
-                self.gesture_labels: tuple[HumanGesture, ...] = (
-                    HumanGesture.WAVING,
-                    HumanGesture.POINTING,
-                    HumanGesture.RAISING,
-                    HumanGesture.NONE,
-                )
-                """
-                The gesture annotated for each text of :attr:`gesture_texts`, in the
-                same order.
-                """
-
-                self.gesture_threshold: float = 0.65
-                """
-                Smallest probability of a gesture for it to be annotated. A person
-                without such a gesture is annotated with :attr:`HumanGesture.NONE`.
-                """
-                self.maximum_gestures_per_person: int = 1
-                """
-                How many gestures reaching the threshold are annotated per person, the
-                most probable first.
-                """
-
-                self.clip_model_name: str = "openai/clip-vit-large-patch14"
-                """
-                Name of the pretrained CLIP model.
-                """
-                self.clip_processor_name: str = "openai/clip-vit-large-patch14"
-                """
-                Name of the pretrained CLIP processor.
-                """
-
-                self.upper_body_padding_fraction: float = 0.2
-                """
-                Fraction of the width of a person added on each side of the upper body
-                crop, as far as the image reaches.
-                """
-                self.upper_body_height_fraction: float = 0.6
-                """
-                Fraction of the height of a person, from the top, that the upper body
-                crop covers.
-                """
-
-        parameters = Parameters()
-        """
-        Default parameters on the class. Each descriptor instance gets its own copy.
-        """
-
     def __init__(
         self,
         name: str = "HumanActivityAnnotator",
-        descriptor: HumanActivityAnnotator.Descriptor | None = None,
+        descriptor: HumanActivityAnnotatorDescriptor | None = None,
     ) -> None:
         """
         Load the CLIP model and processor.
@@ -163,8 +142,8 @@ class HumanActivityAnnotator(ThreadedAnnotator):
         :param name: Name of this annotator in the tree.
         :param descriptor: Configuration of this annotator.
         """
-        super().__init__(name, descriptor)
-        self.parameters: HumanActivityAnnotator.Descriptor.Parameters = (
+        super().__init__(name=name, descriptor=descriptor)
+        self.parameters: HumanActivityAnnotatorParameters = (
             self.descriptor.parameters
         )
         """
@@ -211,7 +190,7 @@ class HumanActivityAnnotator(ThreadedAnnotator):
         """
         # the CAS holds the color image in OpenCV's BGR order, CLIP expects RGB
         image = Image.fromarray(
-            cv2.cvtColor(self.get_cas().get(CASViews.COLOR_IMAGE), cv2.COLOR_BGR2RGB)
+            cv2.cvtColor(self.get_cas().get(view_name=CASViews.COLOR_IMAGE), cv2.COLOR_BGR2RGB)
         )
 
         image_width, _ = image.size

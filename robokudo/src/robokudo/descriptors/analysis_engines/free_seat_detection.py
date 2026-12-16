@@ -11,6 +11,9 @@ it.
 
 from __future__ import annotations
 
+from robokudo.annotators.human_and_pose import HumanAndPoseDescriptor
+from robokudo.annotators.gpsr.sitting import HumanSittingAnnotatorDescriptor
+from robokudo.annotators.yolo_annotator import YoloDescriptor
 from typing_extensions import TYPE_CHECKING
 
 from robokudo.analysis_engine import AnalysisEngineInterface
@@ -68,10 +71,10 @@ class AnalysisEngine(AnalysisEngineInterface):
             camera=HsrRos2CameraConfig.registry_name
         )
 
-        human_descriptor = HumanAndPoseAnnotator.Descriptor()
+        human_descriptor = HumanAndPoseDescriptor()
         human_descriptor.parameters.global_with_depth = True
 
-        sitting_descriptor = HumanSittingAnnotator.Descriptor()
+        sitting_descriptor = HumanSittingAnnotatorDescriptor()
         sitting_descriptor.parameters.knee_at_hip_height_is_sitting = True
 
         seq = Pipeline("FreeSeatDetectionPipeline")
@@ -99,7 +102,7 @@ class AnalysisEngine(AnalysisEngineInterface):
         :return: The behaviours detecting the chairs in the camera image, which become
             seats next to the seat places of the world.
         """
-        yolo_descriptor = YoloAnnotator.Descriptor()
+        yolo_descriptor = YoloDescriptor()
         yolo_descriptor.parameters.pretrained_model = "chairs.pt"
         yolo_descriptor.parameters.threshold = 0.4
         yolo_descriptor.parameters.precision_mode = True

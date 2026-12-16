@@ -220,7 +220,7 @@ def test_entry_reports_its_state_by_field() -> None:
     The dictionary of an entry holds its fields, with plain numbers for coordinates.
     """
     person = BeliefEntry(1, EntityType.PERSON, "human")
-    person.position = Point3Dimensional.from_iterable([1.0, 2.0, 3.0])
+    person.position = Point3Dimensional.from_iterable(data=[1.0, 2.0, 3.0])
     person.activities = ["waving"]
 
     reported = person.to_dict()
@@ -517,7 +517,7 @@ def test_cas_refers_to_the_belief_state(
     """
     remembering.update()
 
-    assert scene.cas.get("belief_state") is belief_state
+    assert scene.cas.get(view_name="belief_state") is belief_state
 
 
 def test_debug_file_holds_every_entry(

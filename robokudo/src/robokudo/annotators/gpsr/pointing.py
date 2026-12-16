@@ -5,6 +5,9 @@ Detection of pointing persons, their pointing direction and the targets they poi
 from __future__ import annotations
 
 # %% Imports
+from dataclasses import dataclass, field
+from robokudo.datastructures.annotator_descriptor import AnnotatorDescriptor
+from robokudo.datastructures.annotator_parameters import AnnotatorParameters
 from enum import Enum
 from timeit import default_timer
 
@@ -76,55 +79,69 @@ def compute_azimuth_angle(direction_vector: np.ndarray) -> float:
 
 
 # %% pointing annotator
-class HumanPointingAnnotator(robokudo.annotators.core.BaseAnnotator):
+@dataclass(kw_only=True)
+class HumanPointingAnnotatorParameters(AnnotatorParameters):
+    """
+    Thresholds and target structures for pointing detection.
+    """
+    pointing_target_structures: list[dict] = field(default_factory=list)
+    """
+    Target structures in the world frame. A box has a name, center, rotation
+    and size. A sphere has a name, center and radius.
+    """
+    pointing_target_structures_type: str = "box"
+    """
+    Shape of the target structures, ``box`` or ``sphere``.
+    """
+    pointing_length_meters: float = 5.0
+    """
+    Length of the pointing line.
+    """
+    raise_on_failure: bool = True
+    """
+    Whether a failure raises an error.
+    """
+    maximum_pointing_angle: float = 45.0
+    """
+    Maximum angle below horizontal for a pointing direction, in degrees.
+    """
+    minimum_arm_extension: float = 0.0
+    """
+    Minimum wrist distance from the torso for an extended arm, in meters.
+    """
+    known: bool = False
+    """
+    Process only persons already marked as pointing or no gesture.
+    """
+
+
+@dataclass(kw_only=True)
+class HumanPointingAnnotatorDescriptor(AnnotatorDescriptor[HumanPointingAnnotatorParameters]):
+    """
+    Configuration for pointing detection.
+    """
+    parameters: HumanPointingAnnotatorParameters = field(
+        default_factory=HumanPointingAnnotatorParameters.from_defaults
+    )
+    """
+    The settings of :class:`HumanPointingAnnotator`, starting from the application defaults.
+    """
+
+
+class HumanPointingAnnotator(robokudo.annotators.core.BaseAnnotator[HumanPointingAnnotatorDescriptor]):
     """Annotates pointing activities and detected pointing targets."""
-
-    class Descriptor(robokudo.annotators.core.BaseAnnotator.Descriptor):
-        """Configuration for pointing detection."""
-
-        class Parameters:
-            """Thresholds and target structures for pointing detection."""
-
-            def __init__(self) -> None:
-                """
-                Start with no target structures and the default pointing thresholds.
-                """
-                self.pointing_target_structures = []
-                """
-                Target structures in the world frame. A box has a name, center, rotation
-                and size. A sphere has a name, center and radius.
-                """
-                self.pointing_target_structures_type = "box"
-                """
-                Shape of the target structures, ``box`` or ``sphere``.
-                """
-                self.pointing_length_meters = 5.0
-                """Length of the pointing line."""
-                self.raise_on_failure = True
-                """Whether a failure raises an error."""
-                # TODO: fine-tune value based on real pointing versus waving observations
-                self.maximum_pointing_angle = 45.0
-                """Maximum angle below horizontal for a pointing direction, in degrees."""
-                self.minimum_arm_extension = 0.0
-                """Minimum wrist distance from the torso for an extended arm, in meters."""
-
-                self.known = False
-                """Process only persons already marked as pointing or no gesture."""
-
-        parameters = Parameters()
-        """Default parameters on the class. Each descriptor instance gets its own copy."""
 
     def __init__(
         self,
         name: str = "HumanPointingAnnotator",
-        descriptor: HumanPointingAnnotator.Descriptor | None = None,
+        descriptor: HumanPointingAnnotatorDescriptor | None = None,
     ) -> None:
         """
         :param name: Name of this annotator in the tree.
         :param descriptor: Configuration of this annotator.
         :raises UnknownMode: If the shape of the target structures is unknown.
         """
-        super().__init__(name, descriptor)
+        super().__init__(name=name, descriptor=descriptor)
         self.node = Node("human_pointing_annotator")
         """ROS node used for marker publication."""
         self.pointing_marker_publisher = self.node.create_publisher(
@@ -171,8 +188,8 @@ class HumanPointingAnnotator(robokudo.annotators.core.BaseAnnotator):
         """
         start_timer = default_timer()
 
-        self.color = self.get_cas().get(robokudo.cas.CASViews.COLOR_IMAGE)
-        cloud = self.get_cas().get(robokudo.cas.CASViews.CLOUD)
+        self.color = self.get_cas().get(view_name=robokudo.cas.CASViews.COLOR_IMAGE)
+        cloud = self.get_cas().get(view_name=robokudo.cas.CASViews.CLOUD)
         all_visualization_geometries = [cloud]
 
         human_hypotheses = self.get_cas().filter_annotations_by_type(
@@ -431,8 +448,8 @@ class HumanPointingAnnotator(robokudo.annotators.core.BaseAnnotator):
             )
 
             marker_message = self.generate_marker(
-                Point3Dimensional.from_iterable(elbow_pose_in_world.translation),
-                Quaternion.from_iterable(elbow_pose_in_world.rotation),
+                Point3Dimensional.from_iterable(data=elbow_pose_in_world.translation),
+                Quaternion.from_iterable(data=elbow_pose_in_world.rotation),
                 "map",
             )
             marker_array_message = visualization_msgs.msg.MarkerArray()
@@ -551,8 +568,8 @@ class HumanPointingAnnotator(robokudo.annotators.core.BaseAnnotator):
             human_hypothesis.annotations.append(activity)
 
         threshold_markers = self.generate_pointing_threshold_markers(
-            Point3Dimensional.from_iterable(elbow_pose_in_world.translation),
-            Quaternion.from_iterable(elbow_pose_in_world.rotation),
+            Point3Dimensional.from_iterable(data=elbow_pose_in_world.translation),
+            Quaternion.from_iterable(data=elbow_pose_in_world.rotation),
             "map",
             self.descriptor.parameters.maximum_pointing_angle,
         )

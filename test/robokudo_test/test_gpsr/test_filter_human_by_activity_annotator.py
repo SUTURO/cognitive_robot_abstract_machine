@@ -6,6 +6,7 @@ asks for.
 from __future__ import annotations
 
 # %% Imports
+from robokudo.annotators.gpsr.human_activity_annotator import HumanActivityAnnotatorParameters
 from py_trees.common import Status
 from robokudo.annotators.gpsr.filter_human_by_activity_annotator import (
     FilterHumanByActivityAnnotator,
@@ -120,7 +121,7 @@ def clip_lying_label() -> str:
     """
     return next(
         label
-        for label in HumanActivityAnnotator.Descriptor.Parameters().posture_labels
+        for label in HumanActivityAnnotatorParameters().posture_labels
         if label.lower() == HumanLyingAnnotator.posture
     )
 

@@ -153,7 +153,7 @@ class HumanDetectionDemonstration(RobotDemonstration):
         :param world: The world to add the human to.
         """
         human = URDFParser.from_file(
-            str(SceneFile.HUMAN),
+            file_path=str(SceneFile.HUMAN),
             path_resolver=SearchPathFileResolver(
                 root_directories=[str(SceneFile.HUMAN.parent)]
             ),
