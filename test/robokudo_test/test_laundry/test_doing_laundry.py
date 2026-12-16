@@ -36,7 +36,6 @@ from robokudo.annotators.semantic_annotation_connector import (
     SemanticAnnotationConnector,
 )
 from robokudo.annotators.semantic_world_connector import SemanticDigitalTwinConnector
-from robokudo.annotators.laundry.steady_laundry_grasp import SteadyLaundryGraspAnnotator
 from robokudo.annotators.laundry.tshirt_keypoint_connector import (
     TShirtKeypointConnector,
 )
@@ -46,7 +45,6 @@ from robokudo.annotators.open_vocabulary_object_detection_annotator import (
     Owlv2ForObjectDetection,
     Owlv2Processor,
 )
-from robokudo.behaviours.query_stream import ContinueQueryStream, StartQueryStream
 from robokudo.cas import CAS
 from robokudo.descriptors.analysis_engines.doing_laundry import (
     AnalysisEngine,
@@ -130,37 +128,22 @@ def test_the_pipeline_reads_and_preprocesses_every_frame_for_all_subtrees(
 # %% Routing
 
 
-def test_a_tshirt_pile_query_streams_the_grasp(
-    pipeline: Pipeline, scheduler: QueryBasedScheduler
+def test_a_tshirt_pile_query_answers_once_with_the_grasp(
+    scheduler: QueryBasedScheduler,
 ) -> None:
     """
-    The T-shirt pile subtree finds the grasp, holds it steady across the stream and
-    offers it as the query's result, starting the stream the pipeline continues with in
-    its next iteration.
+    The T-shirt pile subtree finds the grasp in a single frame, records it and answers
+    the query with it.
     """
     route = scheduler.filter_fn(Query.Goal(query=DoingLaundryQuery.TSHIRT_PILE))
 
-    subtree_behaviours = list(scheduler.tasks[route].iterate())
-    (start,) = [
-        behaviour
-        for behaviour in subtree_behaviours
-        if isinstance(behaviour, StartQueryStream)
-    ]
-    (continuation,) = [
-        behaviour
-        for behaviour in pipeline.iterate()
-        if isinstance(behaviour, ContinueQueryStream)
-    ]
-    (steady,) = [
-        behaviour
-        for behaviour in subtree_behaviours
-        if isinstance(behaviour, SteadyLaundryGraspAnnotator)
-    ]
-    assert {LaundryGraspPoseAnnotator, LaundryGraspResultAnnotator} <= {
-        type(behaviour) for behaviour in subtree_behaviours
-    }
-    assert start.query_stream is continuation.query_stream
-    assert steady.query_stream is continuation.query_stream
+    subtree_types = {type(behaviour) for behaviour in scheduler.tasks[route].iterate()}
+
+    assert {
+        LaundryGraspPoseAnnotator,
+        LaundryGraspConnector,
+        LaundryGraspResultAnnotator,
+    } <= subtree_types
 
 
 def test_the_tshirt_pile_grasp_keeps_the_hsrb_hand_clear_of_the_walls(
@@ -188,7 +171,7 @@ def test_a_find_basket_query_answers_once_with_the_pose_of_the_basket(
 ) -> None:
     """
     The find-basket subtree detects only laundry baskets, estimates their pose and
-    answers the query with it, without streaming.
+    answers the query with it.
     """
     route = scheduler.filter_fn(Query.Goal(query=DoingLaundryQuery.FIND_BASKET))
 
@@ -201,7 +184,6 @@ def test_a_find_basket_query_answers_once_with_the_pose_of_the_basket(
     subtree_types = {type(behaviour) for behaviour in subtree_behaviours}
     assert detection.descriptor.parameters.classes == list(LaundryBasketClassName)
     assert {ClusterPoseBBAnnotator, GenerateQueryResult} <= subtree_types
-    assert StartQueryStream not in subtree_types
 
 
 def basket_pose_from_find_basket_subtree(
