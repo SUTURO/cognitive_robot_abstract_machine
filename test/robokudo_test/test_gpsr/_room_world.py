@@ -46,13 +46,13 @@ class TwoRoomWorld:
         """
         world = World()
         with world.modify_world():
-            world.add_body(Body(name=PrefixedName("map")))
+            world.add_body(Body(name=PrefixedName(name="map")))
         with world.modify_world():
             rooms = [
                 self._room(world, self.kitchen_name, minimum_x=0.0, maximum_x=4.0),
                 self._room(world, self.office_name, minimum_x=4.0, maximum_x=7.0),
             ]
-            world.add_semantic_annotations(rooms)
+            world.add_semantic_annotations(semantic_annotations=rooms)
         return world
 
     @staticmethod
@@ -79,4 +79,4 @@ class TwoRoomWorld:
                 x=minimum_x + width / 2.0, y=1.5
             ),
         )
-        return Room(floor=floor, name=PrefixedName(name))
+        return Room(floor=floor, name=PrefixedName(name=name))

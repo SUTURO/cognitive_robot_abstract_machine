@@ -91,19 +91,19 @@ class IslandCornerDemonstration(RobotDemonstration):
         )
 
     def is_scene_populated(self, *, world: World) -> bool:
-        return bool(world.get_semantic_annotations_by_type(KitchenIsland))
+        return bool(world.get_semantic_annotations_by_type(semantic_annotation_type=KitchenIsland))
 
     def build_context_extensions(self, *, world: World) -> list[ContextExtension]:
         return [
             RobotAccess(
-                robot=world.get_semantic_annotations_by_type(self.used_robot)[0]
+                robot=world.get_semantic_annotations_by_type(semantic_annotation_type=self.used_robot)[0]
             )
         ]
 
     def build_statechart(self, *, context: StatechartContext) -> Statechart:
-        [island] = context.world.get_semantic_annotations_by_type(KitchenIsland)
+        [island] = context.world.get_semantic_annotations_by_type(semantic_annotation_type=KitchenIsland)
         kitchen = island.root.parent_connection.parent
-        outline = island.as_bounding_box_collection_in_frame(kitchen).bounding_box()
+        outline = island.bounding_box_collection_in_frame(reference_frame=kitchen).bounding_box()
         west_of_island = outline.min_x - self.island_clearance
         statechart = Statechart(context=context)
         statechart.add_node(

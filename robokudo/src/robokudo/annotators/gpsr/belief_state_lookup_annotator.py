@@ -76,7 +76,7 @@ class BeliefStateLookupAnnotator(BaseAnnotator):
 
         if not entries:
             result.text_result = json.dumps({"error": "no entries found"})
-            QueryHandler.send_answer(result)
+            QueryHandler.send_answer(result=result)
             self.feedback_message = "No entries found."
             return Status.SUCCESS
 
@@ -89,6 +89,6 @@ class BeliefStateLookupAnnotator(BaseAnnotator):
         else:
             answer_content = payload
         result.text_result = json.dumps(answer_content)
-        QueryHandler.send_answer(result)
+        QueryHandler.send_answer(result=result)
         self.feedback_message = f"Returned {len(entries)} entry/entries."
         return Status.SUCCESS

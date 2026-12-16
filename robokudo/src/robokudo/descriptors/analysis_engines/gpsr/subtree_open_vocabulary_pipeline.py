@@ -120,14 +120,14 @@ class Subtree(SubtreeInterface):
 
         human_descriptor = HumanAndPoseAnnotator.Descriptor()
         human_descriptor.parameters.global_with_depth = True
-        human_detection = Sequence("Human Detection", memory=True)
-        human_detection.add_child(HumanAndPoseAnnotator(descriptor=human_descriptor))
+        human_detection = Sequence(name="Human Detection", memory=True)
+        human_detection.add_child(child=HumanAndPoseAnnotator(descriptor=human_descriptor))
         branches = {
-            "ObjectPipeline": Sequence("Object Detection", memory=True),
+            "ObjectPipeline": Sequence(name="Object Detection", memory=True),
             "HumanPipeline": human_detection,
         }
 
-        sequence = Sequence("subtree_open_vocabulary_pipeline", memory=True)
+        sequence = Sequence(name="subtree_open_vocabulary_pipeline", memory=True)
         sequence.add_children(
             [
                 QueryBasedScheduler(tasks=branches, filter_fn=select_branch),
@@ -137,7 +137,7 @@ class Subtree(SubtreeInterface):
         )
         if self.with_room_filter:
             sequence.add_child(
-                FilterObjectsByRegion(descriptor=FilterObjectsByRegion.Descriptor())
+                child=FilterObjectsByRegion(descriptor=FilterObjectsByRegion.Descriptor())
             )
         sequence.add_children(
             [

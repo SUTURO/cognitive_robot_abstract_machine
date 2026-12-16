@@ -320,10 +320,12 @@ class BaseStraightLinePosition(DrivenBaseTaskFromStart, BasePosition):
             z=Vector3Dimensional.Z(reference_frame=self.drive_parent),
             reference_frame=self.drive_parent,
         )
-        line_V_travelled = parent_R_line.inverse() @ (parent_P_base - parent_P_start)
+        line_V_travelled = parent_R_line.inverse().to_coordinate_change() @ (
+            parent_P_base - parent_P_start
+        )
         for line_coordinate, goal_coordinate, constraint_name in [
-            (line_V_travelled[0], line_length, "line/progress"),
-            (line_V_travelled[1], 0, "line/lateral"),
+            (line_V_travelled.x, line_length, "line/progress"),
+            (line_V_travelled.y, 0, "line/lateral"),
         ]:
             artifacts.geometry.add_position_constraint(
                 expression_current=line_coordinate,

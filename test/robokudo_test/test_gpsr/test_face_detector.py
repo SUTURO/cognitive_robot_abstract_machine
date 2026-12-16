@@ -79,7 +79,7 @@ def detected_human_hypotheses(scene: GpsrScene) -> list[HumanHypothesis]:
     :param scene: The scene after the update.
     :return: The persons the face detector added to the CAS.
     """
-    return scene.cas.filter_annotations_by_type(HumanHypothesis)
+    return scene.cas.filter_annotations_by_type(type_to_include=HumanHypothesis)
 
 
 # %% faces in the color image
@@ -106,7 +106,7 @@ def test_face_becomes_a_person_covering_the_face(
         face.right - face.left,
         face.bottom - face.top,
     )
-    [face_annotation] = CAS.filter_by_type(FaceAnnotation, human_hypothesis.annotations)
+    [face_annotation] = CAS.filter_by_type(type_to_include=FaceAnnotation, input_list=human_hypothesis.annotations)
     assert face_annotation.roi == human_hypothesis.roi
 
 
@@ -120,7 +120,7 @@ def test_face_gets_its_encoding(scene: GpsrScene, placed_faces: PlacedFaces) -> 
     detector.compute()
 
     [human_hypothesis] = detected_human_hypotheses(scene)
-    [encoding] = CAS.filter_by_type(Encoding, human_hypothesis.annotations)
+    [encoding] = CAS.filter_by_type(type_to_include=Encoding, input_list=human_hypothesis.annotations)
     [face_encoding] = encoding.encoding
     np.testing.assert_array_equal(face_encoding, placed_faces.encoding)
 

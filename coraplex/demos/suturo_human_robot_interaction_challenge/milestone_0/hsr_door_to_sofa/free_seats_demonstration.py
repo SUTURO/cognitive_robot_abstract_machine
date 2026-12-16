@@ -96,7 +96,7 @@ class DoorToSofaDemonstration(SofaScanningDemonstration):
     The seat places a person sits on in a simulated run.
     """
 
-    person_size: Scale = field(default_factory=lambda: Scale(0.4, 0.4, 0.8))
+    person_size: Scale = field(default_factory=lambda: Scale(x=0.4, y=0.4, z=0.8))
     """
     The extents of the box a person sitting on the sofa is shaped as, in meters.
     """
@@ -119,8 +119,8 @@ class DoorToSofaDemonstration(SofaScanningDemonstration):
             seat.place_person_in(
                 world,
                 Human.get_annotation_specification(
-                    name,
-                    BodySpecification.box(name, self.person_size, self.person_color),
+                    name=name,
+                    root_specification=BodySpecification.box(name=name, scale=self.person_size, color=self.person_color),
                 ),
             )
 

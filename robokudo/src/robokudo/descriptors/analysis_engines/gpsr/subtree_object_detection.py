@@ -98,7 +98,7 @@ class Subtree(robokudo.analysis_engine.SubtreeInterface):
         )
 
         object_processing = py_trees.composites.Sequence(
-            "object_processing", memory=True
+            name="object_processing", memory=True
         )
         object_processing.add_children(
             [
@@ -122,7 +122,7 @@ class Subtree(robokudo.analysis_engine.SubtreeInterface):
         )
         processing_unless_empty.add_children([object_processing, empty_scene])
 
-        sequence = py_trees.composites.Sequence("object_detection", memory=True)
+        sequence = py_trees.composites.Sequence(name="object_detection", memory=True)
         sequence.add_children(
             [
                 YoloAnnotator(descriptor=yolo_descriptor),

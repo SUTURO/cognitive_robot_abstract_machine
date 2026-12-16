@@ -83,7 +83,7 @@ def test_detector_subtree_loads_its_files_from_the_model_package(
     [detector] = [child for child in tree.children if isinstance(child, YoloAnnotator)]
     parameters = detector.descriptor.parameters
     assert detector.model_location == str(model_package / "weights" / model_name)
-    assert parameters.file_in_ros_package(parameters.class_names_path) == (
+    assert parameters.file_in_ros_package(relative_path=parameters.class_names_path) == (
         model_package / parameters.class_names_path
     )
 
@@ -98,7 +98,7 @@ def test_furniture_detector_reads_its_class_names_from_the_model_package(
 
     [detector] = [child for child in tree.children if isinstance(child, YoloAnnotator)]
     parameters = detector.descriptor.parameters
-    assert parameters.file_in_ros_package(parameters.class_names_path) == (
+    assert parameters.file_in_ros_package(relative_path=parameters.class_names_path) == (
         model_package / parameters.class_names_path
     )
 

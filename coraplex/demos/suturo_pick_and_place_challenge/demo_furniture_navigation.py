@@ -112,7 +112,7 @@ class NavigationDemonstration(RobotDemonstration):
 
     def is_scene_populated(self, world: World) -> bool:
         return world.is_kinematic_structure_entity_in_world_by_name(
-            SceneBody.KITCHEN_SURFACE
+            name=SceneBody.KITCHEN_SURFACE
         )
 
     def acquire_world(self) -> World:
@@ -121,14 +121,14 @@ class NavigationDemonstration(RobotDemonstration):
         whole HSR may touch the kitchen's floors.
         """
         world = super().acquire_world()
-        [robot] = world.get_semantic_annotations_by_type(self.used_robot)
+        [robot] = world.get_semantic_annotations_by_type(semantic_annotation_type=self.used_robot)
         with world.modify_world():
             world.collision_manager.add_ignore_collision_rule(
-                AllowCollisionBetweenGroups(
+                rule=AllowCollisionBetweenGroups(
                     body_group_a=robot.bodies_with_collision,
                     body_group_b=[
                         floor.root
-                        for floor in world.get_semantic_annotations_by_type(Floor)
+                        for floor in world.get_semantic_annotations_by_type(semantic_annotation_type=Floor)
                     ],
                 )
             )
@@ -137,14 +137,14 @@ class NavigationDemonstration(RobotDemonstration):
     def build_context_extensions(self, world: World) -> list[ContextExtension]:
         return [
             RobotAccess(
-                robot=world.get_semantic_annotations_by_type(self.used_robot)[0]
+                robot=world.get_semantic_annotations_by_type(semantic_annotation_type=self.used_robot)[0]
             )
         ]
 
     def build_statechart(self, context: StatechartContext) -> Statechart:
         robot = context.require_extension(extension_type=RobotAccess).robot
         [arm] = robot.all_arms
-        [dining_table] = context.world.get_semantic_annotations_by_type(DiningTable)
+        [dining_table] = context.world.get_semantic_annotations_by_type(semantic_annotation_type=DiningTable)
         statechart = Statechart(context=context)
         statechart.add_node(
             node=Sequence(

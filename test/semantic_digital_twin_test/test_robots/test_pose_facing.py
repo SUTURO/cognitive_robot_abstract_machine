@@ -332,7 +332,7 @@ def test_the_radius_of_a_base_is_the_same_whatever_way_it_faces() -> None:
                 yaw=yaw
             ),
         )
-        .spawn(World.create_with_root_body("root"))
+        .spawn(world=World.create_with_root_body(root_body_name="root"))
         .mobile_base.base_radius
         for yaw in (0.0, np.pi / 4)
     ]

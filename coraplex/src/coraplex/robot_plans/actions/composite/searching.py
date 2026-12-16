@@ -321,7 +321,7 @@ class SearchSurfaceAction(SequentialAction, HasCameraParameter):
             if self.surface.supporting_surface is None
             else self.surface.supporting_surface.area
         )
-        return top.as_bounding_box_collection_in_frame(self.world.root).bounding_box()
+        return top.bounding_box_collection_in_frame(reference_frame=self.world.root).bounding_box()
 
     @property
     def target_above_the_middle(self) -> Pose3Dimensional:
@@ -331,9 +331,9 @@ class SearchSurfaceAction(SequentialAction, HasCameraParameter):
         """
         top = self.top_box
         return Pose3Dimensional.from_xyz_rpy(
-            float(top.center.x),
-            float(top.center.y),
-            top.max_z + self.look_height,
+            x=float(top.center.x),
+            y=float(top.center.y),
+            z=top.max_z + self.look_height,
             reference_frame=self.world.root,
         )
 
@@ -409,7 +409,7 @@ class SearchSurfaceAction(SequentialAction, HasCameraParameter):
                     context=self.context,
                     camera=camera,
                     joint_state=self.robot.get_torso().get_joint_state_by_type(
-                        torso_move.torso_state
+                        state_type=torso_move.torso_state
                     ),
                     targets=[look.look_at.look_target.position for look in self.looks],
                     viewed_region=self.detection_box,
@@ -469,9 +469,9 @@ class SearchSurfaceAction(SequentialAction, HasCameraParameter):
             position[along] += (stand_off + half_depth) * np.tan(angle)
             look_targets.append(
                 Pose3Dimensional.from_xyz_rpy(
-                    float(position[0]),
-                    float(position[1]),
-                    top.max_z + self.look_height,
+                    x=float(position[0]),
+                    y=float(position[1]),
+                    z=top.max_z + self.look_height,
                     reference_frame=self.world.root,
                 )
             )

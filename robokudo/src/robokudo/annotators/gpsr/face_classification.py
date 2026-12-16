@@ -135,7 +135,7 @@ class FaceClassification(robokudo.annotators.core.BaseAnnotator):
         color = self.get_cas().get(CASViews.COLOR_IMAGE)
 
         human_hypotheses = self.get_cas().filter_annotations_by_type(
-            robokudo.types.scene.HumanHypothesis
+            type_to_include=robokudo.types.scene.HumanHypothesis
         )
 
         if len(human_hypotheses) == 0:
@@ -144,7 +144,7 @@ class FaceClassification(robokudo.annotators.core.BaseAnnotator):
 
         for human_hypothesis in human_hypotheses:
             encoding_annotations = robokudo.cas.CAS.filter_by_type(
-                robokudo.types.annotation.Encoding, human_hypothesis.annotations
+                type_to_include=robokudo.types.annotation.Encoding, input_list=human_hypothesis.annotations
             )
             for encoding_annotation in encoding_annotations:
                 if encoding_annotation.source != FaceDetector.__name__:
@@ -174,7 +174,7 @@ class FaceClassification(robokudo.annotators.core.BaseAnnotator):
 
         visualization_image = copy.deepcopy(color)
         self.draw_visualization(visualization_image)
-        self.get_annotator_output_struct().set_image(visualization_image)
+        self.get_annotator_output_struct().set_image(img=visualization_image)
 
         end_timer = default_timer()
         self.feedback_message = f"Processing took {(end_timer - start_timer):.4f}s"
@@ -188,13 +188,13 @@ class FaceClassification(robokudo.annotators.core.BaseAnnotator):
         :return: The image with the bounding boxes and class information.
         """
         human_hypotheses = self.get_cas().filter_annotations_by_type(
-            robokudo.types.scene.HumanHypothesis
+            type_to_include=robokudo.types.scene.HumanHypothesis
         )
         human_hypotheses_with_face_encodings = []
 
         for human_hypothesis in human_hypotheses:
             encoding_annotations = robokudo.cas.CAS.filter_by_type(
-                robokudo.types.annotation.Encoding, human_hypothesis.annotations
+                type_to_include=robokudo.types.annotation.Encoding, input_list=human_hypothesis.annotations
             )
             for encoding_annotation in encoding_annotations:
                 if encoding_annotation.source != FaceDetector.__name__:

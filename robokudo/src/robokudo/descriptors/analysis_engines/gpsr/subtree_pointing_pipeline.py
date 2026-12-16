@@ -36,7 +36,7 @@ class Subtree(robokudo.analysis_engine.SubtreeInterface):
         pointing_descriptor.parameters.maximum_pointing_angle = 35
 
         sequence = py_trees.composites.Sequence(
-            "subtree_pointing_pipeline", memory=True
+            name="subtree_pointing_pipeline", memory=True
         )
         sequence.add_children(
             [

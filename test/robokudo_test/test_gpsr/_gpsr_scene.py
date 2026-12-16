@@ -91,12 +91,12 @@ class GpsrScene:
     Acquisition time of the camera image.
     """
 
-    camera_body: Body = field(default_factory=lambda: Body(name=PrefixedName("camera")))
+    camera_body: Body = field(default_factory=lambda: Body(name=PrefixedName(name="camera")))
     """
     The body the camera is mounted on, whose name is the frame of the camera image.
     """
 
-    world_body: Body = field(default_factory=lambda: Body(name=PrefixedName("map")))
+    world_body: Body = field(default_factory=lambda: Body(name=PrefixedName(name="map")))
     """
     The root of the world the camera pose is given in.
     """
@@ -161,13 +161,13 @@ class GpsrScene:
         """
         annotator.setup()
         pipeline = Pipeline("Sequence")
-        pipeline.add_child(annotator)
+        pipeline.add_child(child=annotator)
         pipeline.setup()
         self.cas = annotator.get_cas()
         self.cas.set(CASViews.COLOR_IMAGE, self.color_image())
         self.cas.set(CASViews.CLOUD, o3d.geometry.PointCloud())
         if self.query is not None:
-            self.cas.set_ref(CASViews.QUERY, self.query)
+            self.cas.set_ref(view_name=CASViews.QUERY, value=self.query)
         self.cas.camera_observation = self.camera_observation()
         return self.cas
 
@@ -254,7 +254,7 @@ class GpsrScene:
         return [
             activity.type
             for activity in CAS.filter_by_type(
-                ActivityAnnotation, hypothesis.annotations
+                type_to_include=ActivityAnnotation, input_list=hypothesis.annotations
             )
             if source is None or activity.source == source.__name__
         ]
@@ -268,7 +268,7 @@ class GpsrScene:
         return [
             location.name
             for location in CAS.filter_by_type(
-                LocationAnnotation, hypothesis.annotations
+                type_to_include=LocationAnnotation, input_list=hypothesis.annotations
             )
         ]
 

@@ -37,7 +37,7 @@ def annotator_on_half_resolution_depth() -> MaskPointCloudAnnotator:
     """
     annotator = MaskPointCloudAnnotator()
     pipeline = Pipeline("MaskPointCloud")
-    pipeline.add_child(annotator)
+    pipeline.add_child(child=annotator)
     cas = annotator.get_cas()
     cas.set(CASViews.COLOR_IMAGE, numpy.zeros((8, 8, 3), dtype=numpy.uint8))
     cas.set(CASViews.DEPTH_IMAGE, numpy.full((4, 4), 1000, dtype=numpy.uint16))
@@ -51,15 +51,15 @@ def annotator_on_half_resolution_depth() -> MaskPointCloudAnnotator:
         principal_point=Point2Dimensional(x=4.0, y=4.0),
     )
     camera = Camera(
-        name=PrefixedName("camera"),
-        root=Body(name=PrefixedName("optical_frame")),
+        name=PrefixedName(name="camera"),
+        root=Body(name=PrefixedName(name="optical_frame")),
         camera_model=camera_model,
     )
     cas.camera_observation = CameraObservation(
         camera=camera,
         effective_camera_model=camera_model,
         world_T_camera=HomogeneousTransformationMatrix3Dimensional(
-            reference_frame=Body(name=PrefixedName("world")), child_frame=camera.root
+            reference_frame=Body(name=PrefixedName(name="world")), child_frame=camera.root
         ),
         timestamp_nanoseconds=0,
     )

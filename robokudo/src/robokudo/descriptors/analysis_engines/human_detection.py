@@ -59,7 +59,7 @@ class AnalysisEngine(AnalysisEngineInterface):
             route a query selects.
         """
         camera = CollectionReaderAnnotator(
-            descriptor=CollectionReaderDescriptorFactory.create_descriptor("hsr_ros2")
+            descriptor=CollectionReaderDescriptorFactory.create_descriptor(camera="hsr_ros2")
         )
         human_descriptor = HumanAndPoseAnnotator.Descriptor()
         human_descriptor.parameters.global_with_depth = True
@@ -80,9 +80,9 @@ class AnalysisEngine(AnalysisEngineInterface):
                 return HumanRoute.POSTURE
             return None
 
-        detection = Sequence("Human detection", memory=True)
-        detection.add_child(GenerateQueryResult())
-        posture = Sequence("HumanPosture", memory=True)
+        detection = Sequence(name="Human detection", memory=True)
+        detection.add_child(child=GenerateQueryResult())
+        posture = Sequence(name="HumanPosture", memory=True)
         posture.add_children(
             [
                 HumanSittingAnnotator(),
@@ -91,9 +91,9 @@ class AnalysisEngine(AnalysisEngineInterface):
                 GenerateHumanPostureResult(),
             ]
         )
-        task_scheduling = Sequence("Task Scheduling", memory=True)
+        task_scheduling = Sequence(name="Task Scheduling", memory=True)
         task_scheduling.add_child(
-            QueryBasedScheduler(
+            child=QueryBasedScheduler(
                 tasks={HumanRoute.DETECTION: detection, HumanRoute.POSTURE: posture},
                 filter_fn=select_route,
             )

@@ -75,7 +75,7 @@ class FilterObjectsByArea(robokudo.annotators.core.BaseAnnotator):
         """
         cas = self.get_cas()
         hypotheses = cas.filter_annotations_by_type(
-            robokudo.types.scene.ObjectHypothesis
+            type_to_include=robokudo.types.scene.ObjectHypothesis
         )
 
         for hypothesis in hypotheses:

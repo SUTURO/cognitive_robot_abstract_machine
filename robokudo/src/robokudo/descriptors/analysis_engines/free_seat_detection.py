@@ -65,7 +65,7 @@ class AnalysisEngine(AnalysisEngineInterface):
         :return: The configured pipeline
         """
         hsr_config = CollectionReaderDescriptorFactory.create_descriptor(
-            HsrRos2CameraConfig.registry_name
+            camera=HsrRos2CameraConfig.registry_name
         )
 
         human_descriptor = HumanAndPoseAnnotator.Descriptor()
@@ -80,7 +80,7 @@ class AnalysisEngine(AnalysisEngineInterface):
                 pipeline_init(),
                 QueryAnnotator(),
                 CollectionReaderAnnotator(descriptor=hsr_config),
-                ImagePreprocessorAnnotator("ImagePreprocessor"),
+                ImagePreprocessorAnnotator(name="ImagePreprocessor"),
                 *self.chair_detection(),
                 HumanAndPoseAnnotator(descriptor=human_descriptor),
                 ClusterPositionAnnotator(),

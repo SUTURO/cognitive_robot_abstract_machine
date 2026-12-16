@@ -212,10 +212,10 @@ def _seat_region(world: World) -> Region:
     :return: A named region a person could sit in, spawned into ``world``.
     """
     return RegionSpecification.box(
-        "seat_region",
-        Scale(0.6, 0.6, 0.9),
+        name="seat_region",
+        scale=Scale(x=0.6, y=0.6, z=0.9),
         parent_T_self=HomogeneousTransformationMatrix3Dimensional.from_xyz_rpy(x=1.5, y=2.0, z=0.9),
-    ).spawn(world)
+    ).spawn(world=world)
 
 
 # %% nodes of the cases

@@ -761,7 +761,7 @@ def test_a_released_drive_is_stopped_once_and_then_left_alone(init_background_no
     A drive released to another controller gets a single stop and then nothing.
     """
     world = build_drive_world(OmniDrive)
-    drive = world.get_connection_by_name("brumbrum")
+    drive = world.get_connection_by_name(name="brumbrum")
     world.state[drive.x_velocity.id].velocity = 0.3
     publisher = build_drive_publisher(world)
     publisher.external_drive_control.released_drives.add(drive)
@@ -780,7 +780,7 @@ def test_a_drive_given_back_is_commanded_again(init_background_node):
     A drive given back to Giskard is commanded with its velocity again.
     """
     world = build_drive_world(OmniDrive)
-    drive = world.get_connection_by_name("brumbrum")
+    drive = world.get_connection_by_name(name="brumbrum")
     world.state[drive.x_velocity.id].velocity = 0.3
     publisher = build_drive_publisher(world)
     publisher.external_drive_control.released_drives.add(drive)
@@ -799,7 +799,7 @@ def test_a_drive_released_again_is_stopped_again(init_background_node):
     Every release of a drive is begun with a stop.
     """
     world = build_drive_world(OmniDrive)
-    drive = world.get_connection_by_name("brumbrum")
+    drive = world.get_connection_by_name(name="brumbrum")
     publisher = build_drive_publisher(world)
     released_drives = publisher.external_drive_control.released_drives
     recorder = RecordingPublisher()

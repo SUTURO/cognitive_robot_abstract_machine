@@ -46,7 +46,7 @@ def test_occupancy_names_its_source(seat_distance: float) -> None:
 
     annotator = annotate(SeatOccupancyAnnotator(), chair)
 
-    annotation = CAS.filter_by_type(OccupiedAnnotation, chair.annotations)[0]
+    annotation = CAS.filter_by_type(type_to_include=OccupiedAnnotation, input_list=chair.annotations)[0]
     assert annotation.source == annotator.name
 
 

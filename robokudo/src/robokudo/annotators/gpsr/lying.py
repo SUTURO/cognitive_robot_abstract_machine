@@ -147,12 +147,12 @@ class HumanLyingAnnotator(BaseAnnotator):
         self.color = self.get_cas().get(CASViews.COLOR_IMAGE)
         self.cloud = self.get_cas().get(CASViews.CLOUD)
 
-        human_hypotheses = self.get_cas().filter_annotations_by_type(HumanHypothesis)
+        human_hypotheses = self.get_cas().filter_annotations_by_type(type_to_include=HumanHypothesis)
         visualization_geometries = [self.cloud]
 
         for human_hypothesis in human_hypotheses:
             keypoint_annotations = CAS.filter_by_type(
-                KeypointAnnotation, human_hypothesis.annotations
+                type_to_include=KeypointAnnotation, input_list=human_hypothesis.annotations
             )
 
             image_keypoint_annotations = [
@@ -172,8 +172,8 @@ class HumanLyingAnnotator(BaseAnnotator):
                 activity.source = self.get_class_name()
                 human_hypothesis.annotations.append(activity)
 
-        self.get_annotator_output_struct().set_geometries(visualization_geometries)
-        self.get_annotator_output_struct().set_image(copy.deepcopy(self.color))
+        self.get_annotator_output_struct().set_geometries(geometries=visualization_geometries)
+        self.get_annotator_output_struct().set_image(img=copy.deepcopy(self.color))
 
         end_timer = default_timer()
         self.feedback_message = f"Processing took {(end_timer - start_timer):.4f}s"

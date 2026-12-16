@@ -208,7 +208,7 @@ class SearchDemonstration(RobotDemonstration):
     def is_scene_populated(self, world: World) -> bool:
         return all(
             world.is_kinematic_structure_entity_in_world_by_name(
-                specification.root_specification.name
+                name=specification.root_specification.name
             )
             for specification in self.objects.values()
         )
@@ -221,11 +221,11 @@ class SearchDemonstration(RobotDemonstration):
         :param world: The world to add the objects to.
         """
         for surface_name, specification in self.objects.items():
-            placed = specification.spawn(world)
+            placed = specification.spawn(world=world)
             surface_box, object_box = [
-                body.collision.as_bounding_box_collection_in_frame(frame).bounding_box()
+                body.collision.bounding_box_collection_in_frame(reference_frame=frame).bounding_box()
                 for body, frame in (
-                    (world.get_body_by_name(surface_name), world.root),
+                    (world.get_body_by_name(name=surface_name), world.root),
                     (placed.root, placed.root),
                 )
             ]
@@ -242,7 +242,7 @@ class SearchDemonstration(RobotDemonstration):
     def build_context_extensions(self, world: World) -> list[ContextExtension]:
         extensions = [
             RobotAccess(
-                robot=world.get_semantic_annotations_by_type(self.used_robot)[0]
+                robot=world.get_semantic_annotations_by_type(semantic_annotation_type=self.used_robot)[0]
             )
         ]
         transformations = [
@@ -258,13 +258,13 @@ class SearchDemonstration(RobotDemonstration):
     def build_statechart(self, context: StatechartContext) -> Statechart:
         robot = context.require_extension(extension_type=RobotAccess).robot
         object_type = annotation_class_by_label(self.object_name)
-        [searched_object] = context.world.get_semantic_annotations_by_type(object_type)
+        [searched_object] = context.world.get_semantic_annotations_by_type(semantic_annotation_type=object_type)
         [arm] = robot.all_arms
-        [camera] = context.world.get_semantic_annotations_by_type(self.camera_type)
+        [camera] = context.world.get_semantic_annotations_by_type(semantic_annotation_type=self.camera_type)
         self.search = SearchRoomAction(
             object_type=object_type,
             room=context.world.get_semantic_annotation_by_name(
-                self.room_name.replace(" ", "_")
+                name=self.room_name.replace(" ", "_")
             ),
             detects_only_in_room=True,
             camera=camera,

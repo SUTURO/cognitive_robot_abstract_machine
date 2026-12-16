@@ -158,7 +158,7 @@ class PumasNavigation(SucceedsOnObservingTrue, MotionStatechartNode):
         """
         map_P_goal = self.goal_position_in_map_frame()
         map_T_base = self.world.compose_forward_kinematics_expression(
-            self.world.root, self.drive.child
+            root=self.world.root, tip=self.drive.child
         )
         position_error = sm.sqrt(
             (map_T_base.x - map_P_goal.x) ** 2 + (map_T_base.y - map_P_goal.y) ** 2
@@ -246,7 +246,7 @@ class PumasNavigation(SucceedsOnObservingTrue, MotionStatechartNode):
         """
         map_P_goal = self.goal_position_in_map_frame()
         map_T_base = self.world.compute_forward_kinematics(
-            self.world.root, self.drive.child
+            root=self.world.root, tip=self.drive.child
         )
         return math.hypot(
             float(map_P_goal.x) - float(map_T_base.x),
@@ -260,7 +260,7 @@ class PumasNavigation(SucceedsOnObservingTrue, MotionStatechartNode):
         """
         map_P_goal = self.goal_position_in_map_frame()
         map_T_base = self.world.compute_forward_kinematics(
-            self.world.root, self.drive.child
+            root=self.world.root, tip=self.drive.child
         )
         travel_direction = math.atan2(
             float(map_P_goal.y) - float(map_T_base.y),

@@ -56,7 +56,7 @@ class Subtree(robokudo.analysis_engine.SubtreeInterface):
         pointing_descriptor.parameters.minimum_arm_extension = 0.25
 
         sequence = py_trees.composites.Sequence(
-            "subtree_human_activity_pipeline", memory=True
+            name="subtree_human_activity_pipeline", memory=True
         )
         sequence.add_children(
             [
@@ -70,6 +70,6 @@ class Subtree(robokudo.analysis_engine.SubtreeInterface):
             ]
         )
         if self.with_filter:
-            sequence.add_child(FilterHumanByActivityAnnotator())
-        sequence.add_child(GenerateHumanActivityResult())
+            sequence.add_child(child=FilterHumanByActivityAnnotator())
+        sequence.add_child(child=GenerateHumanActivityResult())
         return sequence

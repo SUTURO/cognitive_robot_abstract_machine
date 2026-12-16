@@ -37,7 +37,7 @@ class Subtree(robokudo.analysis_engine.SubtreeInterface):
         yolo_descriptor.parameters.threshold = 0.35
         yolo_descriptor.parameters.precision_mode = False
 
-        sequence = py_trees.composites.Sequence("subtree_door_pipeline", memory=True)
+        sequence = py_trees.composites.Sequence(name="subtree_door_pipeline", memory=True)
         sequence.add_children(
             [
                 YoloAnnotator(descriptor=yolo_descriptor),

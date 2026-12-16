@@ -139,7 +139,7 @@ class KitchenNavigationDemonstration(RobotDemonstration):
         )
 
     def is_scene_populated(self, world: World) -> bool:
-        return world.is_kinematic_structure_entity_in_world_by_name("sofa")
+        return world.is_kinematic_structure_entity_in_world_by_name(name="sofa")
 
     def acquire_world(self) -> World:
         """
@@ -147,14 +147,14 @@ class KitchenNavigationDemonstration(RobotDemonstration):
         whole HSR may touch the kitchen's floors.
         """
         world = super().acquire_world()
-        [robot] = world.get_semantic_annotations_by_type(self.used_robot)
+        [robot] = world.get_semantic_annotations_by_type(semantic_annotation_type=self.used_robot)
         with world.modify_world():
             world.collision_manager.add_ignore_collision_rule(
-                AllowCollisionBetweenGroups(
+                rule=AllowCollisionBetweenGroups(
                     body_group_a=robot.bodies_with_collision,
                     body_group_b=[
                         floor.root
-                        for floor in world.get_semantic_annotations_by_type(Floor)
+                        for floor in world.get_semantic_annotations_by_type(semantic_annotation_type=Floor)
                     ],
                 )
             )
@@ -163,7 +163,7 @@ class KitchenNavigationDemonstration(RobotDemonstration):
     def build_context_extensions(self, world: World) -> list[ContextExtension]:
         return [
             RobotAccess(
-                robot=world.get_semantic_annotations_by_type(self.used_robot)[0]
+                robot=world.get_semantic_annotations_by_type(semantic_annotation_type=self.used_robot)[0]
             )
         ]
 
@@ -176,7 +176,7 @@ class KitchenNavigationDemonstration(RobotDemonstration):
             reference_frame=context.world.root,
         )
         head_forward = JointState(
-            connections=[context.world.get_connection_by_name(HSRBJoint.HEAD_PAN)],
+            connections=[context.world.get_connection_by_name(name=HSRBJoint.HEAD_PAN)],
             target_values=[0.0],
         )
         statechart = Statechart(context=context)

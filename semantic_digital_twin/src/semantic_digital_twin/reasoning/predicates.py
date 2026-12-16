@@ -791,13 +791,13 @@ class OverFloorPlan(Triple[Pose3Dimensional, TBody]):
 
     def __call__(self) -> bool:
         world = self.floor._world
-        floor_plan = self.floor.collision.as_bounding_box_collection_in_frame(
-            world.root
+        floor_plan = self.floor.collision.bounding_box_collection_in_frame(
+            reference_frame=world.root
         ).bounding_box()
-        position = world.transform(self.pose, world.root)
+        position = world.transform(spatial_object=self.pose, target_frame=world.root)
         return floor_plan.x_interval.contains(
-            float(position.x)
-        ) and floor_plan.y_interval.contains(float(position.y))
+            item=float(position.x)
+        ) and floor_plan.y_interval.contains(item=float(position.y))
 
     @classmethod
     def _verbalization_fragment_(

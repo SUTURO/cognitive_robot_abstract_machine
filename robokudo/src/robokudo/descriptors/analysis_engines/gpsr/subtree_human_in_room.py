@@ -52,9 +52,9 @@ class Subtree(robokudo.analysis_engine.SubtreeInterface):
 
         filter_room_descriptor = FilterObjectsByRegion.Descriptor()
 
-        sequence = py_trees.composites.Sequence("subtree_human_in_room", memory=True)
-        sequence.add_child(HumanAndPoseAnnotator(descriptor=human_descriptor))
-        sequence.add_child(CheckForHumanHypothesis())
+        sequence = py_trees.composites.Sequence(name="subtree_human_in_room", memory=True)
+        sequence.add_child(child=HumanAndPoseAnnotator(descriptor=human_descriptor))
+        sequence.add_child(child=CheckForHumanHypothesis())
 
         if self.with_activity:
             waving_descriptor = HumanWavingAnnotator.Descriptor()

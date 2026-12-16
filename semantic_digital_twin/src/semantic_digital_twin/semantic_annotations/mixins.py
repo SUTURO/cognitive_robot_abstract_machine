@@ -560,11 +560,11 @@ class HasRootBody(HasRootKinematicStructureEntity[Body], HasMaterialElasticity, 
         :return: The annotations of this type whose root body's origin lies within the
             bounding boxes of the region's area.
         """
-        bounding_boxes = region.area.as_bounding_box_collection_in_frame(region)
+        bounding_boxes = region.area.bounding_box_collection_in_frame(reference_frame=region)
         return [
             annotation
-            for annotation in region._world.get_semantic_annotations_by_type(cls)
-            if bounding_boxes.contains(annotation.root.global_pose.position)
+            for annotation in region._world.get_semantic_annotations_by_type(semantic_annotation_type=cls)
+            if bounding_boxes.contains(point=annotation.root.global_pose.position)
         ]
 
 

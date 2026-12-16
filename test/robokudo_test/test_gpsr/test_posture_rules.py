@@ -770,7 +770,7 @@ def test_posture_names_the_rule_as_its_source(
     assert [
         activity.source
         for activity in CAS.filter_by_type(
-            ActivityAnnotation, human_hypothesis.annotations
+            type_to_include=ActivityAnnotation, input_list=human_hypothesis.annotations
         )
     ] == [posture_rule.annotator_class.__name__]
 

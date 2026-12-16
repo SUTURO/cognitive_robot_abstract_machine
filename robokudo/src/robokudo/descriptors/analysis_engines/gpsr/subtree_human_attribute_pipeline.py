@@ -61,7 +61,7 @@ class Subtree(SubtreeInterface):
         if self.system_prompt is not None:
             vision_language_descriptor.parameters.system_prompt = self.system_prompt
 
-        sequence = Sequence("subtree_human_attribute_pipeline", memory=True)
+        sequence = Sequence(name="subtree_human_attribute_pipeline", memory=True)
         sequence.add_children(
             [
                 HumanAndPoseAnnotator(descriptor=human_descriptor),

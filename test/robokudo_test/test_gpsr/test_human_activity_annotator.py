@@ -178,7 +178,7 @@ def test_person_gets_the_normalized_image_embedding(
 
     activity_annotator.compute()
 
-    encodings = CAS.filter_by_type(Encoding, human_hypothesis.annotations)
+    encodings = CAS.filter_by_type(type_to_include=Encoding, input_list=human_hypothesis.annotations)
     assert len(encodings) == 1
     embedding = np.array(scoring_clip.model.image_embedding)
     np.testing.assert_allclose(

@@ -83,7 +83,7 @@ class MoveTorsoAction(SequentialAction, HasTorsoStateParameter):
         body_height = {}
         with world.reset_state_context():
             for joint_state in robot.get_torso().joint_states:
-                joint_state.apply_to(world)
+                joint_state.apply_to(world=world)
                 body_height[joint_state.state_type] = float(body.global_pose.z)
         high_enough = [
             state for state, lifted in body_height.items() if lifted >= height

@@ -246,7 +246,7 @@ class HumanActivityAnnotator(ThreadedAnnotator):
         Run CLIP on every person in the CAS and annotate each with its posture, its
         gesture and its image embedding.
         """
-        human_hypotheses = self.get_cas().filter_annotations_by_type(HumanHypothesis)
+        human_hypotheses = self.get_cas().filter_annotations_by_type(type_to_include=HumanHypothesis)
         if not human_hypotheses:
             return
 
@@ -391,7 +391,7 @@ class HumanActivityAnnotator(ThreadedAnnotator):
 
         :param human_hypotheses: The persons to draw.
         """
-        image = Image.fromarray(self.get_cas().get_copy(CASViews.COLOR_IMAGE))
+        image = Image.fromarray(self.get_cas().get_copy(view_name=CASViews.COLOR_IMAGE))
         draw = ImageDraw.Draw(image)
 
         for human_hypothesis in human_hypotheses:
@@ -427,4 +427,4 @@ class HumanActivityAnnotator(ThreadedAnnotator):
                     fill=(255, 255, 0),
                 )
 
-        self.get_annotator_output_struct().set_image(np.array(image))
+        self.get_annotator_output_struct().set_image(img=np.array(image))

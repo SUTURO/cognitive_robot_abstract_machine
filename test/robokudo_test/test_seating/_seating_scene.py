@@ -144,5 +144,5 @@ def occupancies(hypothesis: AnalyzableAnnotation) -> list[bool]:
     """
     return [
         annotation.occupied
-        for annotation in CAS.filter_by_type(OccupiedAnnotation, hypothesis.annotations)
+        for annotation in CAS.filter_by_type(type_to_include=OccupiedAnnotation, input_list=hypothesis.annotations)
     ]

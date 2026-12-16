@@ -1040,11 +1040,11 @@ def test_gcs_navigation_plans_from_the_given_start(multiple_robot_apartment_cont
     start = Pose2Dimensional.from_xy_yaw(x=5, y=1, reference_frame=world.root)
 
     action = PathPlanningNavigateAction(
-        start=start, planar_goal_pose=Pose2Dimensional.from_pose(robot.root.global_pose)
+        start=start, planar_goal_pose=Pose2Dimensional.from_pose(pose=robot.root.global_pose)
     )
     attach_to_statechart(action, extensions)
 
-    first_waypoint = world.transform(action._waypoints()[0], world.root)
+    first_waypoint = world.transform(spatial_object=action._waypoints()[0], target_frame=world.root)
     assert (float(first_waypoint.x), float(first_waypoint.y)) == pytest.approx(
         (float(start.x), float(start.y))
     )
@@ -1681,7 +1681,7 @@ def hsr_in_the_living_room() -> HSRB:
             )
         ],
     ).create_world()
-    [robot] = world.get_semantic_annotations_by_type(HSRB)
+    [robot] = world.get_semantic_annotations_by_type(semantic_annotation_type=HSRB)
     return robot
 
 
@@ -1689,8 +1689,8 @@ def surface_box(*, surface: HasSupportingSurface) -> VolumetricBoundingBox:
     """
     :return: The box around the surface, in the frame of the world.
     """
-    return surface.root.collision.as_bounding_box_collection_in_frame(
-        surface._world.root
+    return surface.root.collision.bounding_box_collection_in_frame(
+        reference_frame=surface._world.root
     ).bounding_box()
 
 
@@ -1700,9 +1700,9 @@ def target_above_the_middle(*, surface: HasSupportingSurface) -> Pose3Dimensiona
     """
     top = surface_box(surface=surface)
     return Pose3Dimensional.from_xyz_rpy(
-        float(top.center.x),
-        float(top.center.y),
-        top.max_z + SearchSurfaceAction.look_height,
+        x=float(top.center.x),
+        y=float(top.center.y),
+        z=top.max_z + SearchSurfaceAction.look_height,
         reference_frame=surface._world.root,
     )
 
@@ -1725,15 +1725,15 @@ def spawn_box(*, world: World, name: str, scale: Scale, center: Point3Dimensiona
     :return: A new box of the scale, fixed with its middle at `center`.
     """
     return BodySpecification.box(
-        name,
-        scale,
+        name=name,
+        scale=scale,
         parent_T_self=HomogeneousTransformationMatrix3Dimensional.from_xyz_rpy(
             x=float(center.x),
             y=float(center.y),
             z=float(center.z),
             reference_frame=world.root,
         ),
-    ).spawn(world)
+    ).spawn(world=world)
 
 
 def place_on(
@@ -1746,13 +1746,13 @@ def place_on(
     height = 0.2
     top = surface_box(surface=surface)
     placed = annotation_type.get_annotation_specification(
-        name,
-        BodySpecification.box(
-            name,
-            Scale(0.07, 0.07, height),
+        name=name,
+        root_specification=BodySpecification.box(
+            name=name,
+            scale=Scale(x=0.07, y=0.07, z=height),
             connection_specification=Connection6DoFSpecification(),
         ),
-    ).spawn(world)
+    ).spawn(world=world)
     placed.root.parent_connection.origin = HomogeneousTransformationMatrix3Dimensional.from_xyz_rpy(
         x=float(top.center.x),
         y=float(top.center.y),
@@ -1786,8 +1786,8 @@ def test_a_navigable_location_offers_only_the_poses_the_base_can_stand_at(
     """
     robot = hsr_in_the_living_room
     world = robot._world
-    floor = world.get_semantic_annotation_by_name("living_room").floor
-    table = world.get_semantic_annotation_by_name("coffee_table").root.global_pose
+    floor = world.get_semantic_annotation_by_name(name="living_room").floor
+    table = world.get_semantic_annotation_by_name(name="coffee_table").root.global_pose
     free_space = floor.navigable_space(robot=robot, margin=0.0)
     on_the_table = Pose2Dimensional.from_xy_yaw(
         x=float(table.x), y=float(table.y), yaw=0.0, reference_frame=world.root
@@ -1817,7 +1817,7 @@ def test_a_close_visibility_location_stands_within_three_spreads_of_the_grasping
     robot = hsr_in_the_living_room
     world = robot._world
     target = target_above_the_middle(
-        surface=world.get_semantic_annotation_by_name("coffee_table")
+        surface=world.get_semantic_annotation_by_name(name="coffee_table")
     )
     [arm] = robot.all_arms
     location = CloseVisibilityLocation(
@@ -1871,7 +1871,7 @@ def view_of_the_coffee_table(hsr_in_the_living_room: HSRB) -> ViewOfTheCoffeeTab
     """
     robot = hsr_in_the_living_room
     world = robot._world
-    coffee_table = world.get_semantic_annotation_by_name("coffee_table")
+    coffee_table = world.get_semantic_annotation_by_name(name="coffee_table")
     target = target_above_the_middle(surface=coffee_table)
     box = surface_box(surface=coffee_table)
     return ViewOfTheCoffeeTable(
@@ -1902,7 +1902,7 @@ def test_a_clear_view_location_offers_no_pose_a_body_hides_a_target_from(
     spawn_box(
         world=world,
         name="screen",
-        scale=Scale(0.1, 0.3, 1.6),
+        scale=Scale(x=0.1, y=0.3, z=1.6),
         center=Point3Dimensional(
             (float(view.west.x) + float(view.target.x)) / 2,
             float(view.target.y),
@@ -1934,7 +1934,7 @@ def test_a_clear_view_location_sees_past_what_stands_in_the_viewed_region(
     spawn_box(
         world=world,
         name="box_on_the_table",
-        scale=Scale(0.1, 0.1, 0.3),
+        scale=Scale(x=0.1, y=0.1, z=0.3),
         center=Point3Dimensional(
             float(view.target.x),
             float(view.target.y),
@@ -1969,7 +1969,7 @@ def test_a_clear_view_location_looks_from_the_joint_state_it_is_given(
     spawn_box(
         world=world,
         name="screen",
-        scale=Scale(0.1, 0.3, 1.0),
+        scale=Scale(x=0.1, y=0.3, z=1.0),
         center=Point3Dimensional(
             (float(view.west.x) + float(view.target.x)) / 2,
             float(view.target.y),
@@ -1984,7 +1984,7 @@ def test_a_clear_view_location_looks_from_the_joint_state_it_is_given(
                 location=GivenPoses(poses=[view.west]),
                 context=context_of(robot_extensions(view.robot)),
                 camera=view.robot.get_default_camera(),
-                joint_state=view.robot.get_torso().get_joint_state_by_type(torso_state),
+                joint_state=view.robot.get_torso().get_joint_state_by_type(state_type=torso_state),
                 targets=[a_meter_up],
                 viewed_region=view.region,
             )
@@ -2070,13 +2070,13 @@ def test_a_room_search_searches_the_open_surfaces_of_the_room_the_nearest_first(
     robot = hsr_in_the_living_room
     world = robot._world
     search = SearchRoomAction(
-        object_type=Milk, room=world.get_semantic_annotation_by_name("living_room")
+        object_type=Milk, room=world.get_semantic_annotation_by_name(name="living_room")
     )
 
     expand(search, robot_extensions(robot))
 
     assert list(search.search_of_surface) == [
-        world.get_semantic_annotation_by_name(name)
+        world.get_semantic_annotation_by_name(name=name)
         for name in ("desk", "sofa", "coffee_table")
     ]
 
@@ -2090,10 +2090,10 @@ def test_a_room_search_says_on_which_surface_it_found_the_object(
     """
     robot = hsr_in_the_living_room
     world = robot._world
-    counter_top = world.get_semantic_annotation_by_name("counter_top")
+    counter_top = world.get_semantic_annotation_by_name(name="counter_top")
     place_on(surface=counter_top, annotation_type=Cereal, name="cereal")
     search = SearchRoomAction(
-        object_type=Cereal, room=world.get_semantic_annotation_by_name("kitchen")
+        object_type=Cereal, room=world.get_semantic_annotation_by_name(name="kitchen")
     )
 
     run_plan(search, robot_extensions(robot))
@@ -2110,10 +2110,10 @@ def test_a_room_search_fails_where_the_object_is_not(
     """
     robot = hsr_in_the_living_room
     world = robot._world
-    coffee_table = world.get_semantic_annotation_by_name("coffee_table")
+    coffee_table = world.get_semantic_annotation_by_name(name="coffee_table")
     place_on(surface=coffee_table, annotation_type=Milk, name="milk")
     search = SearchRoomAction(
-        object_type=Milk, room=world.get_semantic_annotation_by_name("bed_room")
+        object_type=Milk, room=world.get_semantic_annotation_by_name(name="bed_room")
     )
 
     with pytest.raises(MotionDidNotFinish):
@@ -2132,7 +2132,7 @@ def test_a_room_search_moves_a_seen_object_without_turning_it(
     robot = hsr_in_the_living_room
     world = robot._world
     search = SearchRoomAction(
-        object_type=Milk, room=world.get_semantic_annotation_by_name("living_room")
+        object_type=Milk, room=world.get_semantic_annotation_by_name(name="living_room")
     )
 
     expand(search, robot_extensions(robot))
@@ -2168,7 +2168,7 @@ def test_a_room_search_asked_to_detect_only_in_its_room_hands_it_to_every_detect
     """
     robot = hsr_in_the_living_room
     world = robot._world
-    kitchen = world.get_semantic_annotation_by_name("kitchen")
+    kitchen = world.get_semantic_annotation_by_name(name="kitchen")
     search = SearchRoomAction(object_type=Milk, room=kitchen, detects_only_in_room=True)
 
     expand(search, robot_extensions(robot))
@@ -2188,7 +2188,7 @@ def test_a_room_search_lets_what_it_detects_count_wherever_it_is_by_default(
     robot = hsr_in_the_living_room
     world = robot._world
     search = SearchRoomAction(
-        object_type=Milk, room=world.get_semantic_annotation_by_name("kitchen")
+        object_type=Milk, room=world.get_semantic_annotation_by_name(name="kitchen")
     )
 
     expand(search, robot_extensions(robot))
@@ -2211,7 +2211,7 @@ def test_a_surface_search_raises_the_torso_just_high_enough_to_overlook_the_top(
     torso_states = {}
     for room_name in ("kitchen", "living_room"):
         search = SearchRoomAction(
-            object_type=Milk, room=world.get_semantic_annotation_by_name(room_name)
+            object_type=Milk, room=world.get_semantic_annotation_by_name(name=room_name)
         )
         expand(search, robot_extensions(robot))
         for surface, surface_search in search.search_of_surface.items():
@@ -2240,10 +2240,10 @@ def test_a_room_search_looks_through_the_camera_it_is_given(
     """
     robot = hsr_in_the_living_room
     world = robot._world
-    [xtion] = world.get_semantic_annotations_by_type(HSRBHeadRGBDCamera)
+    [xtion] = world.get_semantic_annotations_by_type(semantic_annotation_type=HSRBHeadRGBDCamera)
     search = SearchRoomAction(
         object_type=Milk,
-        room=world.get_semantic_annotation_by_name("living_room"),
+        room=world.get_semantic_annotation_by_name(name="living_room"),
         camera=xtion,
     )
 
@@ -2272,7 +2272,7 @@ def test_a_room_search_keeps_its_obstacle_clearance_in_every_surface_search(
     world = robot._world
     search = SearchRoomAction(
         object_type=Milk,
-        room=world.get_semantic_annotation_by_name("living_room"),
+        room=world.get_semantic_annotation_by_name(name="living_room"),
         obstacle_clearance=0.25,
     )
 
@@ -2295,11 +2295,11 @@ def test_a_surface_search_uses_its_camera_for_detection(
     """
     robot = hsr_in_the_living_room
     world = robot._world
-    [camera] = world.get_semantic_annotations_by_type(HSRBHeadRGBDCamera)
+    [camera] = world.get_semantic_annotations_by_type(semantic_annotation_type=HSRBHeadRGBDCamera)
     search = SearchSurfaceAction(
         object_type=Milk,
-        surface=world.get_semantic_annotation_by_name("coffee_table"),
-        floors=[world.get_semantic_annotation_by_name("living_room").floor],
+        surface=world.get_semantic_annotation_by_name(name="coffee_table"),
+        floors=[world.get_semantic_annotation_by_name(name="living_room").floor],
         camera=camera,
     )
 
@@ -2317,14 +2317,14 @@ def test_a_surface_search_looks_above_the_sofa_seat(
     """
     robot = hsr_in_the_living_room
     world = robot._world
-    sofa = world.get_semantic_annotation_by_name("sofa")
-    seat = sofa.supporting_surface.area.as_bounding_box_collection_in_frame(
-        world.root
+    sofa = world.get_semantic_annotation_by_name(name="sofa")
+    seat = sofa.supporting_surface.area.bounding_box_collection_in_frame(
+        reference_frame=world.root
     ).bounding_box()
     search = SearchSurfaceAction(
         object_type=Milk,
         surface=sofa,
-        floors=[world.get_semantic_annotation_by_name("living_room").floor],
+        floors=[world.get_semantic_annotation_by_name(name="living_room").floor],
     )
 
     expand(search, robot_extensions(robot))
@@ -2346,9 +2346,9 @@ def test_a_surface_search_finds_an_object_on_the_sofa_seat(
     """
     robot = hsr_in_the_living_room
     world = robot._world
-    sofa = world.get_semantic_annotation_by_name("sofa")
-    seat = sofa.supporting_surface.area.as_bounding_box_collection_in_frame(
-        world.root
+    sofa = world.get_semantic_annotation_by_name(name="sofa")
+    seat = sofa.supporting_surface.area.bounding_box_collection_in_frame(
+        reference_frame=world.root
     ).bounding_box()
     milk = place_on(surface=sofa, annotation_type=Milk, name="milk")
     height_above_surface = (
@@ -2363,7 +2363,7 @@ def test_a_surface_search_finds_an_object_on_the_sofa_seat(
     search = SearchSurfaceAction(
         object_type=Milk,
         surface=sofa,
-        floors=[world.get_semantic_annotation_by_name("living_room").floor],
+        floors=[world.get_semantic_annotation_by_name(name="living_room").floor],
     )
 
     run_plan(search, robot_extensions(robot))
@@ -2380,12 +2380,12 @@ def test_looking_through_the_xtion_the_hsr_searches_every_top_with_its_torso_dow
     """
     robot = hsr_in_the_living_room
     world = robot._world
-    [xtion] = world.get_semantic_annotations_by_type(HSRBHeadRGBDCamera)
+    [xtion] = world.get_semantic_annotations_by_type(semantic_annotation_type=HSRBHeadRGBDCamera)
     torso_states = {}
     for room_name in ("kitchen", "living_room"):
         search = SearchRoomAction(
             object_type=Milk,
-            room=world.get_semantic_annotation_by_name(room_name),
+            room=world.get_semantic_annotation_by_name(name=room_name),
             camera=xtion,
         )
         expand(search, robot_extensions(robot))
@@ -2416,7 +2416,7 @@ def test_a_surface_search_drives_with_the_torso_down_and_raises_it_only_to_look(
     robot = hsr_in_the_living_room
     world = robot._world
     search = SearchRoomAction(
-        object_type=Milk, room=world.get_semantic_annotation_by_name("kitchen")
+        object_type=Milk, room=world.get_semantic_annotation_by_name(name="kitchen")
     )
 
     expand(search, robot_extensions(robot))
@@ -2444,7 +2444,7 @@ def test_getting_ready_to_drive_lowers_the_torso_and_looks_straight_ahead(
     [lower_torso] = nodes_of_type(getting_ready, MoveTorsoAction)
     [look] = nodes_of_type(getting_ready, LookAtAction)
     camera_height = robot._world.compute_forward_kinematics_np(
-        robot.root, robot.get_default_camera().root
+        root=robot.root, tip=robot.get_default_camera().root
     )[2, 3]
     assert lower_torso.torso_state is TorsoState.LOW
     assert look.look_target.reference_frame is robot.root
@@ -2468,7 +2468,7 @@ def test_getting_ready_to_drive_looks_along_each_robots_forward_axis(
 
     [look] = nodes_of_type(getting_ready, LookAtAction)
     base_rotation = world.compute_forward_kinematics_np(
-        robot.root, robot.mobile_base.root
+        root=robot.root, tip=robot.mobile_base.root
     )[:3, :3]
     forward = base_rotation @ robot.mobile_base.forward_axis.to_np()[:3].flatten()
     look_direction = look.look_target.position.to_np()[:2].flatten()
@@ -2501,7 +2501,7 @@ def test_a_pick_up_only_gets_ready_to_drive_before_it_drives(
     robot = hsr_in_the_living_room
     world = robot._world
     milk = place_on(
-        surface=world.get_semantic_annotation_by_name("counter_top"),
+        surface=world.get_semantic_annotation_by_name(name="counter_top"),
         annotation_type=Milk,
         name="milk",
     )
@@ -2536,9 +2536,9 @@ def lifted_pick_up_from(*, robot: HSRB, surface_name: str) -> MoveAndPickUpActio
     """
     world = robot._world
     [arm] = robot.all_arms
-    arm.get_joint_state_by_type(StaticJointState.PARK).apply_to(world)
+    arm.get_joint_state_by_type(state_type=StaticJointState.PARK).apply_to(world=world)
     milk = place_on(
-        surface=world.get_semantic_annotation_by_name(surface_name),
+        surface=world.get_semantic_annotation_by_name(name=surface_name),
         annotation_type=Milk,
         name="milk",
     )
@@ -2624,15 +2624,15 @@ def test_a_pick_up_raises_the_torso_only_as_far_as_the_hand_needs(
     lowest_hand_height = {}
     with world.reset_state_context():
         for joint_state in robot.get_torso().joint_states:
-            joint_state.apply_to(world)
+            joint_state.apply_to(world=world)
             lowest_hand_height[joint_state.state_type] = (
-                hand.as_bounding_box_collection_in_frame(world.root)
+                hand.bounding_box_collection_in_frame(reference_frame=world.root)
                 .bounding_box()
                 .min_z
             )
     graspable = move_and_pick_up.pick_up.grasp_candidate.graspable
     object_bottom = (
-        graspable.root.collision.as_bounding_box_collection_in_frame(world.root)
+        graspable.root.collision.bounding_box_collection_in_frame(reference_frame=world.root)
         .bounding_box()
         .min_z
     )
@@ -2659,14 +2659,14 @@ def test_a_pick_up_stands_further_from_the_counter_by_its_free_floor_clearance(
     """
     robot = hsr_in_the_living_room
     world = robot._world
-    counter_top = world.get_semantic_annotation_by_name("counter_top")
+    counter_top = world.get_semantic_annotation_by_name(name="counter_top")
     milk = place_on(surface=counter_top, annotation_type=Milk, name="milk")
     [arm] = robot.all_arms
     free_floor_clearance = 0.1
     pick_up = MoveAndPickUpAction.from_graspable_by_closest_grasps(
-        milk,
-        arm,
-        context_of(robot_extensions(robot)),
+        graspable=milk,
+        arm=arm,
+        context=context_of(robot_extensions(robot)),
         free_floor_clearance=free_floor_clearance,
     )
     closest = (
@@ -2693,17 +2693,17 @@ def test_a_surface_search_detects_above_the_top_but_not_under_the_table(
     The detection region excludes the space below the tabletop.
     """
     world = hsr_world_copy
-    [robot] = world.get_semantic_annotations_by_type(HSRB)
+    [robot] = world.get_semantic_annotations_by_type(semantic_annotation_type=HSRB)
     table = Table.get_annotation_specification(
         name="thick_table",
         root_specification=BodySpecification.box(
-            "thick_table",
-            Scale(0.6, 0.6, 0.4),
+            name="thick_table",
+            scale=Scale(x=0.6, y=0.6, z=0.4),
             parent_T_self=HomogeneousTransformationMatrix3Dimensional.from_xyz_rpy(
                 x=1.0, y=1.0, z=0.5
             ),
         ),
-    ).spawn(world)
+    ).spawn(world=world)
     search = SearchSurfaceAction(
         object_type=Milk,
         surface=table,
@@ -2735,12 +2735,12 @@ def test_a_surface_search_finds_an_object_on_its_surface(
     """
     robot = hsr_in_the_living_room
     world = robot._world
-    coffee_table = world.get_semantic_annotation_by_name("coffee_table")
+    coffee_table = world.get_semantic_annotation_by_name(name="coffee_table")
     place_on(surface=coffee_table, annotation_type=Milk, name="milk")
     search = SearchSurfaceAction(
         object_type=Milk,
         surface=coffee_table,
-        floors=[world.get_semantic_annotation_by_name("living_room").floor],
+        floors=[world.get_semantic_annotation_by_name(name="living_room").floor],
     )
 
     run_plan(search, robot_extensions(robot))
@@ -2763,7 +2763,7 @@ def test_a_room_search_looks_at_every_corner_of_a_top_from_close_in_front_of_it(
     covered = {}
     for room_name in ("kitchen", "living_room"):
         search = SearchRoomAction(
-            object_type=Milk, room=world.get_semantic_annotation_by_name(room_name)
+            object_type=Milk, room=world.get_semantic_annotation_by_name(name=room_name)
         )
         expand(search, robot_extensions(robot))
         for surface, surface_search in search.search_of_surface.items():
@@ -2815,7 +2815,7 @@ def test_a_room_search_searches_the_surfaces_again_from_other_directions_last_on
     robot = hsr_in_the_living_room
     world = robot._world
     search = SearchRoomAction(
-        object_type=Milk, room=world.get_semantic_annotation_by_name("living_room")
+        object_type=Milk, room=world.get_semantic_annotation_by_name(name="living_room")
     )
 
     expand(search, robot_extensions(robot))
@@ -2839,10 +2839,10 @@ def test_a_room_search_finds_an_object_from_within_three_spreads_of_the_grasping
     """
     robot = hsr_in_the_living_room
     world = robot._world
-    counter_top = world.get_semantic_annotation_by_name("counter_top")
+    counter_top = world.get_semantic_annotation_by_name(name="counter_top")
     place_on(surface=counter_top, annotation_type=Cereal, name="cereal")
     search = SearchRoomAction(
-        object_type=Cereal, room=world.get_semantic_annotation_by_name("kitchen")
+        object_type=Cereal, room=world.get_semantic_annotation_by_name(name="kitchen")
     )
     [arm] = robot.all_arms
     top = surface_box(surface=counter_top)
@@ -2874,14 +2874,14 @@ def test_a_room_search_finds_an_object_hidden_from_where_it_first_looked_from_an
     """
     robot = hsr_in_the_living_room
     world = robot._world
-    coffee_table = world.get_semantic_annotation_by_name("coffee_table")
+    coffee_table = world.get_semantic_annotation_by_name(name="coffee_table")
     milk = place_on(surface=coffee_table, annotation_type=Milk, name="milk")
     top = surface_box(surface=coffee_table)
     milk_position = milk.root.global_pose.position
     spawn_box(
         world=world,
         name="board",
-        scale=Scale(0.02, 0.5, 0.4),
+        scale=Scale(x=0.02, y=0.5, z=0.4),
         center=Point3Dimensional(
             float(milk_position.x) + 0.08,
             float(milk_position.y),
@@ -2892,13 +2892,13 @@ def test_a_room_search_finds_an_object_hidden_from_where_it_first_looked_from_an
     spawn_box(
         world=world,
         name="barrier",
-        scale=Scale(0.25, 1.3, 0.2),
+        scale=Scale(x=0.25, y=1.3, z=0.2),
         center=Point3Dimensional(
             top.min_x - 0.2, float(top.center.y), 0.1, reference_frame=world.root
         ),
     )
     search = SearchRoomAction(
-        object_type=Milk, room=world.get_semantic_annotation_by_name("living_room")
+        object_type=Milk, room=world.get_semantic_annotation_by_name(name="living_room")
     )
 
     run_plan(search, robot_extensions(robot))

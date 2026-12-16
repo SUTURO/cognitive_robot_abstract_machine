@@ -407,14 +407,14 @@ def _cartesian_cases() -> list[NodeRoundTripCase]:
             world_fixture=WorldFixture.CYLINDER_BOT_DIFF_WORLD,
         ),
         NodeRoundTripCase(
-            StraightLineBaseGoal,
-            lambda world: [
+            node_type=StraightLineBaseGoal,
+            build_nodes=lambda world: [
                 StraightLineBaseGoal(
-                    mobile_base=world.get_semantic_annotations_by_type(MobileBase)[0],
+                    mobile_base=world.get_semantic_annotations_by_type(semantic_annotation_type=MobileBase)[0],
                     goal_pose=_pose(world),
                 )
             ],
-            WorldFixture.CYLINDER_BOT_WORLD,
+            world_fixture=WorldFixture.CYLINDER_BOT_WORLD,
         ),
         *[
             NodeRoundTripCase(

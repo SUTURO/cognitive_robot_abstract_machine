@@ -27,7 +27,7 @@ def _announcer_in_pipeline() -> DetectedObjectsAnnouncer:
     """
     pipeline = Pipeline("Sequence")
     announcer = DetectedObjectsAnnouncer()
-    pipeline.add_child(announcer)
+    pipeline.add_child(child=announcer)
     return announcer
 
 

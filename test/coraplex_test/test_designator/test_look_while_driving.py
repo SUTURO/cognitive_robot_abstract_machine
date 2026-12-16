@@ -65,7 +65,7 @@ class ViewingErrorRecorder(TickingExecutorExtension):
             return
         camera = self.robot.get_default_camera()
         world = executor.context.world
-        camera_P_target = world.transform(self.look_target, camera.root).position
+        camera_P_target = world.transform(spatial_object=self.look_target, target_frame=camera.root).position
         direction = camera_P_target.to_np()[:3]
         viewing_direction = camera.viewing_direction.to_np()[:3]
         cosine = direction @ viewing_direction / np.linalg.norm(direction)
@@ -100,7 +100,7 @@ def test_camera_stays_on_the_target_during_the_drive(hsr_apartment_context):
     arrived.
     """
     world, robot, extensions = hsr_apartment_context
-    look_target = Pose3Dimensional.from_xyz_rpy(3.5, 2.0, 0.7, reference_frame=world.root)
+    look_target = Pose3Dimensional.from_xyz_rpy(x=3.5, y=2.0, z=0.7, reference_frame=world.root)
     action = drive_past_target(robot, look_target)
     recorder = ViewingErrorRecorder(robot=robot, look_target=look_target, action=action)
 
@@ -122,7 +122,7 @@ def test_look_while_driving_leaves_the_base_free(hsr_apartment_context):
     """
     world, robot, extensions = hsr_apartment_context
     robot.mobile_base.full_body_controlled = False
-    look_target = Pose3Dimensional.from_xyz_rpy(3.5, 2.0, 0.7, reference_frame=world.root)
+    look_target = Pose3Dimensional.from_xyz_rpy(x=3.5, y=2.0, z=0.7, reference_frame=world.root)
     action = drive_past_target(robot, look_target)
 
     expand(action, extensions)

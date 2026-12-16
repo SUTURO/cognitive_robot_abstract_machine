@@ -176,7 +176,7 @@ class HumanPointingAnnotator(robokudo.annotators.core.BaseAnnotator):
         all_visualization_geometries = [cloud]
 
         human_hypotheses = self.get_cas().filter_annotations_by_type(
-            robokudo.types.scene.HumanHypothesis
+            type_to_include=robokudo.types.scene.HumanHypothesis
         )
 
         if self.descriptor.parameters.known:
@@ -202,7 +202,7 @@ class HumanPointingAnnotator(robokudo.annotators.core.BaseAnnotator):
         one_human_handled = False
         for human_hypothesis in human_hypotheses:
             keypoint_annotations = robokudo.cas.CAS.filter_by_type(
-                robokudo.types.human.KeypointAnnotation, human_hypothesis.annotations
+                type_to_include=robokudo.types.human.KeypointAnnotation, input_list=human_hypothesis.annotations
             )
             cloud_keypoint_annotations = [
                 annotation
@@ -449,7 +449,7 @@ class HumanPointingAnnotator(robokudo.annotators.core.BaseAnnotator):
                 return py_trees.common.Status.SUCCESS
             return py_trees.common.Status.SUCCESS
 
-        self.get_annotator_output_struct().set_geometries(all_visualization_geometries)
+        self.get_annotator_output_struct().set_geometries(geometries=all_visualization_geometries)
 
         end_timer = default_timer()
         self.feedback_message = f"Processing took {(end_timer - start_timer):.4f}s"

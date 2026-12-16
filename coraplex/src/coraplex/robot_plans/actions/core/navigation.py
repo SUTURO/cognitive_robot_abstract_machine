@@ -184,10 +184,10 @@ class GetReadyToDriveAction(ParallelAction, HasCameraParameter):
     def create_steps(self) -> list[StatechartNode]:
         camera = self.pointed_camera(robot=self.robot)
         camera_height = self.world.compute_forward_kinematics_np(
-            self.robot.root, camera.root
+            root=self.robot.root, tip=camera.root
         )[2, 3]
         robot_T_base = self.world.compute_forward_kinematics_np(
-            self.robot.root, self.robot.mobile_base.root
+            root=self.robot.root, tip=self.robot.mobile_base.root
         )
         forward = (
             robot_T_base[:3, :3]
@@ -302,8 +302,8 @@ class PathPlanningNavigateAction(
         :return: Where on the floor the robot begins to drive, see :attr:`start`.
         """
         if self.start is None:
-            return Point2Dimensional.from_pose(self.robot.root.global_pose)
-        return self.world.transform(self.start.position, self.world.root)
+            return Point2Dimensional.from_pose(pose=self.robot.root.global_pose)
+        return self.world.transform(spatial_object=self.start.position, target_frame=self.world.root)
 
     @property
     def _floor(self) -> Floor:
@@ -318,7 +318,7 @@ class PathPlanningNavigateAction(
         """
         floors_below = [
             floor
-            for floor in self.world.get_semantic_annotations_by_type(Floor)
+            for floor in self.world.get_semantic_annotations_by_type(semantic_annotation_type=Floor)
             if self._stands_on(floor=floor)
         ]
         if not floors_below:
@@ -344,7 +344,7 @@ class PathPlanningNavigateAction(
         """
         return self._footprint_contains(
             floor=floor, position=self._start_position
-        ) and self._extent_of(floor).max_z <= (
+        ) and self._extent_of(floor=floor).max_z <= (
             float(self.robot.root.global_pose.z) + self.floor_top_tolerance
         )
 
@@ -354,7 +354,7 @@ class PathPlanningNavigateAction(
         :param position: The position to test, in the world's root frame.
         :return: Whether the position lies within the floor's footprint.
         """
-        extent = self._extent_of(floor)
+        extent = self._extent_of(floor=floor)
         return (
             extent.min_x <= float(position.x) <= extent.max_x
             and extent.min_y <= float(position.y) <= extent.max_y
@@ -366,11 +366,11 @@ class PathPlanningNavigateAction(
         :return: The floors whose tops lie within :attr:`floor_top_tolerance` of the top
             of *floor*, *floor* included.
         """
-        floor_top = self._extent_of(floor).max_z
+        floor_top = self._extent_of(floor=floor).max_z
         return [
             other
-            for other in self.world.get_semantic_annotations_by_type(Floor)
-            if abs(self._extent_of(other).max_z - floor_top) <= self.floor_top_tolerance
+            for other in self.world.get_semantic_annotations_by_type(semantic_annotation_type=Floor)
+            if abs(self._extent_of(floor=other).max_z - floor_top) <= self.floor_top_tolerance
         ]
 
     def _path(self) -> list[Pose2Dimensional]:
@@ -393,7 +393,7 @@ class PathPlanningNavigateAction(
         poses = []
         for waypoint, next_waypoint in zip(waypoints[1:], waypoints[2:]):
             next_position = self.world.transform(
-                next_waypoint, waypoint.reference_frame
+                spatial_object=next_waypoint, target_frame=waypoint.reference_frame
             )
             poses.append(
                 Pose2Dimensional(
@@ -417,7 +417,7 @@ class PathPlanningNavigateAction(
         """
         start_floor = self._floor
         target_position = self.world.transform(
-            self.planar_goal_pose.position, self.world.root
+            spatial_object=self.planar_goal_pose.position, target_frame=self.world.root
         )
         level_floors = self._floors_level_with(floor=start_floor)
         target_floor = next(
@@ -435,7 +435,7 @@ class PathPlanningNavigateAction(
         ]
         goal_free_space = free_spaces[floors.index(target_floor)]
         target_in_free_space = self.world.transform(
-            target_position, goal_free_space.search_space.reference_frame
+            spatial_object=target_position, target_frame=goal_free_space.search_space.reference_frame
         )
         if not goal_free_space.is_free(point=target_in_free_space):
             raise NavigationGoalOutsideFreeSpace(goal=self.planar_goal_pose)

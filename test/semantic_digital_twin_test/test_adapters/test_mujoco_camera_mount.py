@@ -66,18 +66,20 @@ def camera_facing_a_box(camera_resolution: CameraResolution) -> CameraFacingABox
     box_center = numpy.array([2.0, 0.5, 1.3])
     box_edge_length = 0.4
     BodySpecification.box(
-        "box",
-        Scale(box_edge_length, box_edge_length, box_edge_length),
-        parent_T_self=HomogeneousTransformationMatrix3Dimensional.from_xyz_rpy(*box_center),
-    ).spawn(world)
+        name="box",
+        scale=Scale(x=box_edge_length, y=box_edge_length, z=box_edge_length),
+        parent_T_self=HomogeneousTransformationMatrix3Dimensional.from_xyz_rpy(
+            x=box_center[0], y=box_center[1], z=box_center[2]
+        ),
+    ).spawn(world=world)
     optical_frame = RobotCamera.create_optical_body(
-        world.root,
-        HomogeneousTransformationMatrix3Dimensional.from_xyz_rpy(
+        mounting_body=world.root,
+        parent_T_optical=HomogeneousTransformationMatrix3Dimensional.from_xyz_rpy(
             z=1.0, roll=-numpy.pi / 2, yaw=-numpy.pi / 2
         ),
     )
     camera = Camera(
-        name=PrefixedName("camera"),
+        name=PrefixedName(name="camera"),
         root=optical_frame,
         camera_model=FieldOfViewCameraModel(
             angular_extent=FieldOfView(

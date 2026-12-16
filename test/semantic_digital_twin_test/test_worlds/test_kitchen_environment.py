@@ -17,10 +17,6 @@ from semantic_digital_twin.semantic_annotations.semantic_annotations import (
     WashingMachine,
 )
 from semantic_digital_twin.world import World
-from semantic_digital_twin.world_description.connections import (
-    PrismaticConnection,
-    RevoluteConnection,
-)
 
 # %% mesh bounds
 
@@ -150,12 +146,12 @@ def test_washing_machine_door_and_drawer_move_on_their_joints() -> None:
     carrying its handle.
     """
     world = KitchenEnvironment().create_world()
-    [washing_machine] = world.get_semantic_annotations_by_type(WashingMachine)
+    [washing_machine] = world.get_semantic_annotations_by_type(semantic_annotation_type=WashingMachine)
     [door] = washing_machine.doors
     [drawer] = washing_machine.drawers
 
-    assert washing_machine.root == world.get_body_by_name(WashingMachineLink.BODY)
-    assert isinstance(door.root.parent_connection, RevoluteConnection)
-    assert isinstance(drawer.root.parent_connection, PrismaticConnection)
+    assert washing_machine.root == world.get_body_by_name(name=WashingMachineLink.BODY)
+    assert door.root.parent_connection.behaves_like_a_revolute_connection
+    assert drawer.root.parent_connection.behaves_like_a_prismatic_connection
     assert door.handle.root.parent_kinematic_structure_entity == door.root
     assert drawer.handle.root.parent_kinematic_structure_entity == drawer.root

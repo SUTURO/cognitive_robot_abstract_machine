@@ -37,7 +37,7 @@ def hsr_facing_the_sofa() -> tuple[World, HSRB]:
     The kitchen with the HSR standing in front of the sofa, facing it.
     """
     world = KitchenEnvironment().create_world()
-    [sofa] = world.get_semantic_annotations_by_type(Sofa)
+    [sofa] = world.get_semantic_annotations_by_type(semantic_annotation_type=Sofa)
     world_T_robot = (
         sofa.root.global_transform
         @ HomogeneousTransformationMatrix3Dimensional.from_xyz_rpy(x=-2.0)
@@ -47,7 +47,7 @@ def hsr_facing_the_sofa() -> tuple[World, HSRB]:
         odometry_T_robot_start=HomogeneousTransformationMatrix3Dimensional.from_xyz_rpy(
             x=world_T_robot.x, y=world_T_robot.y, yaw=world_T_robot.yaw
         ),
-    ).spawn(world)
+    ).spawn(world=world)
 
 
 # %% detecting the people on the seats
@@ -60,11 +60,11 @@ def test_only_the_seat_a_person_is_seen_on_is_taken(hsr_facing_the_sofa):
     """
     world, robot = hsr_facing_the_sofa
     Human.get_annotation_specification(
-        "sitter", BodySpecification.box("sitter", Scale(0.4, 0.4, 0.8))
-    ).spawn(world, parent=SofaSeat.RIGHT.region_in(world))
+        name="sitter", root_specification=BodySpecification.box(name="sitter", scale=Scale(x=0.4, y=0.4, z=0.8))
+    ).spawn(world=world, parent=SofaSeat.RIGHT.region_in(world))
     Human.get_annotation_specification(
-        "earlier_sitter", BodySpecification("earlier_sitter")
-    ).spawn(world, parent=SofaSeat.LEFT.region_in(world))
+        name="earlier_sitter", root_specification=BodySpecification(name="earlier_sitter")
+    ).spawn(world=world, parent=SofaSeat.LEFT.region_in(world))
     plan = DetectSeatsAction(
         look_targets=[
             Pose3Dimensional.from_xyz_rpy(reference_frame=seat.region_in(world))

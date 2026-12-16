@@ -65,7 +65,7 @@ class WorldSeatRegionAnnotator(BaseAnnotator):
         world_T_camera = get_world_to_camera_transform_matrix(cas)
         image_height, image_width = cas.get(CASViews.COLOR_IMAGE).shape[:2]
         seat_regions = []
-        for furniture in self.world.get_semantic_annotations_by_type(HasSeatPlaces):
+        for furniture in self.world.get_semantic_annotations_by_type(semantic_annotation_type=HasSeatPlaces):
             for seat_place in furniture.seat_places:
                 box = region_obb_in_camera_coordinates(
                     self.world, seat_place, world_T_camera
@@ -88,7 +88,7 @@ class WorldSeatRegionAnnotator(BaseAnnotator):
                     else SeatFurniture.SOFA,
                     seat_place_name=seat_place.name.name,
                 )
-                seat_region.roi.roi = Rect.from_corner_points(left, top, right, bottom)
+                seat_region.roi.roi = Rect.from_corner_points(x1=left, y1=top, x2=right, y2=bottom)
                 seat_region.annotations.append(
                     PositionAnnotation(
                         source=self.name,

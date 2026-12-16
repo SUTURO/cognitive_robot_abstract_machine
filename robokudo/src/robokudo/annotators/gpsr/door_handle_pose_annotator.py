@@ -252,10 +252,10 @@ class DoorHandlePoseAnnotator(robokudo.annotators.core.BaseAnnotator):
         """
         result = []
         for object_hypothesis in self.get_cas().filter_annotations_by_type(
-            ObjectHypothesis
+            type_to_include=ObjectHypothesis
         ):
             classifications = CAS.filter_by_type(
-                Classification, object_hypothesis.annotations
+                type_to_include=Classification, input_list=object_hypothesis.annotations
             )
             for classification in classifications:
                 if classification.classname in classnames:
@@ -530,10 +530,10 @@ class DoorHandlePoseAnnotator(robokudo.annotators.core.BaseAnnotator):
         start_timer = default_timer()
 
         cas = self.get_cas()
-        color = cas.get_copy(CASViews.COLOR_IMAGE)
+        color = cas.get_copy(view_name=CASViews.COLOR_IMAGE)
         depth = cas.get(CASViews.DEPTH_IMAGE)
         intrinsics = Open3DCameraModelAdapter.to_intrinsic(
-            cas.require_camera_observation().effective_camera_model
+            camera_model=cas.require_camera_observation().effective_camera_model
         )
 
         self.depth = (
@@ -784,7 +784,7 @@ class DoorHandlePoseAnnotator(robokudo.annotators.core.BaseAnnotator):
             cv2.rectangle(image, (x, y), corner, (0, 200, 0), 2)
             self.draw_grasp_point(image, result.grasp_translation)
 
-        self.get_annotator_output_struct().set_image(image)
+        self.get_annotator_output_struct().set_image(img=image)
 
     def finish(
         self, start_timer: float, geometries: list[Any], messages: list[str]
@@ -798,7 +798,7 @@ class DoorHandlePoseAnnotator(robokudo.annotators.core.BaseAnnotator):
         """
         if geometries and self.get_cas().contains(CASViews.CLOUD):
             cloud = self.get_cas().get(CASViews.CLOUD)
-            self.get_annotator_output_struct().set_geometries([cloud] + geometries)
+            self.get_annotator_output_struct().set_geometries(geometries=[cloud] + geometries)
         self.feedback_message = (
             f"{'; '.join(messages)} | "
             f"Processing took {(default_timer() - start_timer):.4f}s"

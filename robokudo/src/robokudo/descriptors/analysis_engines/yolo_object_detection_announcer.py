@@ -50,7 +50,7 @@ class AnalysisEngine(AnalysisEngineInterface):
         :return: The pipeline that waits for a query, detects the objects in one camera
             image, says them and answers with them.
         """
-        camera = CollectionReaderDescriptorFactory.create_descriptor("hsr_ros2")
+        camera = CollectionReaderDescriptorFactory.create_descriptor(camera="hsr_ros2")
         yolo = YoloAnnotator.Descriptor()
         yolo.parameters.pretrained_model = self.pretrained_model
         yolo.parameters.threshold = self.detection_threshold

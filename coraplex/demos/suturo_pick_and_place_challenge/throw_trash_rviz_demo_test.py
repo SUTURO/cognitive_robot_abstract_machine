@@ -40,20 +40,20 @@ def check_milk_is_let_go_of_over_the_trash_can(milk_start: Pose2Dimensional) -> 
 
     world = demonstration.run()
 
-    [milk] = world.get_semantic_annotations_by_type(Milk)
-    [trash_can] = world.get_semantic_annotations_by_type(TrashCan)
-    trash_can_box = trash_can.root.collision.as_bounding_box_collection_in_frame(
-        world.root
+    [milk] = world.get_semantic_annotations_by_type(semantic_annotation_type=Milk)
+    [trash_can] = world.get_semantic_annotations_by_type(semantic_annotation_type=TrashCan)
+    trash_can_box = trash_can.root.collision.bounding_box_collection_in_frame(
+        reference_frame=world.root
     ).bounding_box()
-    milk_box = milk.root.collision.as_bounding_box_collection_in_frame(
-        milk.root
+    milk_box = milk.root.collision.bounding_box_collection_in_frame(
+        reference_frame=milk.root
     ).bounding_box()
     expected_position = [
         (trash_can_box.min_x + trash_can_box.max_x) / 2,
         (trash_can_box.min_y + trash_can_box.max_y) / 2,
         trash_can_box.max_z + demonstration.drop_clearance - milk_box.min_z,
     ]
-    position = world.compute_forward_kinematics_np(world.root, milk.root)[:3, 3]
+    position = world.compute_forward_kinematics_np(root=world.root, tip=milk.root)[:3, 3]
     assert milk.root.parent_connection.parent is world.root
     assert np.allclose(position, expected_position, atol=0.01)
 

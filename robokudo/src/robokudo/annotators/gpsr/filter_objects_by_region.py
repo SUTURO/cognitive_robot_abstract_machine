@@ -112,7 +112,7 @@ class FilterObjectsByRegion(BaseAnnotator):
             WorldSynchronizer(_world=self.world, node=node)
         rooms = [
             room
-            for room in self.world.get_semantic_annotations_by_type(Room)
+            for room in self.world.get_semantic_annotations_by_type(semantic_annotation_type=Room)
             if room.name.name == queried_location
         ]
         if not rooms:
@@ -123,14 +123,14 @@ class FilterObjectsByRegion(BaseAnnotator):
             self._draw_room_overlay(queried_location)
             return Status.SUCCESS
         floor_boxes = list(
-            rooms[0].floor.root.collision.as_bounding_box_collection_in_frame(
-                self.world.root
+            rooms[0].floor.root.collision.bounding_box_collection_in_frame(
+                reference_frame=self.world.root
             )
         )
 
         location_annotation = LocationAnnotation()
         location_annotation.name = queried_location
-        for hypothesis in self.get_cas().filter_annotations_by_type(ObjectHypothesis):
+        for hypothesis in self.get_cas().filter_annotations_by_type(type_to_include=ObjectHypothesis):
             for annotation in hypothesis.annotations:
                 if isinstance(annotation, PoseAnnotation):
                     pose_to_transform = annotation
@@ -166,7 +166,7 @@ class FilterObjectsByRegion(BaseAnnotator):
         if image is None:
             return
         image = image.copy()
-        for hypothesis in self.get_cas().filter_annotations_by_type(ObjectHypothesis):
+        for hypothesis in self.get_cas().filter_annotations_by_type(type_to_include=ObjectHypothesis):
             try:
                 region = hypothesis.roi.roi
                 x, y = int(region.pos.x), int(region.pos.y)
@@ -193,4 +193,4 @@ class FilterObjectsByRegion(BaseAnnotator):
                 color,
                 2,
             )
-        self.get_annotator_output_struct().set_image(image)
+        self.get_annotator_output_struct().set_image(img=image)

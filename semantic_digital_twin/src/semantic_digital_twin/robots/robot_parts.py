@@ -1282,8 +1282,8 @@ class MobileBase(
 
         :return: The approximate radius of the mobile base, in meters.
         """
-        footprint = self.root.collision.as_bounding_box_collection_in_frame(
-            self.root
+        footprint = self.root.collision.bounding_box_collection_in_frame(
+            reference_frame=self.root
         ).bounding_box()
         return (footprint.depth / 2 + footprint.width / 2) / 2
 

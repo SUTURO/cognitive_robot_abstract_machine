@@ -105,7 +105,7 @@ class DetectedObjectsAnnouncer(BaseAnnotator):
         class_counts = Counter(
             annotation.classname.replace("_", " ")
             for hypothesis in self.get_cas().filter_annotations_by_type(
-                ObjectHypothesis
+                type_to_include=ObjectHypothesis
             )
             for annotation in hypothesis.annotations
             if isinstance(annotation, Classification)

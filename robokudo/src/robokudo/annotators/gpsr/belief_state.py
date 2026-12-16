@@ -355,7 +355,7 @@ class BeliefStateAnnotator(robokudo.annotators.core.BaseAnnotator):
 
         self._age_entries(now)
 
-        cas.set_ref("belief_state", self._state)
+        cas.set_ref(view_name="belief_state", value=self._state)
 
         if self.debug_json_path:
             self._dump_debug_json()
@@ -527,7 +527,7 @@ class BeliefStateAnnotator(robokudo.annotators.core.BaseAnnotator):
             if entry.classname != observation.classname:
                 continue
             distance = (
-                entry.position.euclidean_distance(observation.position).to_np().item()
+                entry.position.euclidean_distance(other=observation.position).to_np().item()
             )
             if distance <= best_distance:
                 best_distance = distance

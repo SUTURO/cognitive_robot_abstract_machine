@@ -188,11 +188,11 @@ class SeatOccupancyAnnotator(BaseAnnotator):
         :param seats: The seats annotated in this update.
         :param occupancies: Whether each of the seats is occupied, in the same order.
         """
-        image = self.get_cas().get_copy(CASViews.COLOR_IMAGE)
+        image = self.get_cas().get_copy(view_name=CASViews.COLOR_IMAGE)
         for seat, occupied in zip(seats, occupancies):
             marking = OccupancyMarking.OCCUPIED if occupied else OccupancyMarking.FREE
             marking.value.draw(image, seat.hypothesis.roi.roi)
-        self.get_annotator_output_struct().set_image(image)
+        self.get_annotator_output_struct().set_image(img=image)
 
     def seats(self) -> list[Seat]:
         """
@@ -202,7 +202,7 @@ class SeatOccupancyAnnotator(BaseAnnotator):
         parameters: SeatOccupancyAnnotator.Descriptor.Parameters = (
             self.descriptor.parameters
         )
-        seat_regions = self.get_cas().filter_annotations_by_type(SeatRegion)
+        seat_regions = self.get_cas().filter_annotations_by_type(type_to_include=SeatRegion)
         world_seat_regions = self.located(
             [region for region in seat_regions if isinstance(region, WorldSeatRegion)]
         )
@@ -258,7 +258,7 @@ class SeatOccupancyAnnotator(BaseAnnotator):
         :return: The positions of all located occupants.
         """
         positions = []
-        for human in self.get_cas().filter_annotations_by_type(HumanHypothesis):
+        for human in self.get_cas().filter_annotations_by_type(type_to_include=HumanHypothesis):
             position = self.position_in_camera_frame(human)
             if position is None or not self.is_occupant(human):
                 continue
@@ -274,7 +274,7 @@ class SeatOccupancyAnnotator(BaseAnnotator):
         """
         activities = {
             activity.type
-            for activity in CAS.filter_by_type(ActivityAnnotation, human.annotations)
+            for activity in CAS.filter_by_type(type_to_include=ActivityAnnotation, input_list=human.annotations)
         }
         if HumanPosture.STANDING in activities:
             return False
@@ -291,7 +291,7 @@ class SeatOccupancyAnnotator(BaseAnnotator):
         :return: The position of the hypothesis in camera coordinates, from its first
             position annotation, or None if it has none.
         """
-        positions = CAS.filter_by_type(PositionAnnotation, hypothesis.annotations)
+        positions = CAS.filter_by_type(type_to_include=PositionAnnotation, input_list=hypothesis.annotations)
         if not positions:
             return None
         return np.asarray(positions[0].translation, dtype=np.float64)
@@ -348,8 +348,8 @@ class SeatQueryAnswerAnnotator(BaseAnnotator):
         """
         object_designators = [
             self.describe_seat(seat)
-            for seat in self.get_cas().filter_annotations_by_type(AnalyzableAnnotation)
-            if CAS.filter_by_type(OccupiedAnnotation, seat.annotations)
+            for seat in self.get_cas().filter_annotations_by_type(type_to_include=AnalyzableAnnotation)
+            if CAS.filter_by_type(type_to_include=OccupiedAnnotation, input_list=seat.annotations)
         ]
         free_seats = sum(
             SeatState.FREE in object_designator.attribute
@@ -358,7 +358,7 @@ class SeatQueryAnswerAnnotator(BaseAnnotator):
         result = Query.Result(
             text_result=f"{free_seats} free seats", res=object_designators
         )
-        QueryHandler.send_answer(result)
+        QueryHandler.send_answer(result=result)
         self.feedback_message = result.text_result
         return Status.SUCCESS
 
@@ -368,7 +368,7 @@ class SeatQueryAnswerAnnotator(BaseAnnotator):
             frame.
         :return: The object designator describing the seat.
         """
-        occupied = CAS.filter_by_type(OccupiedAnnotation, seat.annotations)[0].occupied
+        occupied = CAS.filter_by_type(type_to_include=OccupiedAnnotation, input_list=seat.annotations)[0].occupied
         object_designator = ObjectDesignator(
             uid=seat.seat_place_name if isinstance(seat, WorldSeatRegion) else "",
             type=seat.furniture
@@ -376,6 +376,6 @@ class SeatQueryAnswerAnnotator(BaseAnnotator):
             else SeatFurniture.CHAIR,
             attribute=[SeatState.OCCUPIED if occupied else SeatState.FREE],
         )
-        position = CAS.filter_by_type(PositionAnnotation, seat.annotations)[0]
+        position = CAS.filter_by_type(type_to_include=PositionAnnotation, input_list=seat.annotations)[0]
         self.position_converter.convert(position, self.get_cas(), object_designator)
         return object_designator

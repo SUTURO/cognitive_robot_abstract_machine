@@ -33,7 +33,7 @@ class Subtree(robokudo.analysis_engine.SubtreeInterface):
         human_descriptor.parameters.global_with_depth = True
 
         sequence = py_trees.composites.Sequence(
-            "subtree_human_posture_pipeline", memory=True
+            name="subtree_human_posture_pipeline", memory=True
         )
         sequence.add_children(
             [

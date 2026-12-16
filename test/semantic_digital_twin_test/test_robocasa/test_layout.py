@@ -159,7 +159,7 @@ def test_the_objects_of_a_task_in_a_lowered_kitchen_rest_on_the_lowered_counter(
     )
 
     lowest_points = [
-        body.collision.as_bounding_box_collection_in_frame(task.world.root)
+        body.collision.bounding_box_collection_in_frame(reference_frame=task.world.root)
         .bounding_box()
         .min_z
         for body in task.manipulated_objects

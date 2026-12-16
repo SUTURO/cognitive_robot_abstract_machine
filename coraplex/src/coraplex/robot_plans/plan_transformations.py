@@ -460,13 +460,13 @@ class LiftHandAboveSupportBeforePickUp(PlanTransformation[MoveAndPickUpAction]):
         end_effector = pick_up.arm.end_effector
         world_root = end_effector._world.root
         hand_bottom = (
-            end_effector.as_bounding_box_collection_in_frame(world_root)
+            end_effector.bounding_box_collection_in_frame(reference_frame=world_root)
             .bounding_box()
             .min_z
         )
         object_bottom = (
-            pick_up.grasp_candidate.graspable.root.collision.as_bounding_box_collection_in_frame(
-                world_root
+            pick_up.grasp_candidate.graspable.root.collision.bounding_box_collection_in_frame(
+                reference_frame=world_root
             )
             .bounding_box()
             .min_z

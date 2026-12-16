@@ -219,7 +219,7 @@ class FilterHumansByObjectAnnotator(BaseAnnotator):
             return Status.SUCCESS
 
         # the detector only reports furniture of the given type
-        all_hypotheses = cas.filter_annotations_by_type(ObjectHypothesis)
+        all_hypotheses = cas.filter_annotations_by_type(type_to_include=ObjectHypothesis)
         human_hypotheses = [
             hypothesis
             for hypothesis in all_hypotheses
@@ -242,7 +242,7 @@ class FilterHumansByObjectAnnotator(BaseAnnotator):
 
         for furniture_hypothesis in furniture_hypotheses:
             positions = cas.filter_by_type(
-                PositionAnnotation, furniture_hypothesis.annotations
+                type_to_include=PositionAnnotation, input_list=furniture_hypothesis.annotations
             )
             if not positions:
                 continue
@@ -267,7 +267,7 @@ class FilterHumansByObjectAnnotator(BaseAnnotator):
 
         for human_hypothesis in human_hypotheses:
             positions = cas.filter_by_type(
-                PositionAnnotation, human_hypothesis.annotations
+                type_to_include=PositionAnnotation, input_list=human_hypothesis.annotations
             )
             if not positions:
                 cas.annotations.remove(human_hypothesis)
@@ -388,7 +388,7 @@ class FilterHumansByObjectAnnotator(BaseAnnotator):
             sphere.paint_uniform_color(color)
             geometries.append(sphere)
             self._append_cloud(geometries, human.cloud, color)
-        self.get_annotator_output_struct().set_geometries(geometries)
+        self.get_annotator_output_struct().set_geometries(geometries=geometries)
 
     def _get_cluster_cloud(
         self, hypothesis: ObjectHypothesis
@@ -400,7 +400,7 @@ class FilterHumansByObjectAnnotator(BaseAnnotator):
         """
         if hypothesis.points is not None:
             return hypothesis.points
-        clouds = self.get_cas().filter_by_type(CloudAnnotation, hypothesis.annotations)
+        clouds = self.get_cas().filter_by_type(type_to_include=CloudAnnotation, input_list=hypothesis.annotations)
         return clouds[0].points if clouds else None
 
     def _append_cloud(

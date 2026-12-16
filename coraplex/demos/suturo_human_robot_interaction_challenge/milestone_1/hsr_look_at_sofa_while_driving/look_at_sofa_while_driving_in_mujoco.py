@@ -48,7 +48,7 @@ class LookAtSofaWhileDrivingDemonstration(SofaDemonstration):
         Do :meth:`departure_nodes`, look at the sofa, and drive to :meth:`scanning_pose`
         while looking at it.
         """
-        [sofa] = context.world.get_semantic_annotations_by_type(Sofa)
+        [sofa] = context.world.get_semantic_annotations_by_type(semantic_annotation_type=Sofa)
         look_target = Pose3Dimensional.from_xyz_rpy(reference_frame=sofa.root)
         return self.build_sequence(
             context=context,

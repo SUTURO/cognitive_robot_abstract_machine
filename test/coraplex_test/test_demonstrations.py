@@ -314,8 +314,8 @@ class HingedSceneDemonstration(RecordingDemonstration):
         opened door and the box.
         """
         super().populate_scene(world=world)
-        door = Body(name=PrefixedName(HingedSceneBody.DOOR))
-        box = Body(name=PrefixedName(HingedSceneBody.BOX))
+        door = Body(name=PrefixedName(name=HingedSceneBody.DOOR))
+        box = Body(name=PrefixedName(name=HingedSceneBody.BOX))
         with world.modify_world():
             hinge = RevoluteConnection.create_with_dofs(
                 world=world,
@@ -326,9 +326,9 @@ class HingedSceneDemonstration(RecordingDemonstration):
                     x=self.hinge_distance, reference_frame=world.root
                 ),
             )
-            world.add_connection(hinge)
+            world.add_connection(connection=hinge)
             world.add_connection(
-                Connection6DoF.create_with_dofs(
+                connection=Connection6DoF.create_with_dofs(
                     world=world, parent=world.root, child=box
                 )
             )
@@ -420,10 +420,10 @@ def test_real_run_places_the_scene_where_it_lies_in_the_map(
         demonstration.tear_down()
 
     [scene_root_id] = demonstration.populated_scene_roots
-    scene_root = cylinder_bot_world.get_kinematic_structure_entity_by_id(scene_root_id)
+    scene_root = cylinder_bot_world.get_kinematic_structure_entity_by_id(entity_id=scene_root_id)
     np.testing.assert_allclose(
         cylinder_bot_world.compute_forward_kinematics_np(
-            cylinder_bot_world.root, scene_root
+            root=cylinder_bot_world.root, tip=scene_root
         ),
         map_T_scene.to_np(),
         atol=1e-9,
@@ -482,7 +482,7 @@ def test_the_joints_of_the_scene_move_by_default(
     A demonstration that does not ask for fixed joints acts on the scene as its
     specification builds it.
     """
-    door = scene_with_movable_joints.get_body_by_name(HingedSceneBody.DOOR)
+    door = scene_with_movable_joints.get_body_by_name(name=HingedSceneBody.DOOR)
 
     assert type(door.parent_connection) is RevoluteConnection
 
@@ -493,7 +493,7 @@ def test_the_joints_of_a_scene_that_must_not_move_become_fixed_connections(
     """
     Neither the plan nor physics can swing the door once its hinge is replaced.
     """
-    door = scene_with_fixed_joints.get_body_by_name(HingedSceneBody.DOOR)
+    door = scene_with_fixed_joints.get_body_by_name(name=HingedSceneBody.DOOR)
 
     assert type(door.parent_connection) is FixedConnection
 
@@ -505,8 +505,8 @@ def test_a_replaced_joint_holds_its_child_where_the_joint_had_it(
     The door stays where its opened hinge held it, offset from the root as the hinge
     is, rather than falling back to where a closed hinge would hold it.
     """
-    movable_door = scene_with_movable_joints.get_body_by_name(HingedSceneBody.DOOR)
-    fixed_door = scene_with_fixed_joints.get_body_by_name(HingedSceneBody.DOOR)
+    movable_door = scene_with_movable_joints.get_body_by_name(name=HingedSceneBody.DOOR)
+    fixed_door = scene_with_fixed_joints.get_body_by_name(name=HingedSceneBody.DOOR)
 
     np.testing.assert_allclose(
         fixed_door.global_transform.to_np(), movable_door.global_transform.to_np()
@@ -520,8 +520,8 @@ def test_a_replaced_joint_keeps_its_name(
     Code that looks a connection up by name finds the fixed connection where the
     joint was.
     """
-    movable_door = scene_with_movable_joints.get_body_by_name(HingedSceneBody.DOOR)
-    fixed_door = scene_with_fixed_joints.get_body_by_name(HingedSceneBody.DOOR)
+    movable_door = scene_with_movable_joints.get_body_by_name(name=HingedSceneBody.DOOR)
+    fixed_door = scene_with_fixed_joints.get_body_by_name(name=HingedSceneBody.DOOR)
 
     assert fixed_door.parent_connection.name == movable_door.parent_connection.name
 
@@ -533,7 +533,7 @@ def test_a_free_body_stays_free_when_the_joints_of_the_scene_are_replaced(
     An object attached by a free connection, such as one the plan picks up, can still
     be moved.
     """
-    box = scene_with_fixed_joints.get_body_by_name(HingedSceneBody.BOX)
+    box = scene_with_fixed_joints.get_body_by_name(name=HingedSceneBody.BOX)
 
     assert type(box.parent_connection) is Connection6DoF
 
@@ -571,7 +571,7 @@ def test_planning_a_drive_over_a_built_scene_leaves_its_model_unchanged() -> Non
     Planning a drive over a floor of a built scene adds nothing to the world.
     """
     scene = FlooredSceneDemonstration(used_robot=MinimalRobot).build_scene()
-    [floor] = scene.get_semantic_annotations_by_type(Floor)
+    [floor] = scene.get_semantic_annotations_by_type(semantic_annotation_type=Floor)
     model_version = scene.get_world_model_manager().version
 
     floor.planar_free_space()

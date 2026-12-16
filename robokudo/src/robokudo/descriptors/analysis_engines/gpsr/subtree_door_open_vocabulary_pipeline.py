@@ -50,7 +50,7 @@ class Subtree(SubtreeInterface):
         ]
         detector_descriptor.parameters.detection_threshold = self.detection_threshold
 
-        sequence = Sequence("subtree_door_open_vocabulary_pipeline", memory=True)
+        sequence = Sequence(name="subtree_door_open_vocabulary_pipeline", memory=True)
         sequence.add_children(
             [
                 OpenVocabularyObjectDetectionAnnotator(descriptor=detector_descriptor),

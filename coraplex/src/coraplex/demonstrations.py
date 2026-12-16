@@ -375,7 +375,7 @@ class RobotDemonstration(ABC):
 
         :param world: The world whose joints are replaced.
         """
-        joints = world.get_connections_by_type(ActiveConnection)
+        joints = world.get_connections_by_type(connection_type=ActiveConnection)
         fixed_connections = [
             FixedConnection(
                 name=joint.name,
@@ -387,9 +387,9 @@ class RobotDemonstration(ABC):
         ]
         with world.modify_world():
             for joint in joints:
-                world.remove_connection(joint)
+                world.remove_connection(connection=joint)
             for fixed_connection in fixed_connections:
-                world.add_connection(fixed_connection)
+                world.add_connection(connection=fixed_connection)
 
     def build_simulated_world(self) -> World:
         """

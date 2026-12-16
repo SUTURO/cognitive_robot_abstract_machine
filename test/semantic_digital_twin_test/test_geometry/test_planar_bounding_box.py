@@ -301,14 +301,14 @@ def test_the_intersection_of_boxes_with_moved_origins_covers_their_common_area()
     """
     world = World()
     with world.modify_world():
-        world.add_kinematic_structure_entity(Body(name=PrefixedName("map")))
+        world.add_kinematic_structure_entity(kinematic_structure_entity=Body(name=PrefixedName(name="map")))
     origin = HomogeneousTransformationMatrix3Dimensional.from_xyz_rpy(
-        3, 2, 0, reference_frame=world.root
+        x=3, y=2, z=0, reference_frame=world.root
     )
-    box = PlanarBoundingBox(-1, -1, 1, 1, origin)
-    other_box = PlanarBoundingBox(0, 0, 2, 2, origin)
+    box = PlanarBoundingBox(min_x=-1, min_y=-1, max_x=1, max_y=1, origin=origin)
+    other_box = PlanarBoundingBox(min_x=0, min_y=0, max_x=2, max_y=2, origin=origin)
 
-    intersection = box.intersection_with(other_box)
+    intersection = box.intersection_with(other=other_box)
 
     assert (
         intersection.x_interval.lower,

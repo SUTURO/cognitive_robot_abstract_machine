@@ -137,7 +137,7 @@ def test_the_masks_come_from_the_segmentation_model_of_robokudo(
     parameters = detector_of(pipeline_without_models).descriptor.parameters
 
     assert parameters.segment_anything_model_path == str(
-        ModuleLoader.get_module_path(PACKAGE_NAME)
+        ModuleLoader.get_module_path(module_name=PACKAGE_NAME)
         / "models"
         / default_parameters.segment_anything_model_path
     )

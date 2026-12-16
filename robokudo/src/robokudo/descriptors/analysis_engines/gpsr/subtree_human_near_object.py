@@ -115,7 +115,7 @@ class YoloFurnitureSetup(robokudo.annotators.core.BaseAnnotator):
             if location in Furniture:
                 class_names = json.loads(
                     self.yolo_parameters.file_in_ros_package(
-                        self.yolo_parameters.class_names_path
+                        relative_path=self.yolo_parameters.class_names_path
                     ).read_text()
                 )
                 self.yolo_parameters.ignored_class_names = [
@@ -186,7 +186,7 @@ class Subtree(robokudo.analysis_engine.SubtreeInterface):
         human_descriptor.parameters.global_with_depth = True
 
         sequence = py_trees.composites.Sequence(
-            "subtree_human_near_object", memory=True
+            name="subtree_human_near_object", memory=True
         )
         sequence.add_children(
             [

@@ -87,7 +87,7 @@ class StoreFaces(robokudo.annotators.core.ThreadedAnnotator):
         start_timer = default_timer()
 
         human_hypotheses = self.get_cas().filter_annotations_by_type(
-            robokudo.types.scene.HumanHypothesis
+            type_to_include=robokudo.types.scene.HumanHypothesis
         )
 
         for human_hypothesis in human_hypotheses:

@@ -102,7 +102,7 @@ def test_new_face_is_saved_to_the_local_directory(
     assert status == Status.SUCCESS
     assert (tmp_path / "0.png").is_file()
     [classification] = scene.cas.filter_by_type(
-        Classification, human_hypothesis.annotations
+        type_to_include=Classification, input_list=human_hypothesis.annotations
     )
     assert classification.classname == "0"
 

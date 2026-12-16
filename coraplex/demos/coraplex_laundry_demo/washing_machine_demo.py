@@ -66,10 +66,10 @@ class LaundryDemonstration(RobotDemonstration):
         return WorldSpecification(world_source=KitchenEnvironment())
 
     def robot_specification(self) -> RobotSpecification:
-        return RobotSpecification(self.used_robot)
+        return RobotSpecification(semantic_annotation_type=self.used_robot)
 
     def is_scene_populated(self, world: World) -> bool:
-        return bool(world.get_semantic_annotations_by_type(WashingMachine))
+        return bool(world.get_semantic_annotations_by_type(semantic_annotation_type=WashingMachine))
 
     def populate_scene(self, world: World) -> None:
         """
@@ -81,7 +81,7 @@ class LaundryDemonstration(RobotDemonstration):
     def build_context_extensions(self, world: World) -> list[ContextExtension]:
         return [
             RobotAccess(
-                robot=world.get_semantic_annotations_by_type(self.used_robot)[0]
+                robot=world.get_semantic_annotations_by_type(semantic_annotation_type=self.used_robot)[0]
             )
         ]
 
@@ -100,12 +100,12 @@ class LaundryDemonstration(RobotDemonstration):
         arm = min(
             robot.all_arms,
             key=lambda arm: float(
-                arm.tip.global_pose.position.euclidean_distance(world_P_handle)
+                arm.tip.global_pose.position.euclidean_distance(other=world_P_handle)
             ),
         )
         grasp = GraspCandidate(
-            door.handle,
-            Pose3Dimensional(
+            graspable=door.handle,
+            grasp_pose=Pose3Dimensional(
                 orientation=RotationMatrix.from_vectors(
                     x=Vector3Dimensional(0, 0, -1, reference_frame=handle),
                     y=Vector3Dimensional(1, 0, 0, reference_frame=handle),
@@ -114,17 +114,17 @@ class LaundryDemonstration(RobotDemonstration):
             ),
         )
         standing_pose = world.transform(
-            Pose3Dimensional.from_xyz_rpy(
+            spatial_object=Pose3Dimensional.from_xyz_rpy(
                 x=-self.standing_distance, reference_frame=washing_machine.root
             ),
-            world.root,
+            target_frame=world.root,
         )
         statechart = Statechart(context=context)
         statechart.add_node(
             node=Sequence(
                 nodes=[
                     ParkArmsAction(arms=robot.all_arms),
-                    NavigateAction(planar_goal_pose=Pose2Dimensional.from_pose(standing_pose)),
+                    NavigateAction(planar_goal_pose=Pose2Dimensional.from_pose(pose=standing_pose)),
                     OpenAction(grasp_candidate=grasp, arm=arm),
                     ParkArmsAction(arms=robot.all_arms),
                 ]
@@ -138,7 +138,7 @@ class LaundryDemonstration(RobotDemonstration):
         :param world: The world holding the washing machine.
         :return: The washing machine.
         """
-        [washing_machine] = world.get_semantic_annotations_by_type(WashingMachine)
+        [washing_machine] = world.get_semantic_annotations_by_type(semantic_annotation_type=WashingMachine)
         return washing_machine
 
 

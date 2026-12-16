@@ -240,18 +240,18 @@ class FloorToTrashCanDemonstration(RobotDemonstration):
         )
 
     def is_scene_populated(self, world: World) -> bool:
-        return world.is_kinematic_structure_entity_in_world_by_name(SceneBody.MILK)
+        return world.is_kinematic_structure_entity_in_world_by_name(name=SceneBody.MILK)
 
     def populate_scene(self, world: World) -> None:
         """
         Unlike :meth:`RobotDemonstration.populate_scene`, moves the trash can to
         :attr:`trash_can_spot` and stands the milk on the floor at :attr:`milk_start`.
         """
-        [trash_can] = world.get_semantic_annotations_by_type(TrashCan)
+        [trash_can] = world.get_semantic_annotations_by_type(semantic_annotation_type=TrashCan)
         with world.modify_world():
-            world.remove_connection(trash_can.root.parent_connection)
+            world.remove_connection(connection=trash_can.root.parent_connection)
             world.add_connection(
-                FixedConnection(
+                connection=FixedConnection(
                     parent=world.root,
                     child=trash_can.root,
                     parent_T_connection_expression=self._compute_floor_transform(
@@ -266,7 +266,7 @@ class FloorToTrashCanDemonstration(RobotDemonstration):
                     SceneBody.MILK, str(SceneFile.MILK)
                 ),
                 parent_connection_specification=Connection6DoFSpecification(),
-            ).spawn(world)
+            ).spawn(world=world)
         milk.root.parent_connection.origin = self._compute_floor_transform(
             self.milk_start, milk.root
         )
@@ -282,20 +282,20 @@ class FloorToTrashCanDemonstration(RobotDemonstration):
         ):
             return executor
         executor.pacer = SimulationPacer(real_time_factor=self.real_time_factor)
-        executor.pacer.pace_ticks_of(executor.context)
+        executor.pacer.pace_ticks_of(context=executor.context)
         return executor
 
     def build_context_extensions(self, world: World) -> list[ContextExtension]:
-        return [RobotAccess(world.get_semantic_annotations_by_type(self.used_robot)[0])]
+        return [RobotAccess(robot=world.get_semantic_annotations_by_type(semantic_annotation_type=self.used_robot)[0])]
 
     def build_statechart(self, context: StatechartContext) -> Statechart:
         world = context.world
-        hsrb = context.require_extension(RobotAccess).robot
+        hsrb = context.require_extension(extension_type=RobotAccess).robot
         [arm] = hsrb.all_arms
-        [milk] = world.get_semantic_annotations_by_type(Milk)
-        [trash_can] = world.get_semantic_annotations_by_type(TrashCan)
+        [milk] = world.get_semantic_annotations_by_type(semantic_annotation_type=Milk)
+        [trash_can] = world.get_semantic_annotations_by_type(semantic_annotation_type=TrashCan)
         [grasp] = GraspsByCloseness(
-            milk, Pose3Dimensional(reference_frame=hsrb.root), number_of_grasps=1
+            graspable=milk, standing_position=Pose3Dimensional(reference_frame=hsrb.root), number_of_grasps=1
         )()
         drop_pose = self._compute_drop_pose(trash_can.root, grasp)
         approach_pose = self._compute_standing_pose_before(
@@ -375,8 +375,8 @@ class FloorToTrashCanDemonstration(RobotDemonstration):
             collision geometry onto the floor at `spot`.
         """
         world = body._world
-        body_box = body.collision.as_bounding_box_collection_in_frame(
-            body
+        body_box = body.collision.bounding_box_collection_in_frame(
+            reference_frame=body
         ).bounding_box()
         return HomogeneousTransformationMatrix3Dimensional.from_xyz_rpy(
             x=spot.x,
@@ -397,11 +397,11 @@ class FloorToTrashCanDemonstration(RobotDemonstration):
         world = robot._world
         with world.modify_world():
             world.collision_manager.add_ignore_collision_rule(
-                AllowCollisionBetweenGroups(
+                rule=AllowCollisionBetweenGroups(
                     body_group_a=list(robot.bodies_with_collision),
                     body_group_b=[
                         floor.root
-                        for floor in world.get_semantic_annotations_by_type(Floor)
+                        for floor in world.get_semantic_annotations_by_type(semantic_annotation_type=Floor)
                     ],
                 )
             )
@@ -419,7 +419,7 @@ class FloorToTrashCanDemonstration(RobotDemonstration):
         wrist = arm.end_effector.root.parent_connection.parent
         with world.modify_world():
             world.collision_manager.add_ignore_collision_rule(
-                AllowCollisionBetweenGroups(body_group_a=[wrist], body_group_b=[item])
+                rule=AllowCollisionBetweenGroups(body_group_a=[wrist], body_group_b=[item])
             )
 
     @staticmethod
@@ -498,11 +498,11 @@ class FloorToTrashCanDemonstration(RobotDemonstration):
         """
         world = trash_can._world
         milk = grasp.graspable.root
-        trash_can_box = trash_can.collision.as_bounding_box_collection_in_frame(
-            world.root
+        trash_can_box = trash_can.collision.bounding_box_collection_in_frame(
+            reference_frame=world.root
         ).bounding_box()
-        milk_box = milk.collision.as_bounding_box_collection_in_frame(
-            milk
+        milk_box = milk.collision.bounding_box_collection_in_frame(
+            reference_frame=milk
         ).bounding_box()
         drop_xy = np.array(
             [

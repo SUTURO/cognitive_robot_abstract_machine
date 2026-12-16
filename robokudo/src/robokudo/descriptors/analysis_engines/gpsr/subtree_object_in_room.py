@@ -30,7 +30,7 @@ class Subtree(robokudo.analysis_engine.SubtreeInterface):
         """
         filter_room_descriptor = FilterObjectsByRegion.Descriptor()
 
-        sequence = py_trees.composites.Sequence("subtree_object_in_room", memory=True)
+        sequence = py_trees.composites.Sequence(name="subtree_object_in_room", memory=True)
         sequence.add_children(
             [
                 ObjectDetectionSubtree(

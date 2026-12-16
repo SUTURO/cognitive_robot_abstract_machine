@@ -101,7 +101,7 @@ class SofaDemonstration(RobotDemonstration, ABC):
 
     def is_scene_populated(self, *, world: World) -> bool:
         return all(
-            world.is_kinematic_structure_entity_in_world_by_name(seat.value)
+            world.is_kinematic_structure_entity_in_world_by_name(name=seat.value)
             for seat in SofaSeat
         )
 
@@ -111,14 +111,14 @@ class SofaDemonstration(RobotDemonstration, ABC):
         floors, which its base is always closer to than collision avoidance allows.
         """
         world = super().acquire_world()
-        [robot] = world.get_semantic_annotations_by_type(self.used_robot)
+        [robot] = world.get_semantic_annotations_by_type(semantic_annotation_type=self.used_robot)
         with world.modify_world():
             world.collision_manager.add_ignore_collision_rule(
-                AllowCollisionBetweenGroups(
+                rule=AllowCollisionBetweenGroups(
                     body_group_a=robot.bodies_with_collision,
                     body_group_b=[
                         floor.root
-                        for floor in world.get_semantic_annotations_by_type(Floor)
+                        for floor in world.get_semantic_annotations_by_type(semantic_annotation_type=Floor)
                     ],
                 )
             )
@@ -135,7 +135,7 @@ class SofaDemonstration(RobotDemonstration, ABC):
     def build_context_extensions(self, *, world: World) -> list[ContextExtension]:
         return [
             RobotAccess(
-                robot=world.get_semantic_annotations_by_type(self.used_robot)[0]
+                robot=world.get_semantic_annotations_by_type(semantic_annotation_type=self.used_robot)[0]
             ),
         ]
 
@@ -145,9 +145,9 @@ class SofaDemonstration(RobotDemonstration, ABC):
         :return: Where the robot's base stands after the drive:
             :attr:`scanning_distance` in front of the sofa's front edge, facing it.
         """
-        [sofa] = world.get_semantic_annotations_by_type(Sofa)
+        [sofa] = world.get_semantic_annotations_by_type(semantic_annotation_type=Sofa)
         sofa_front = (
-            sofa.root.collision.as_bounding_box_collection_in_frame(sofa.root)
+            sofa.root.collision.bounding_box_collection_in_frame(reference_frame=sofa.root)
             .bounding_box()
             .min_x
         )
@@ -170,7 +170,7 @@ class SofaDemonstration(RobotDemonstration, ABC):
         :return: The drive to :meth:`scanning_pose` around the furniture.
         """
         return PathPlanningNavigateAction(
-            planar_goal_pose=Pose2Dimensional.from_pose(self.scanning_pose(world=world)),
+            planar_goal_pose=Pose2Dimensional.from_pose(pose=self.scanning_pose(world=world)),
             obstacle_clearance=self.clearance,
         )
 
@@ -262,7 +262,7 @@ class SofaScanningDemonstration(SofaDemonstration, ABC):
         )
         PumasNavigation(
             node=self.ros_node,
-            robot=world.get_semantic_annotations_by_type(self.used_robot)[0],
+            robot=world.get_semantic_annotations_by_type(semantic_annotation_type=self.used_robot)[0],
         ).drive_to(goal=self.scanning_pose(world=world))
         self.execute_statechart(
             world=world,

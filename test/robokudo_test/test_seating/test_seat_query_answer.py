@@ -97,7 +97,7 @@ def answer_query(
     """
     annotator = SeatQueryAnswerAnnotator()
     pipeline = Pipeline()
-    pipeline.add_child(annotator)
+    pipeline.add_child(child=annotator)
     pipeline.setup()
     pipeline.cas.camera_observation = camera_observation
     pipeline.cas.annotations.extend(annotations)

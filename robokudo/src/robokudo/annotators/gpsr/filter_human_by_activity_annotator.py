@@ -129,4 +129,4 @@ class FilterHumanByActivityAnnotator(BaseAnnotator):
                 color,
                 2,
             )
-        self.get_annotator_output_struct().set_image(image)
+        self.get_annotator_output_struct().set_image(img=image)

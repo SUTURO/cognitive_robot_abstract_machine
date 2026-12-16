@@ -111,8 +111,8 @@ class HumanDetectionDemonstration(RobotDemonstration):
 
     floor: BodySpecification = field(
         default_factory=lambda: BodySpecification.box(
-            SceneBody.FLOOR,
-            Scale(8.0, 8.0, 0.02),
+            name=SceneBody.FLOOR,
+            scale=Scale(x=8.0, y=8.0, z=0.02),
             parent_T_self=HomogeneousTransformationMatrix3Dimensional.from_xyz_rpy(z=-0.01),
         )
     )
@@ -138,11 +138,11 @@ class HumanDetectionDemonstration(RobotDemonstration):
         return WorldSpecification(objects=[self.floor])
 
     def robot_specification(self) -> RobotSpecification:
-        return RobotSpecification(self.used_robot)
+        return RobotSpecification(semantic_annotation_type=self.used_robot)
 
     @called_positionally
     def is_scene_populated(self, world: World) -> bool:
-        return world.is_kinematic_structure_entity_in_world_by_name(SceneBody.HUMAN)
+        return world.is_kinematic_structure_entity_in_world_by_name(name=SceneBody.HUMAN)
 
     @called_positionally
     def populate_scene(self, world: World) -> None:
@@ -159,7 +159,7 @@ class HumanDetectionDemonstration(RobotDemonstration):
             ),
         ).create_world()
         world.merge_world(
-            human,
+            other=human,
             root_connection=FixedConnection(
                 parent=world.root,
                 child=human.root,
@@ -170,21 +170,21 @@ class HumanDetectionDemonstration(RobotDemonstration):
         )
         with world.modify_world():
             world.add_semantic_annotation(
-                Human(root=world.get_body_by_name(SceneBody.HUMAN))
+                semantic_annotation=Human(root=world.get_body_by_name(name=SceneBody.HUMAN))
             )
 
     @called_positionally
     def build_context_extensions(self, world: World) -> list[ContextExtension]:
         return [
             RobotAccess(
-                robot=world.get_semantic_annotations_by_type(self.used_robot)[0]
+                robot=world.get_semantic_annotations_by_type(semantic_annotation_type=self.used_robot)[0]
             )
         ]
 
     @called_positionally
     def build_statechart(self, context: StatechartContext) -> Statechart:
         robot = context.require_extension(extension_type=RobotAccess).robot
-        human = context.world.get_body_by_name(SceneBody.HUMAN)
+        human = context.world.get_body_by_name(name=SceneBody.HUMAN)
         steps: list[StatechartNode] = [
             ParkArmsAction(arms=robot.all_arms),
             FaceAtAction(look_target=Pose3Dimensional.from_xyz_rpy(reference_frame=human)),
@@ -197,7 +197,7 @@ class HumanDetectionDemonstration(RobotDemonstration):
                     function=lambda: print(
                         "Formatted Result:\n"
                         + PrettyResultPrinter().pretty_print_result(
-                            Query.Result(res=query_task.answer)
+                            result=Query.Result(res=query_task.answer)
                         )
                     )
                 )

@@ -605,7 +605,7 @@ def test_a_simulated_camera_of_the_hsrb_renders_square_pixels_as_hsr_description
     The resolution and the horizontal angle of each camera are those of its sensor in
     hsr_description; with pixels taller than wide, objects would look stretched.
     """
-    [camera] = hsrb._world.get_semantic_annotations_by_type(camera_type)
+    [camera] = hsrb._world.get_semantic_annotations_by_type(semantic_annotation_type=camera_type)
 
     mujoco_camera = MujocoCamera.mount(camera=camera)
 

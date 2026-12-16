@@ -68,7 +68,7 @@ class MaskPointCloudAnnotator(BaseAnnotator):
             scale_x=color_to_depth_ratio.horizontal,
             scale_y=color_to_depth_ratio.vertical,
         )
-        for hypothesis in cas.filter_annotations_by_type(ObjectHypothesis):
+        for hypothesis in cas.filter_annotations_by_type(type_to_include=ObjectHypothesis):
             if hypothesis.points is not None or hypothesis.roi.mask is None:
                 continue
             hypothesis.points = get_cloud_from_rgb_depth_and_mask(

@@ -85,11 +85,11 @@ def build_map_with_base() -> World:
     world = World()
     with world.modify_world():
         world.add_connection(
-            OmniDrive.create_with_dofs(
+            connection=OmniDrive.create_with_dofs(
                 world=world,
-                parent=Body(name=PrefixedName("map")),
-                child=Body(name=PrefixedName("base_footprint")),
-                name=PrefixedName("base_drive"),
+                parent=Body(name=PrefixedName(name="map")),
+                child=Body(name=PrefixedName(name="base_footprint")),
+                name=PrefixedName(name="base_drive"),
             )
         )
     return world
@@ -99,7 +99,7 @@ def drive_of(world: World) -> OmniDrive:
     """
     :return: The drive of the world :func:`build_map_with_base` built.
     """
-    [drive] = world.get_connections_by_type(OmniDrive)
+    [drive] = world.get_connections_by_type(connection_type=OmniDrive)
     return drive
 
 
@@ -464,7 +464,7 @@ def test_a_navigation_reaches_giskard_unchanged():
     copy = Statechart.from_json(
         data=json.loads(json.dumps(statechart.to_json())),
         context=StatechartContext(world=world),
-        **WorldEntityWithIDKwargsTracker.from_world(world).create_kwargs(),
+        **WorldEntityWithIDKwargsTracker.from_world(world=world).create_kwargs(),
     )
 
     [navigation] = copy.nodes

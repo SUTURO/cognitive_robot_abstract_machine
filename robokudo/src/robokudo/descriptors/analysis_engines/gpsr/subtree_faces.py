@@ -68,7 +68,7 @@ class Subtree(robokudo.analysis_engine.SubtreeInterface):
 
         face_classifier = FaceClassification(descriptor=face_classification_descriptor)
 
-        sequence = py_trees.composites.Sequence("subtree_faces", memory=True)
+        sequence = py_trees.composites.Sequence(name="subtree_faces", memory=True)
         sequence.add_children(
             [
                 FaceDetector(),

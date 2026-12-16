@@ -78,11 +78,11 @@ def furniture_with_one_seat_place(
         root_specification=BodySpecification(
             name=name,
             child_specifications=[
-                RegionSpecification.box(seat_place_name, Scale(0.5, 0.5, 0.5))
+                RegionSpecification.box(name=seat_place_name, scale=Scale(x=0.5, y=0.5, z=0.5))
             ],
         ),
-    ).spawn(world, parent_T_self=camera_T_seat_place)
-    seat_place = world.get_kinematic_structure_entity_by_name(seat_place_name)
+    ).spawn(world=world, parent_T_self=camera_T_seat_place)
+    seat_place = world.get_kinematic_structure_entity_by_name(name=seat_place_name)
     with world.modify_world():
         furniture.add_seat_place(seat_place)
     return seat_place
@@ -93,7 +93,7 @@ def world() -> World:
     """
     An empty world whose origin the camera stands at.
     """
-    return World.create_with_root_body("map")
+    return World.create_with_root_body(root_body_name="map")
 
 
 @pytest.fixture
@@ -121,7 +121,7 @@ def regions_seen_by(
     annotator = WorldSeatRegionAnnotator()
     annotator.world = world
     pipeline = Pipeline()
-    pipeline.add_child(annotator)
+    pipeline.add_child(child=annotator)
     pipeline.setup()
     camera_body = Body(name=PrefixedName(name="camera"))
     pipeline.cas.camera_observation = CameraObservation(
@@ -140,7 +140,7 @@ def regions_seen_by(
     pipeline.cas.color_to_depth_ratio = ColorToDepthRatio()
     pipeline.cas.set(CASViews.COLOR_IMAGE, MarkedRegionImage().color_image())
     annotator.update()
-    return pipeline.cas.filter_annotations_by_type(WorldSeatRegion)
+    return pipeline.cas.filter_annotations_by_type(type_to_include=WorldSeatRegion)
 
 
 # %% seat places as seats

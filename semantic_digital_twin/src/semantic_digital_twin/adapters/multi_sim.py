@@ -1198,7 +1198,7 @@ class MujocoCamera(MultiSimCamera):
             focal_pixel=[pinhole.focal_length_x, pinhole.focal_length_y],
             sensor_size=resolution,
         )
-        camera.root.add_simulator_property(mujoco_camera)
+        camera.root.add_simulator_property(simulator_property=mujoco_camera)
         return mujoco_camera
 
     @staticmethod

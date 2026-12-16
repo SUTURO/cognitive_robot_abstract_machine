@@ -505,7 +505,7 @@ def test_entry_is_attached_to_its_hypothesis(
 
     remembering.update()
 
-    [entry] = CAS.filter_by_type(BeliefEntry, cup.annotations)
+    [entry] = CAS.filter_by_type(type_to_include=BeliefEntry, input_list=cup.annotations)
     assert entry is belief_state.find_by_id(1)
 
 
@@ -733,7 +733,7 @@ def test_nearer_of_two_known_entries_takes_the_observation(
 
     remembering.update()
 
-    [entry] = CAS.filter_by_type(BeliefEntry, cup.annotations)
+    [entry] = CAS.filter_by_type(type_to_include=BeliefEntry, input_list=cup.annotations)
     assert entry.id == 2
     assert coordinates_of(belief_state.find_by_id(1).position) == [0.0, 0.0, 2.0]
 
@@ -941,7 +941,7 @@ def test_ids_of_forgotten_entries_are_not_given_out_again(
 
     remembering.update()
 
-    [entry] = CAS.filter_by_type(BeliefEntry, human_hypothesis.annotations)
+    [entry] = CAS.filter_by_type(type_to_include=BeliefEntry, input_list=human_hypothesis.annotations)
     assert entry.id == 2
 
 

@@ -350,12 +350,12 @@ def test_world_perception_uses_the_camera_in_the_query(
     Visibility is checked through the camera selected for the query.
     """
     world = hsr_world_copy
-    [robot] = world.get_semantic_annotations_by_type(HSRB)
-    [camera] = world.get_semantic_annotations_by_type(HSRBHeadRGBDCamera)
+    [robot] = world.get_semantic_annotations_by_type(semantic_annotation_type=HSRB)
+    [camera] = world.get_semantic_annotations_by_type(semantic_annotation_type=HSRBHeadRGBDCamera)
     milk = Milk.get_annotation_specification(
         name="milk",
-        root_specification=BodySpecification.box("milk", Scale(0.1, 0.1, 0.1)),
-    ).spawn(world)
+        root_specification=BodySpecification.box(name="milk", scale=Scale(x=0.1, y=0.1, z=0.1)),
+    ).spawn(world=world)
     region = VolumetricBoundingBox(
         origin=HomogeneousTransformationMatrix3Dimensional(reference_frame=world.root),
         min_x=-1,
@@ -367,7 +367,7 @@ def test_world_perception_uses_the_camera_in_the_query(
     )
     visibility = Mock(return_value=Mock(return_value=True))
     monkeypatch.setattr(perception_module, "VisibleTo", visibility)
-    query = PerceptionQuery(Milk, region, robot, world, camera=camera)
+    query = PerceptionQuery(semantic_annotation=Milk, region=region, robot=robot, world=world, camera=camera)
 
     assert query.from_world() == [milk.root]
     assert visibility.call_args.kwargs["camera"] is camera
@@ -380,8 +380,8 @@ def test_a_query_restores_its_camera_in_the_receiving_world(
     A serialized query resolves the camera against the receiving world.
     """
     world = hsr_world_copy
-    [robot] = world.get_semantic_annotations_by_type(HSRB)
-    [camera] = world.get_semantic_annotations_by_type(HSRBHeadRGBDCamera)
+    [robot] = world.get_semantic_annotations_by_type(semantic_annotation_type=HSRB)
+    [camera] = world.get_semantic_annotations_by_type(semantic_annotation_type=HSRBHeadRGBDCamera)
     region = VolumetricBoundingBox(
         origin=HomogeneousTransformationMatrix3Dimensional(reference_frame=world.root),
         min_x=-1,
@@ -392,11 +392,11 @@ def test_a_query_restores_its_camera_in_the_receiving_world(
         max_z=1,
     )
     receiving_world = deepcopy(world)
-    query = PerceptionQuery(Milk, region, robot, world, camera=camera)
+    query = PerceptionQuery(semantic_annotation=Milk, region=region, robot=robot, world=world, camera=camera)
 
     restored = from_json(to_json(query), **receiving_world_kwargs(receiving_world))
 
-    assert restored.camera is receiving_world.get_world_entity_with_id_by_id(camera.id)
+    assert restored.camera is receiving_world.get_world_entity_with_id_by_id(entity_id=camera.id)
 
 
 # %% rooms
@@ -426,8 +426,8 @@ def add_square_room(
                 x=center_x, y=center_y
             ),
         )
-        room = Room(floor=floor, name=PrefixedName("room"))
-        world.add_semantic_annotation(room)
+        room = Room(floor=floor, name=PrefixedName(name="room"))
+        world.add_semantic_annotation(semantic_annotation=room)
     return room
 
 
@@ -441,11 +441,11 @@ def test_a_query_restores_its_room_in_the_receiving_world(
     world, view, extensions = pr2_apartment_context
     room = add_square_room(world, center_x=0, center_y=0)
     receiving_world = deepcopy(world)
-    query = PerceptionQuery(Milk, whole_scene_region, view, world, room=room)
+    query = PerceptionQuery(semantic_annotation=Milk, region=whole_scene_region, robot=view, world=world, room=room)
 
     restored = from_json(to_json(query), **receiving_world_kwargs(receiving_world))
 
-    assert restored.room is receiving_world.get_world_entity_with_id_by_id(room.id)
+    assert restored.room is receiving_world.get_world_entity_with_id_by_id(entity_id=room.id)
 
 
 def test_world_perception_reports_the_pose_the_world_holds(
@@ -860,9 +860,9 @@ def test_robokudo_detection_outside_the_queried_room_is_not_an_answer(
     """
     world, view, extensions = pr2_apartment_context
     room = add_square_room(world, center_x=-5, center_y=-5)
-    query = PerceptionQuery(Milk, whole_scene_region, view, world, room=room)
+    query = PerceptionQuery(semantic_annotation=Milk, region=whole_scene_region, robot=view, world=world, room=room)
 
-    assert RoboKudoPerception(ros_node=rclpy_node).detect(query) is None
+    assert RoboKudoPerception(ros_node=rclpy_node).detect(query=query) is None
 
 
 def test_robokudo_detection_in_the_queried_room_is_an_answer(
@@ -875,9 +875,9 @@ def test_robokudo_detection_in_the_queried_room_is_an_answer(
     world, view, extensions = pr2_apartment_context
     perceived_x, perceived_y, _ = PERCEIVED_MILK_POSITION
     room = add_square_room(world, center_x=perceived_x, center_y=perceived_y)
-    query = PerceptionQuery(Milk, whole_scene_region, view, world, room=room)
+    query = PerceptionQuery(semantic_annotation=Milk, region=whole_scene_region, robot=view, world=world, room=room)
 
-    detection = RoboKudoPerception(ros_node=rclpy_node).detect(query)
+    detection = RoboKudoPerception(ros_node=rclpy_node).detect(query=query)
 
     np.testing.assert_allclose(
         detection.pose.position.to_np().flatten()[:3],
@@ -1464,7 +1464,7 @@ def test_perception_task_requests_one_frame_before_asking(
     A detection asks about a frame of the camera taken for it, not an older one.
     """
     world, view, extensions = pr2_apartment_context
-    query = PerceptionQuery(Milk, whole_scene_region, view, world)
+    query = PerceptionQuery(semantic_annotation=Milk, region=whole_scene_region, robot=view, world=world)
     task = PerceptionTask(query=query, answered_by=PerceptionSource.ROBOKUDO)
     chart = build_perception_task(task, world, rclpy_node)
     observed_queries = []
@@ -1611,12 +1611,12 @@ def reported_region(pr2_apartment_context) -> Region:
     """
     world, _, _ = pr2_apartment_context
     return RegionSpecification.box(
-        "reported_region",
-        Scale(0.5, 0.5, 0.5),
+        name="reported_region",
+        scale=Scale(x=0.5, y=0.5, z=0.5),
         parent_T_self=HomogeneousTransformationMatrix3Dimensional.from_xyz_rpy(
             *PERCEIVED_MILK_POSITION
         ),
-    ).spawn(world)
+    ).spawn(world=world)
 
 
 def seat_report(occupied: bool, seat_place: Region | None = None) -> ReportedObject:
@@ -1670,8 +1670,8 @@ def test_a_seat_place_seen_free_loses_the_person_it_held(
     """
     world, view, extensions = pr2_apartment_context
     Human.get_annotation_specification(
-        "earlier_occupant", BodySpecification("earlier_occupant")
-    ).spawn(world, parent=reported_region)
+        name="earlier_occupant", root_specification=BodySpecification(name="earlier_occupant")
+    ).spawn(world=world, parent=reported_region)
     query_server_reporting([seat_report(occupied=False, seat_place=reported_region)])
 
     run_seat_task(world, view, rclpy_node)
@@ -1688,8 +1688,8 @@ def test_a_person_on_a_seat_place_seen_occupied_stays(
     """
     world, view, extensions = pr2_apartment_context
     sitter = Human.get_annotation_specification(
-        "sitter", BodySpecification("sitter")
-    ).spawn(world, parent=reported_region)
+        name="sitter", root_specification=BodySpecification(name="sitter")
+    ).spawn(world=world, parent=reported_region)
     query_server_reporting([seat_report(occupied=True, seat_place=reported_region)])
 
     run_seat_task(world, view, rclpy_node)
@@ -1702,13 +1702,13 @@ def test_people_off_the_reported_seats_are_left_alone(
 ):
     world, view, extensions = pr2_apartment_context
     elsewhere = Human.get_annotation_specification(
-        "elsewhere", BodySpecification("elsewhere")
-    ).spawn(world)
+        name="elsewhere", root_specification=BodySpecification(name="elsewhere")
+    ).spawn(world=world)
     query_server_reporting([seat_report(occupied=False, seat_place=reported_region)])
 
     run_seat_task(world, view, rclpy_node)
 
-    assert world.get_semantic_annotations_by_type(Human) == [elsewhere]
+    assert world.get_semantic_annotations_by_type(semantic_annotation_type=Human) == [elsewhere]
 
 
 def test_a_detected_chair_is_added_with_a_seat_place_where_it_was_seen(
@@ -1719,7 +1719,7 @@ def test_a_detected_chair_is_added_with_a_seat_place_where_it_was_seen(
 
     run_seat_task(world, view, rclpy_node)
 
-    [chair] = world.get_semantic_annotations_by_type(Chair)
+    [chair] = world.get_semantic_annotations_by_type(semantic_annotation_type=Chair)
     [seat_place] = chair.seat_places
     np.testing.assert_allclose(
         seat_place.global_pose.position.to_np().flatten()[:3],
@@ -1740,11 +1740,11 @@ def test_a_detected_chair_reaches_a_copy_of_the_world_with_its_seat_place(
 
     run_seat_task(world, view, rclpy_node)
 
-    [chair] = world.get_semantic_annotations_by_type(Chair)
+    [chair] = world.get_semantic_annotations_by_type(semantic_annotation_type=Chair)
     copy = replayed(world)
     assert [
         seat_place.name
-        for seat_place in copy.get_semantic_annotation_by_id(chair.id).seat_places
+        for seat_place in copy.get_semantic_annotation_by_id(entity_id=chair.id).seat_places
     ] == [seat_place.name for seat_place in chair.seat_places]
 
 
@@ -1756,7 +1756,7 @@ def test_a_person_seen_on_a_detected_chair_is_seated_on_it(
 
     run_seat_task(world, view, rclpy_node)
 
-    [chair] = world.get_semantic_annotations_by_type(Chair)
+    [chair] = world.get_semantic_annotations_by_type(semantic_annotation_type=Chair)
     [seat_place] = chair.seat_places
     assert len(Human.get_instances_in_region(seat_place)) == 1
 
@@ -1774,7 +1774,7 @@ def test_a_chair_seen_again_is_not_added_twice(
     run_seat_task(world, view, rclpy_node)
     run_seat_task(world, view, rclpy_node)
 
-    assert len(world.get_semantic_annotations_by_type(Chair)) == 1
+    assert len(world.get_semantic_annotations_by_type(semantic_annotation_type=Chair)) == 1
 
 
 def test_the_seat_query_asks_for_seats(
@@ -1797,7 +1797,7 @@ def test_seat_task_survives_a_json_round_trip(pr2_apartment_context):
 
     assert type(restored) is SeatPerceptionTask
     assert restored.answered_by == PerceptionSource.ROBOKUDO
-    assert restored.robot is receiving_world.get_world_entity_with_id_by_id(view.id)
+    assert restored.robot is receiving_world.get_world_entity_with_id_by_id(entity_id=view.id)
 
 
 def test_detect_seats_action_asks_robokudo_on_the_real_robot(

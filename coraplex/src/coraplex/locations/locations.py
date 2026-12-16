@@ -272,7 +272,7 @@ class CloseVisibilityLocation(VisibilityLocation):
         """
         return super().costmap() & RingCostmap.from_arm_reach_distance(
             arm=self.arm,
-            origin=self._in_world(self.target_pose),
+            origin=self._in_world(pose=self.target_pose),
             reach_fraction=self.reach_fraction,
             resolution=self.map_resolution,
             cells=self.map_cells,
@@ -315,17 +315,17 @@ class ClearViewLocation(RobotLocationFilter):
         world = self.context.world
         with world.reset_state_context():
             if self.joint_state is not None:
-                self.joint_state.apply_to(world)
+                self.joint_state.apply_to(world=world)
             base_T_camera = world.compute_forward_kinematics_np(
-                self.robot.root, self.camera.root
+                root=self.robot.root, tip=self.camera.root
             )
         robot_bodies = set(
-            world.get_kinematic_structure_entities_of_branch(self.robot.root)
+            world.get_kinematic_structure_entities_of_branch(root=self.robot.root)
         )
         targets = np.array(
-            [world.transform(target, world.root).to_np()[:3] for target in self.targets]
+            [world.transform(spatial_object=target, target_frame=world.root).to_np()[:3] for target in self.targets]
         )
-        ray_tracer = RayTracer(world)
+        ray_tracer = RayTracer(world=world)
 
         def has_a_clear_view(candidate: Pose2Dimensional) -> bool:
             """
@@ -333,10 +333,12 @@ class ClearViewLocation(RobotLocationFilter):
             :return: Whether nothing hides a target from the camera at that pose.
             """
             camera_position = (
-                world.transform(candidate.pose, world.root).to_np() @ base_T_camera
+                world.transform(spatial_object=candidate.pose, target_frame=world.root).to_np() @ base_T_camera
             )[:3, 3]
             hits = ray_tracer.ray_test(
-                np.tile(camera_position, (len(targets), 1)), targets, multiple_hits=True
+                origin_points=np.tile(camera_position, (len(targets), 1)),
+                target_points=targets,
+                multiple_hits=True,
             )
             hit_distances = np.linalg.norm(hits.hit_points - camera_position, axis=1)
             target_distances = np.linalg.norm(targets - camera_position, axis=1)
@@ -344,7 +346,7 @@ class ClearViewLocation(RobotLocationFilter):
                 body not in robot_bodies
                 and distance < target_distances[ray_index]
                 and not self.viewed_region.contains(
-                    Point3Dimensional(*point, reference_frame=world.root)
+                    point=Point3Dimensional(*point, reference_frame=world.root)
                 )
                 for point, distance, ray_index, body in zip(
                     hits.hit_points, hit_distances, hits.ray_indices, hits.bodies

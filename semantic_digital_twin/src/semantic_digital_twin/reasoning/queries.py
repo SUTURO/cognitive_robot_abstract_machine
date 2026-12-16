@@ -248,7 +248,7 @@ def find_objects_in_room(
     :param world: The world holding the room and the annotations.
     :return: The annotations of the given type inside the room.
     """
-    [room] = world.get_semantic_annotations_by_type(room_type)
+    [room] = world.get_semantic_annotations_by_type(semantic_annotation_type=room_type)
     annotation = variable(object_type, world.semantic_annotations)
     query = entity(annotation).where(
         OverFloorPlan(pose=annotation.root.global_pose, floor=room.floor.root)
@@ -292,7 +292,7 @@ def closest_object_in_a_room(
         body.
     """
     world = main_body._world
-    objects = variable_from(world.get_semantic_annotations_by_type(object_type))
+    objects = variable_from(world.get_semantic_annotations_by_type(semantic_annotation_type=object_type))
 
     query = entity(objects)
     if room_type is not None:

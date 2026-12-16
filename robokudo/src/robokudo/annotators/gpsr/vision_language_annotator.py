@@ -137,7 +137,7 @@ class VisionLanguageAnnotator(ThreadedAnnotator):
         :return: :attr:`Status.FAILURE` without persons, otherwise
             :attr:`Status.SUCCESS`.
         """
-        human_hypotheses = self.get_cas().filter_annotations_by_type(HumanHypothesis)
+        human_hypotheses = self.get_cas().filter_annotations_by_type(type_to_include=HumanHypothesis)
         if not human_hypotheses:
             self.feedback_message = "No humans found"
             return Status.FAILURE

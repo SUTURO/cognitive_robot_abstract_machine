@@ -218,16 +218,16 @@ class FaceDetector(robokudo.annotators.core.ThreadedAnnotator):
             human_hypotheses,
             lambda human_hypothesis: f"Face-{human_hypothesis.id}",
         )
-        self.get_annotator_output_struct().set_image(visualization_image)
+        self.get_annotator_output_struct().set_image(img=visualization_image)
 
         if self.descriptor.parameters.with_point_generation:
             if len(visualization_clouds) > 0:
                 visualization_cloud = robokudo.utils.o3d_helper.concatenate_clouds(
                     visualization_clouds
                 )
-                self.get_annotator_output_struct().set_geometries(visualization_cloud)
+                self.get_annotator_output_struct().set_geometries(geometries=visualization_cloud)
             else:
-                self.get_annotator_output_struct().set_geometries([])
+                self.get_annotator_output_struct().set_geometries(geometries=[])
 
         end_timer = default_timer()
         self.feedback_message = f"Processing took {(end_timer - start_timer):.4f}s"
