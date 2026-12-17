@@ -7,6 +7,7 @@ back through RoboKudo's own camera interface, and
 
 from __future__ import annotations
 
+from copy import deepcopy
 from dataclasses import dataclass
 
 import cv2
@@ -31,7 +32,13 @@ from semantic_digital_twin.adapters.multi_sim import MujocoCamera
 from semantic_digital_twin.datastructures.camera_model import PinholeCameraModel
 from semantic_digital_twin.datastructures.camera_resolution import CameraResolution
 from semantic_digital_twin.datastructures.prefixed_name import PrefixedName
+from semantic_digital_twin.predefined_maps.kitchen_environment import (
+    KitchenEnvironment,
+)
+from semantic_digital_twin.robots.hsrb import HSRB
 from semantic_digital_twin.robots.robot_parts import Camera
+from semantic_digital_twin.specifications.robots import RobotSpecification
+from semantic_digital_twin.specifications.worlds import WorldSpecification
 from semantic_digital_twin.spatial_computations.raytracer import RayTracer
 
 from ..pytest_environment import runs_in_continuous_integration
@@ -327,6 +334,40 @@ def test_mounting_attaches_a_mujoco_camera_to_the_camera_of_the_type(
     assert isinstance(mujoco_camera, MujocoCamera)
 
 
+def test_mounting_adds_the_frame_the_answers_are_given_in_at_the_root() -> None:
+    """
+    The analysis engine places what it sees in the frame of the real robot's map, which
+    the kitchen environment lacks.
+    """
+    world = WorldSpecification(
+        world_source=KitchenEnvironment(),
+        robots=[RobotSpecification(semantic_annotation_type=HSRB)],
+    ).create_world()
+    simulated_perception = RoboKudoSimulatedPerception()
+
+    simulated_perception.mount_cameras(world=world)
+
+    answer_frame = world.get_kinematic_structure_entity_by_name(
+        simulated_perception.camera_frames.tf_to
+    )
+    assert answer_frame.parent_kinematic_structure_entity is world.root
+    numpy.testing.assert_allclose(answer_frame.global_pose.to_np(), numpy.eye(4))
+
+
+def test_mounting_keeps_a_frame_the_world_already_has(
+    world_with_a_camera: World,
+) -> None:
+    """
+    The world of the camera facing the cube has the frame as its root.
+    """
+    simulated_perception = RoboKudoSimulatedPerception(camera_type=Camera)
+    bodies_before = list(world_with_a_camera.kinematic_structure_entities)
+
+    simulated_perception.mount_cameras(world=world_with_a_camera)
+
+    assert list(world_with_a_camera.kinematic_structure_entities) == bodies_before
+
+
 def test_a_world_without_a_camera_of_the_type_cannot_be_perceived(
     world_with_a_camera: World,
 ) -> None:
@@ -409,6 +450,24 @@ def test_capturing_a_frame_publishes_what_the_camera_sees(
     started_simulated_perception.capture_frame()
 
     assert publishing_publishers == [started_simulated_perception.camera_publisher]
+
+
+def test_a_started_perception_lets_its_world_be_copied_and_still_captures(
+    started_simulated_perception: RoboKudoSimulatedPerception,
+    world_with_a_camera: World,
+) -> None:
+    """
+    Plans try their candidates in copies of the world; the running simulation renders
+    the camera by its name, so it no longer needs the camera on its body.
+    """
+    copied = deepcopy(world_with_a_camera)
+
+    assert len(copied.kinematic_structure_entities) == len(
+        world_with_a_camera.kinematic_structure_entities
+    )
+    camera_publisher = started_simulated_perception.camera_publisher
+    messages = camera_publisher.capture()
+    assert messages.camera_info.width == camera_publisher.camera.resolution.width
 
 
 def test_stopping_a_started_perception_stops_its_analysis_engine(

@@ -71,12 +71,12 @@ class HasArmParameter(ParameterMixin):
 @dataclass(kw_only=True, eq=False)
 class HasCameraParameter(ParameterMixin):
     """
-    Mixin for actions that point a camera.
+    Mixin for actions that use a camera.
     """
 
     camera: Camera | None = None
     """
-    The camera the action points; ``None`` stands for the robot's default camera, see
+    The camera the action uses; ``None`` stands for the robot's default camera, see
     :meth:`pointed_camera`.
     """
 

@@ -10,7 +10,7 @@ from typing_extensions import Self
 
 from krrood.entity_query_language.factories import a, variable_from, variable
 from coraplex.datastructures.enums import ReachFraction
-from coraplex.locations.locations import ReachabilityLocation
+from coraplex.locations.locations import NavigableLocation, ReachabilityLocation
 from cramph.context import StatechartContext
 from cramph.node import StatechartNode
 from coraplex.robot_plans.actions.base import SequentialAction
@@ -34,7 +34,10 @@ from krrood.entity_query_language.query.match import Match
 from semantic_digital_twin.robots.robot_parts import Arm
 from semantic_digital_twin.grasping.grasp_candidates import GraspCandidate
 from semantic_digital_twin.semantic_annotations.mixins import IsGraspable
-from semantic_digital_twin.semantic_annotations.semantic_annotations import Handle
+from semantic_digital_twin.semantic_annotations.semantic_annotations import (
+    Floor,
+    Handle,
+)
 from krrood_spatial_math.spatial_types import Pose, Pose2D
 
 # %% actions running other actions as their steps
@@ -261,6 +264,8 @@ class MoveAndPickUpAction(SequentialAction):
         arm: Arm,
         context: StatechartContext,
         number_of_grasps: int = GraspsByCloseness.number_of_grasps,
+        *,
+        free_floor_clearance: float | None = None,
     ) -> Match:
         """
         A pick-up of `graspable`, standing wherever it can be reached from and taking it
@@ -272,13 +277,25 @@ class MoveAndPickUpAction(SequentialAction):
             them.
         :param number_of_grasps: How many of the object's grasps closest to a standing
             pose are tried from there.
+        :param free_floor_clearance: If given, the robot stands only on the free floor,
+            this much further than its radius from obstacles, in meters.
         :return: The pick-up, with the standing pose and the grasp left open.
         """
         object_pose = Pose(reference_frame=graspable.root)
+        reachable = ReachabilityLocation(
+            target_pose=object_pose, arm=arm, context=context
+        )
         standing_position = variable(
             Pose2D,
-            domain=ReachabilityLocation(
-                target_pose=object_pose, arm=arm, context=context
+            domain=(
+                reachable
+                if free_floor_clearance is None
+                else NavigableLocation(
+                    location=reachable,
+                    context=context,
+                    floors=context.world.get_semantic_annotations_by_type(Floor),
+                    obstacle_clearance=free_floor_clearance,
+                )
             ),
         )
         return a(cls)(

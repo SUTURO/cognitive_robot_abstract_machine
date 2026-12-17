@@ -7,13 +7,16 @@ from __future__ import annotations
 from dataclasses import dataclass
 from datetime import timedelta
 
-from typing_extensions import Any
+from typing_extensions import Any, Self
 
 from semantic_digital_twin.collision_checking.collision_matrix import CollisionRule
 from semantic_digital_twin.collision_checking.collision_rules import (
     AllowCollisionForEndEffector,
 )
-from semantic_digital_twin.robots.robot_parts import Arm
+from semantic_digital_twin.robots.robot_parts import AbstractRobot, Arm
+from semantic_digital_twin.world_description.world_entity import (
+    KinematicStructureEntity,
+)
 from krrood_spatial_math.spatial_types import Pose
 
 from coraplex.datastructures.trajectory import PoseTrajectory
@@ -59,6 +62,31 @@ class MoveTorsoAction(SequentialAction, HasTorsoStateParameter):
     """
     Move the torso of the robot up and down.
     """
+
+    @classmethod
+    def from_body_height(
+        cls, *, robot: AbstractRobot, body: KinematicStructureEntity, height: float
+    ) -> Self:
+        """
+        :param robot: The robot whose torso moves.
+        :param body: A body carried by the torso, such as a camera.
+        :param height: How high above the origin of the world the body is to be, in
+            meters.
+        :return: A move to the lowest torso state that reaches the height, or the highest
+            state if none reaches it.
+        """
+        world = robot._world
+        body_height = {}
+        with world.reset_state_context():
+            for joint_state in robot.get_torso().joint_states:
+                joint_state.apply_to(world)
+                body_height[joint_state.state_type] = float(body.global_pose.z)
+        high_enough = [
+            state for state, lifted in body_height.items() if lifted >= height
+        ]
+        if not high_enough:
+            return cls(torso_state=max(body_height, key=body_height.get))
+        return cls(torso_state=min(high_enough, key=body_height.get))
 
     def create_steps(self) -> list[StatechartNode]:
         joint_state = self.robot.get_torso().get_joint_state_by_type(self.torso_state)

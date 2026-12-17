@@ -14,6 +14,7 @@ import json
 import threading
 from copy import deepcopy
 from dataclasses import dataclass, field
+from unittest.mock import Mock
 
 import numpy as np
 import pytest
@@ -66,11 +67,15 @@ from krrood.adapters.json_serializer import from_json, to_json
 from semantic_digital_twin.adapters.world_entity_kwargs_tracker import (
     WorldEntityWithIDKwargsTracker,
 )
+from semantic_digital_twin.datastructures.prefixed_name import PrefixedName
+from semantic_digital_twin.robots.hsrb import HSRB, HSRBHeadRGBDCamera
 from semantic_digital_twin.semantic_annotations.semantic_annotations import (
     Bowl,
     Chair,
+    Floor,
     Human,
     Milk,
+    Room,
 )
 from krrood_spatial_math.spatial_types import HomogeneousTransformationMatrix, Point3
 from krrood_spatial_math.spatial_types import Pose
@@ -79,7 +84,10 @@ from semantic_digital_twin.specifications.kinematic_structure_entities import (
     RegionSpecification,
 )
 from semantic_digital_twin.world import World
-from semantic_digital_twin.world_description.geometry import Scale
+from semantic_digital_twin.world_description.geometry import (
+    Scale,
+    VolumetricBoundingBox,
+)
 from semantic_digital_twin.world_description.kinematic_chain import KinematicChain
 from semantic_digital_twin.world_description.world_entity import Region
 from .conftest import motion_nodes_in_physics_of, motion_nodes_of
@@ -307,6 +315,111 @@ def test_trusting_orientation_is_the_default():
 
 
 # %% reading detections out of the world
+
+
+def test_world_perception_uses_the_camera_in_the_query(
+    hsr_world_copy: World, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """
+    Visibility is checked through the camera selected for the query.
+    """
+    world = hsr_world_copy
+    [robot] = world.get_semantic_annotations_by_type(HSRB)
+    [camera] = world.get_semantic_annotations_by_type(HSRBHeadRGBDCamera)
+    milk = Milk.get_annotation_specification(
+        name="milk",
+        root_specification=BodySpecification.box("milk", Scale(0.1, 0.1, 0.1)),
+    ).spawn(world)
+    region = VolumetricBoundingBox(
+        origin=HomogeneousTransformationMatrix(reference_frame=world.root),
+        min_x=-1,
+        min_y=-1,
+        min_z=-1,
+        max_x=1,
+        max_y=1,
+        max_z=1,
+    )
+    visibility = Mock(return_value=Mock(return_value=True))
+    monkeypatch.setattr(perception_module, "VisibleTo", visibility)
+    query = PerceptionQuery(Milk, region, robot, world, camera=camera)
+
+    assert query.from_world() == [milk.root]
+    assert visibility.call_args.kwargs["camera"] is camera
+
+
+def test_a_query_restores_its_camera_in_the_receiving_world(
+    hsr_world_copy: World,
+) -> None:
+    """
+    A serialized query resolves the camera against the receiving world.
+    """
+    world = hsr_world_copy
+    [robot] = world.get_semantic_annotations_by_type(HSRB)
+    [camera] = world.get_semantic_annotations_by_type(HSRBHeadRGBDCamera)
+    region = VolumetricBoundingBox(
+        origin=HomogeneousTransformationMatrix(reference_frame=world.root),
+        min_x=-1,
+        min_y=-1,
+        min_z=-1,
+        max_x=1,
+        max_y=1,
+        max_z=1,
+    )
+    receiving_world = deepcopy(world)
+    query = PerceptionQuery(Milk, region, robot, world, camera=camera)
+
+    restored = from_json(to_json(query), **receiving_world_kwargs(receiving_world))
+
+    assert restored.camera is receiving_world.get_world_entity_with_id_by_id(camera.id)
+
+
+# %% rooms
+
+
+def add_square_room(
+    world: World, *, center_x: float, center_y: float, half_width: float = 1.0
+) -> Room:
+    """
+    Add a room whose square floor is centred on a point of the floor plan.
+
+    :param world: The world to add the room to.
+    :param center_x: The x coordinate of the middle of the floor.
+    :param center_y: The y coordinate of the middle of the floor.
+    :param half_width: Half the width of the floor, in meters.
+    :return: The room.
+    """
+    with world.modify_world():
+        floor = Floor.create_with_new_body_from_polytope_in_world(
+            name="room_floor",
+            world=world,
+            floor_polytope=[
+                Point3(x_side * half_width, y_side * half_width, 0)
+                for x_side, y_side in ((-1, -1), (1, -1), (1, 1), (-1, 1))
+            ],
+            world_root_T_self=HomogeneousTransformationMatrix.from_xyz_rpy(
+                x=center_x, y=center_y
+            ),
+        )
+        room = Room(floor=floor, name=PrefixedName("room"))
+        world.add_semantic_annotation(room)
+    return room
+
+
+def test_a_query_restores_its_room_in_the_receiving_world(
+    pr2_apartment_context, whole_scene_region
+) -> None:
+    """
+    A serialized query resolves the room its objects have to be in against the receiving
+    world.
+    """
+    world, view, extensions = pr2_apartment_context
+    room = add_square_room(world, center_x=0, center_y=0)
+    receiving_world = deepcopy(world)
+    query = PerceptionQuery(Milk, whole_scene_region, view, world, room=room)
+
+    restored = from_json(to_json(query), **receiving_world_kwargs(receiving_world))
+
+    assert restored.room is receiving_world.get_world_entity_with_id_by_id(room.id)
 
 
 def test_world_perception_reports_the_pose_the_world_holds(
@@ -668,6 +781,41 @@ def test_robokudo_detection_moves_the_body_in_the_world(
 
     np.testing.assert_allclose(
         world.get_body_by_name("milk.stl").global_pose.position.to_np().flatten()[:3],
+        PERCEIVED_MILK_POSITION,
+        atol=1e-9,
+    )
+
+
+def test_robokudo_detection_outside_the_queried_room_is_not_an_answer(
+    pr2_apartment_context, whole_scene_region, rclpy_node, robokudo_query_server
+):
+    """
+    Asked for an object in a room, the milk the pipeline sees in another room is no
+    answer, so it is not moved there.
+    """
+    world, view, extensions = pr2_apartment_context
+    room = add_square_room(world, center_x=-5, center_y=-5)
+    query = PerceptionQuery(Milk, whole_scene_region, view, world, room=room)
+
+    assert RoboKudoPerception(ros_node=rclpy_node).detect(query) is None
+
+
+def test_robokudo_detection_in_the_queried_room_is_an_answer(
+    pr2_apartment_context, whole_scene_region, rclpy_node, robokudo_query_server
+):
+    """
+    Asked for an object in a room, the milk the pipeline sees in that room is the
+    answer.
+    """
+    world, view, extensions = pr2_apartment_context
+    perceived_x, perceived_y, _ = PERCEIVED_MILK_POSITION
+    room = add_square_room(world, center_x=perceived_x, center_y=perceived_y)
+    query = PerceptionQuery(Milk, whole_scene_region, view, world, room=room)
+
+    detection = RoboKudoPerception(ros_node=rclpy_node).detect(query)
+
+    np.testing.assert_allclose(
+        detection.pose.position.to_np().flatten()[:3],
         PERCEIVED_MILK_POSITION,
         atol=1e-9,
     )
@@ -1193,6 +1341,34 @@ def test_query_requests_one_frame_before_sending(
     """
     world, view, extensions = pr2_apartment_context
     task = RoboKudoQueryTask(query=query_for_a_waving_human)
+    chart = build_perception_task(task, world, rclpy_node)
+    observed_queries = []
+
+    def capture_frame() -> None:
+        """
+        Record how many queries arrived before the frame was requested.
+        """
+        observed_queries.append(len(robokudo_query_server.received_designators))
+
+    chart.context.add_extension(
+        extension=CameraFrameCapture(capture_frame=capture_frame)
+    )
+    run_perception_task(task)
+    task.on_tick()
+
+    assert observed_queries == [0]
+    assert len(robokudo_query_server.received_designators) == 1
+
+
+def test_perception_task_requests_one_frame_before_asking(
+    pr2_apartment_context, whole_scene_region, rclpy_node, robokudo_query_server
+) -> None:
+    """
+    A detection asks about a frame of the camera taken for it, not an older one.
+    """
+    world, view, extensions = pr2_apartment_context
+    query = PerceptionQuery(Milk, whole_scene_region, view, world)
+    task = PerceptionTask(query=query, answered_by=PerceptionSource.ROBOKUDO)
     chart = build_perception_task(task, world, rclpy_node)
     observed_queries = []
 

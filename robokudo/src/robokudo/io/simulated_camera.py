@@ -29,6 +29,9 @@ from semantic_digital_twin.adapters.multi_sim import MujocoCamera, SimulatedPerc
 from semantic_digital_twin.datastructures.camera_model import PinholeCameraModel
 from semantic_digital_twin.robots.hsrb import HSRBHeadRGBDCamera
 from semantic_digital_twin.spatial_computations.raytracer import RayTracer
+from semantic_digital_twin.specifications.kinematic_structure_entities import (
+    BodySpecification,
+)
 
 if TYPE_CHECKING:
     from rclpy.node import Node
@@ -238,6 +241,7 @@ class RoboKudoSimulatedPerception(SimulatedPerception):
     An analysis engine perceiving through a camera of the simulated robot, which is
     published the way the camera driver of the real robot publishes it. Left at its
     defaults, it publishes the head camera of the HSR like the real HSR and detects humans.
+    The world it perceives gets the frame its answers are given in, at the root.
     """
 
     camera_type: type[Camera[FieldOfViewCameraModel]] = HSRBHeadRGBDCamera
@@ -272,10 +276,22 @@ class RoboKudoSimulatedPerception(SimulatedPerception):
 
     def mount_cameras(self, *, world: World) -> None:
         MujocoCamera.mount(camera=self._find_camera(world=world))
+        answer_frame = self.camera_frames.tf_to
+        if not world.is_kinematic_structure_entity_in_world_by_name(answer_frame):
+            BodySpecification(answer_frame).spawn(world)
 
     def start_perceiving(self, *, simulation: MujocoSim, ros_node: Node) -> None:
+        camera = self._find_camera(world=simulation.world)
+        # The running simulation renders the camera by its name, while the MuJoCo camera
+        # on its body would keep the world from being copied.
+        for mujoco_camera in [
+            simulator_property
+            for simulator_property in camera.root.simulator_additional_properties
+            if isinstance(simulator_property, MujocoCamera)
+        ]:
+            camera.root.simulator_additional_properties.remove(mujoco_camera)
         self.camera_publisher = SimulatedCameraPublisher(
-            camera=self._find_camera(world=simulation.world),
+            camera=camera,
             simulation=simulation,
             node=ros_node,
             topics=self.camera_topics,

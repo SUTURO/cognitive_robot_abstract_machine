@@ -1,3 +1,5 @@
+"""Track detected objects across camera frames."""
+
 from __future__ import annotations
 
 # %% Imports
@@ -97,18 +99,10 @@ class ByteTrackAnnotator(BaseAnnotator):
         masks = [object_hypothesis.roi.mask for object_hypothesis in object_hypotheses]
         masks = list(filter(lambda m: m is not None, masks))
         if len(masks) == len(rois_xyxy):
-            # Masks must be restored to full color image size
-            restored_masks = []
-            for roi, mask in zip(rois_xyxy, masks):
-                restored_mask = np.zeros(
-                    (
-                        observation.resolution.height,
-                        observation.resolution.width,
-                    ),
-                    dtype=np.uint8,
-                )
-                restored_mask[roi[1] : roi[3], roi[0] : roi[2]] = mask
-                restored_masks.append(restored_mask)
+            restored_masks = [
+                hypothesis.roi.place_mask(image_resolution=observation.resolution)
+                for hypothesis in object_hypotheses
+            ]
             detections["mask"] = np.array(restored_masks).astype(bool)
 
             self.rk_logger.debug(

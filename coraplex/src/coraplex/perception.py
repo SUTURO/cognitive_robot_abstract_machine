@@ -14,7 +14,7 @@ import numpy as np
 
 from krrood.patterns.classproperty import classproperty
 from cramph.node import EndedByOwner, FailsOnObservingFalse, SucceedsOnObservingTrue
-from cramph.context import ContextExtension
+from cramph.context import ContextExtension, StatechartContext
 from cramph.data_types import ObservationStateValue
 from cramph.node import StatechartNode
 from giskardpy.motion_statechart.ros_context import RosContextExtension
@@ -25,6 +25,7 @@ from rosidl_runtime_py.utilities import get_message
 from semantic_digital_twin.adapters.world_entity_kwargs_tracker import (
     WorldEntityWithIDKwargsTracker,
 )
+from semantic_digital_twin.reasoning.predicates import OverFloorPlan
 from semantic_digital_twin.reasoning.robot_predicates import VisibleTo
 from semantic_digital_twin.robots.robot_parts import AbstractRobot
 from semantic_digital_twin.semantic_annotations.mixins import (
@@ -44,6 +45,7 @@ from semantic_digital_twin.world_description.geometry import (
 from semantic_digital_twin.semantic_annotations.semantic_annotations import (
     Chair,
     Human,
+    Room,
 )
 from semantic_digital_twin.specifications.kinematic_structure_entities import (
     BodySpecification,
@@ -70,6 +72,7 @@ from coraplex.exceptions import (
 if TYPE_CHECKING:
     from geometry_msgs.msg import PoseStamped
     from robokudo_msgs.msg import ObjectDesignator
+    from semantic_digital_twin.robots.robot_parts import Camera
 
 ROBOKUDO_QUERY_ACTION_NAME = "robokudo/query"
 """
@@ -77,6 +80,28 @@ Name of the action RoboKudo answers perception queries on.
 """
 
 # %% queries
+
+
+class PerceptionQueryField(StrEnum):
+    """Fields in the serialized perception query."""
+
+    SEMANTIC_ANNOTATION = "semantic_annotation"
+    """The annotation describing what to look for."""
+
+    REGION = "region"
+    """The region to look in."""
+
+    ROBOT_ID = "robot_id"
+    """The identity of the robot that looks."""
+
+    TRUST_DETECTED_ORIENTATION = "trust_detected_orientation"
+    """Whether the detected orientation replaces the object's orientation."""
+
+    CAMERA_ID = "camera_id"
+    """The identity of the camera used for visibility."""
+
+    ROOM_ID = "room_id"
+    """The identity of the room the detected objects have to be in."""
 
 
 class RoboKudoMessageType(StrEnum):
@@ -123,6 +148,17 @@ class PerceptionQuery(SubclassJSONSerializer):
     existing orientation is kept. See :meth:`Detection.apply_to`.
     """
 
+    camera: Camera | None = field(default=None, kw_only=True)
+    """
+    The camera used for visibility, or the robot's default camera if None.
+    """
+
+    room: Room | None = field(default=None, kw_only=True)
+    """
+    The room whose floor plan a detected object has to stand over, None to accept it
+    wherever it is seen.
+    """
+
     def from_world(self) -> list[Body]:
         """
         Answer this query from the world model alone.
@@ -144,7 +180,9 @@ class PerceptionQuery(SubclassJSONSerializer):
             if self.region.contains(body.global_transform.position)
         ]
 
-        robot_camera = self.robot.get_default_camera()
+        robot_camera = (
+            self.robot.get_default_camera() if self.camera is None else self.camera
+        )
         return [
             body
             for body in region_bodies
@@ -152,22 +190,47 @@ class PerceptionQuery(SubclassJSONSerializer):
         ]
 
     def to_json(self, **kwargs) -> dict[str, Any]:
+        """
+        Extend :meth:`~krrood.adapters.json_serializer.SubclassJSONSerializer.to_json`
+        with the query's fields; the robot, the camera and the room are stored by
+        identity.
+        """
         result = super().to_json(**kwargs)
-        result["semantic_annotation"] = to_json(self.semantic_annotation, **kwargs)
-        result["region"] = to_json(self.region, **kwargs)
-        result["robot_id"] = to_json(self.robot.id, **kwargs)
-        result["trust_detected_orientation"] = self.trust_detected_orientation
+        result[PerceptionQueryField.SEMANTIC_ANNOTATION] = to_json(
+            self.semantic_annotation, **kwargs
+        )
+        result[PerceptionQueryField.REGION] = to_json(self.region, **kwargs)
+        result[PerceptionQueryField.ROBOT_ID] = to_json(self.robot.id, **kwargs)
+        result[PerceptionQueryField.TRUST_DETECTED_ORIENTATION] = (
+            self.trust_detected_orientation
+        )
+        if self.camera is not None:
+            result[PerceptionQueryField.CAMERA_ID] = to_json(self.camera.id, **kwargs)
+        if self.room is not None:
+            result[PerceptionQueryField.ROOM_ID] = to_json(self.room.id, **kwargs)
         return result
 
     @classmethod
     def _from_json(cls, *, data: dict[str, Any], **kwargs) -> Self:
+        """
+        Rebuild a query written by :meth:`to_json`, with the robot, the camera and the
+        room of the receiving world.
+        """
         tracker = WorldEntityWithIDKwargsTracker.from_kwargs(from_json_kwargs=kwargs)
+        camera_id = data.get(PerceptionQueryField.CAMERA_ID)
+        room_id = data.get(PerceptionQueryField.ROOM_ID)
         return cls(
-            semantic_annotation=from_json(data["semantic_annotation"], **kwargs),
-            region=from_json(data["region"], **kwargs),
-            robot=tracker.get(key=from_json(data["robot_id"])),
+            semantic_annotation=from_json(
+                data[PerceptionQueryField.SEMANTIC_ANNOTATION], **kwargs
+            ),
+            region=from_json(data[PerceptionQueryField.REGION], **kwargs),
+            robot=tracker.get(key=from_json(data[PerceptionQueryField.ROBOT_ID])),
             world=kwargs["world"],
-            trust_detected_orientation=data.get("trust_detected_orientation", True),
+            trust_detected_orientation=data.get(
+                PerceptionQueryField.TRUST_DETECTED_ORIENTATION, True
+            ),
+            camera=None if camera_id is None else tracker.get(key=from_json(camera_id)),
+            room=None if room_id is None else tracker.get(key=from_json(room_id)),
         )
 
 
@@ -366,11 +429,17 @@ class PerceptionInterface(ABC):
             taking the first one. When False, several candidates raise
             :class:`~coraplex.exceptions.UnidentifiedDetections` instead of being chosen
             between.
-        :return: The object this source saw, None when it saw nothing.
+        :return: The object this source saw, in the query's room if it names one, None
+            when it saw nothing there.
         :raises UnidentifiedDetections: If several candidates were seen and none of them
             may be picked.
         """
-        detections = self.look_for(query)
+        detections = [
+            detection
+            for detection in self.look_for(query)
+            if query.room is None
+            or OverFloorPlan(pose=detection.pose, floor=query.room.floor.root)()
+        ]
         if not detections:
             return None
         if len(detections) > 1 and not accept_first_if_multiple:
@@ -502,10 +571,8 @@ class RoboKudoPerception(RoboKudoQuerying, PerceptionInterface):
         """
         Whether a reported designator could be the object the query asked for.
 
-        A pipeline that only localizes reports no class label, and every object it found
-        is then a candidate. One that classifies lets the objects that were not asked
-        for be discarded here; the detection is then identified as the queried
-        annotation.
+        A designator without a class label, from a pipeline that only localizes, is a
+        candidate. A labelled one is a candidate if its label is the queried class name.
 
         :param designator: The designator the pipeline reported.
         :param query: The query it was answering.
@@ -691,7 +758,14 @@ class WorldWritingPerceptionTask(
         self._observation = None
 
     def on_tick(self) -> ObservationStateValue | None:
+        """
+        Differs from :meth:`~cramph.node.StatechartNode.on_tick` in answering the query
+        on the first tick, about a new camera frame if the context provides one.
+
+        :return: The observation the answer gave.
+        """
         if self._observation is None:
+            CameraFrameCapture.capture_available_frame(context=self.context)
             self._observation = self.answer_query()
         return self._observation
 
@@ -874,6 +948,17 @@ class CameraFrameCapture(ContextExtension):
     capture_frame: Callable[[], None]
     """Publish the camera frame for the next query."""
 
+    @classmethod
+    def capture_available_frame(cls, *, context: StatechartContext) -> None:
+        """
+        Publish the camera frame for the next query, if the context provides a camera.
+
+        :param context: The context of the node about to ask a query.
+        """
+        camera = context.get_extension(extension_type=cls)
+        if camera is not None:
+            camera.capture_frame()
+
 
 @dataclass(eq=False, repr=False, kw_only=True)
 class RoboKudoQueryTask(SucceedsOnObservingTrue, FailsOnObservingFalse, StatechartNode):
@@ -913,9 +998,7 @@ class RoboKudoQueryTask(SucceedsOnObservingTrue, FailsOnObservingFalse, Statecha
         :return: The observation indicating whether the answer contains results.
         """
         if self.answer is None:
-            camera = self.context.extensions.get(CameraFrameCapture)
-            if camera is not None:
-                camera.capture_frame()
+            CameraFrameCapture.capture_available_frame(context=self.context)
             ros_node = self.context.require_extension(
                 extension_type=RosContextExtension
             ).ros_node
