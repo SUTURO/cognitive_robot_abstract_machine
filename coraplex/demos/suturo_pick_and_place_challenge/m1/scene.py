@@ -342,7 +342,7 @@ class KitchenScene:
                     MeshPlacement(
                         annotation_type=PantryFood,
                         body_name=ChallengeObject.MAYONNAISE,
-                        mesh_file=TexturedObject.MAYONNAISE_REMIA_BOTTLE.mesh_file,
+                        mesh_file=TexturedObject.MILK_MILSANI_PACK_LACTOSEFREE.mesh_file,
                         spot=SpotOnSurface(x=0.0, y=0.15),
                     ),
                     MeshPlacement(
