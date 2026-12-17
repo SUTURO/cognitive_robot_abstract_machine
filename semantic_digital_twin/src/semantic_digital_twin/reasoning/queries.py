@@ -312,7 +312,7 @@ def closest_object_in_a_room(
     )
 
 def drive_to_free_space(
-    *, robot: AbstractRobot, goal: SemanticAnnotation, margin: float = 2.0
+    *, robot: AbstractRobot, goal: SemanticAnnotation, margin: float = 10.0
 ) -> Pose2D | None:
     """
     Finds where the robot's base can stand nearest the middle of a goal, facing it.
