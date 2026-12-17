@@ -3713,7 +3713,7 @@ class MujocoBuilder(MultiSimBuilder):
             else mujoco.mjtFlexSelf.mjFLEXSELF_NONE
         )
         flex.rgba = list(cloth.color.to_rgba())
-        flex.edgedamping = cloth.fabric.edge_damping
+        flex.edgedamping = cloth.edge_damping
         edges = self.spec.add_equality()
         edges.type = mujoco.mjtEq.mjEQ_FLEX
         edges.name1 = cloth.name

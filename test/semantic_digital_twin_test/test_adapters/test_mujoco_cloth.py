@@ -26,7 +26,6 @@ from semantic_digital_twin.semantic_annotations.semantic_annotations import TShi
 from semantic_digital_twin.world import World
 from semantic_digital_twin.world_description.cloth import (
     ClothSheet,
-    Cotton,
     GarmentFile,
 )
 from semantic_digital_twin.world_description.connections import FixedConnection
@@ -256,14 +255,12 @@ def test_a_cloth_sheets_edges_are_damped_as_much_as_it_says(
     """
     The simulation damps the cloth's edges by the cloth sheet's edge damping.
     """
-    cloth = ClothSheet(
-        name="cloth", surface=triangle, mass=0.15, fabric=Cotton(edge_damping=0.25)
-    )
+    cloth = ClothSheet(name="cloth", surface=triangle, mass=0.15, edge_damping=0.25)
 
     model = build_model_of(cloth, tmp_path)
 
     flex_id = mujoco.mj_name2id(model, mujoco.mjtObj.mjOBJ_FLEX, cloth.name)
-    assert model.flex_edgedamping[flex_id] == pytest.approx(cloth.fabric.edge_damping)
+    assert model.flex_edgedamping[flex_id] == pytest.approx(cloth.edge_damping)
 
 
 def test_only_a_world_holding_cloth_lowers_the_mass_every_body_weighs_at_least(
@@ -349,18 +346,16 @@ def test_the_cloth_sheet_of_an_annotation_is_built(
     t_shirt = TShirt.get_annotation_specification(
         "t_shirt", TShirt.get_default_root_kinematic_structure_entity_specification()
     ).spawn(world)
+    cloth_sheet = ClothSheet(name=t_shirt.name.name, surface=triangle, mass=0.15)
     with world.modify_world():
-        t_shirt.add_cloth_sheet(surface=triangle, mass=0.15)
+        t_shirt.add_simulator_property(cloth_sheet)
     scene = tmp_path / "scene.xml"
 
     MujocoBuilder().build_world(world=world, file_path=str(scene))
 
     model = mujoco.MjModel.from_xml_path(str(scene))
     assert model.nflex == 1
-    assert (
-        mujoco.mj_name2id(model, mujoco.mjtObj.mjOBJ_FLEX, t_shirt.cloth_sheet.name)
-        == 0
-    )
+    assert mujoco.mj_name2id(model, mujoco.mjtObj.mjOBJ_FLEX, cloth_sheet.name) == 0
 
 
 def test_a_cloth_sheet_touches_what_it_collides_with_at_its_collision_radius(
