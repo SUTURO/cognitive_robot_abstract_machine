@@ -2,7 +2,7 @@
 What the plan needs to know from the robot's perception: what stands on a table or shelf
 layer, the sentence about it, and the shelf layer an object goes onto.
 
-The perception only words the sentences; the plan has the robot say them.
+The perception only words the sentences and says nothing itself.
 """
 
 from __future__ import annotations
@@ -19,12 +19,14 @@ from semantic_digital_twin.world_description.world_entity import (
 )
 from typing_extensions import TYPE_CHECKING
 
+from m1.exceptions import SurfaceNotLookedAt
 from m1.scene import ChallengeObject, KitchenScene
 from perception.seen_objects import SeenObjectPose
 from perception.shelf_ontology import (
     DetectedObjectCategory,
     ShelfMatch,
     ShelfNeighbour,
+    ShelfPhrase,
 )
 from perception.surfaces import HorizontalRegion, LocatedObject
 from perception.robokudo_pipeline.textured_objects import TexturedObject
@@ -63,12 +65,12 @@ class ShelfLayerContents:
 
     layer: ShelfLayer
     """
-    The shelf layer.
+    The shelf layer the robot looked at.
     """
 
     seen_objects: list[ChallengeObject]
     """
-    The objects standing on :attr:`layer`.
+    The objects of the challenge the robot saw standing on :attr:`layer`.
     """
 
 
@@ -80,7 +82,7 @@ class ShelfLayerChoice:
 
     layer: ShelfLayer
     """
-    The shelf layer.
+    The shelf layer the object goes onto.
     """
 
     description: str
@@ -108,9 +110,8 @@ class Perception(ABC):
     @abstractmethod
     def see_objects(self, *, surface: HasRootBody) -> SurfaceObservation:
         """
-        Moves each object it sees to where it stands in the world model, for the robot
-        to pick it up there. Says nothing itself: the plan has the robot say the
-        description, and only the first time it looks at ``surface``.
+        Moves each object of the challenge it sees to where it stands in the world
+        model, for the robot to pick it up there.
 
         :param surface: The table or shelf layer the robot's camera already looks at.
         :return: What stands on ``surface``, and the sentence about it.
@@ -124,6 +125,8 @@ class Perception(ABC):
         :param contents: What the robot saw on one shelf layer.
         :return: Every object the robot saw on the layer, with its class in the
             ontology.
+        :raises SurfaceNotLookedAt: If the perception remembers what it saw and never
+            looked at the layer.
         """
 
     def choose_shelf_layer(
@@ -141,22 +144,22 @@ class Perception(ABC):
         stored_category = type(
             self.world.get_semantic_annotation_by_name(stored_object)
         )
-        layers = {
-            self.find_shelf_number(layer=contents.layer): contents.layer
+        contents_by_shelf_number = {
+            self.find_shelf_number(layer=contents.layer): contents
             for contents in layer_contents
         }
         best = ShelfMatch.select_best(
             matches=[
                 ShelfMatch.from_neighbours(
-                    shelf_number=self.find_shelf_number(layer=contents.layer),
+                    shelf_number=shelf_number,
                     neighbours=self.find_shelf_neighbours(contents=contents),
                     stored_category=stored_category,
                 )
-                for contents in layer_contents
+                for shelf_number, contents in contents_by_shelf_number.items()
             ]
         )
         return ShelfLayerChoice(
-            layer=layers[best.shelf_number],
+            layer=contents_by_shelf_number[best.shelf_number].layer,
             description=best.explain_choice(
                 stored_spoken_name=stored_object.spoken_name
             ),
@@ -177,8 +180,24 @@ class Perception(ABC):
             shelf 1 at the top, "shelf 3".
         """
         if isinstance(surface, ShelfLayer):
-            return f"shelf {self.find_shelf_number(layer=surface)}"
-        return f"the {surface.name.name.replace('_', ' ')}"
+            return ShelfPhrase.SHELF_LAYER.format(
+                shelf_number=self.find_shelf_number(layer=surface)
+            )
+        return f"the {LocatedObject.to_spoken_name(name=surface.name.name)}"
+
+    def describe_surface(self, *, surface: HasRootBody, enumeration: str) -> str:
+        """
+        :param surface: The table or shelf layer the robot looked at.
+        :param enumeration: The objects on ``surface`` as one English enumeration, such
+            as "a fanta on the left and an apple on the right"; empty if there is none.
+        :return: The sentence naming the objects on ``surface``.
+        """
+        spoken_surface = self.find_spoken_name(surface=surface)
+        if not enumeration:
+            return SurfaceDescription.SEEING_NOTHING.format(surface=spoken_surface)
+        return SurfaceDescription.SEEING_OBJECTS.format(
+            surface=spoken_surface, objects=enumeration
+        )
 
 
 class SurfaceDescription(StrEnum):
@@ -188,7 +207,14 @@ class SurfaceDescription(StrEnum):
     """
 
     SEEING_OBJECTS = "On {surface}, I see {objects}."
+    """
+    At least one object stands on the surface.
+    """
+
     SEEING_NOTHING = "On {surface}, I see nothing."
+    """
+    No object stands on the surface.
+    """
 
 
 # %% the robot's camera
@@ -271,7 +297,8 @@ class CameraPerception(Perception):
 
     querying: RoboKudoQuerying
     """
-    How RoboKudo is asked.
+    The connection to the running RoboKudo pipeline, which answers with the objects
+    the head camera sees.
     """
 
     robot_base: KinematicStructureEntity
@@ -280,7 +307,7 @@ class CameraPerception(Perception):
     object hanging below it is held by the robot.
     """
 
-    contact_tolerance: float = 0.03
+    center_depth_below_top: float = 0.03
     """
     How far below the top of a surface the center of an object RoboKudo posed may lie
     and still count as standing on it, in meters.
@@ -292,7 +319,7 @@ class CameraPerception(Perception):
     above a surface stands on another one.
     """
 
-    shelf_neighbours: dict[HasRootBody, list[ShelfNeighbour]] = field(
+    objects_seen_per_surface: dict[HasRootBody, list[ShelfNeighbour]] = field(
         default_factory=dict
     )
     """
@@ -303,40 +330,11 @@ class CameraPerception(Perception):
         surface_box = surface.root.collision.as_bounding_box_collection_in_frame(
             self.robot_base
         ).bounding_box()
-        designators = self.querying.ask(ObjectDesignator())
         seen_object_poses = SeenObjectPose.from_designators(
             world=self.world,
-            designators=designators,
+            designators=self.querying.ask(ObjectDesignator()),
             robot_base=self.robot_base,
         )
-        # Temporary diagnostics: where the objects YOLO detects get lost; remove after.
-        logger = self.querying.ros_node.get_logger()
-        logger.info(
-            f"[see_objects] {surface.name.name}: RoboKudo answered "
-            f"{len(designators)} objects, {len(seen_object_poses)} with a pose: "
-            + ", ".join(
-                f"{designator.type} (frame: "
-                f"{designator.pose[0].header.frame_id if designator.pose else 'no pose'})"
-                for designator in designators
-            )
-        )
-        logger.info(
-            f"[see_objects] {surface.name.name} in the frame of "
-            f"{self.robot_base.name.name}: x {surface_box.min_x:.3f}..{surface_box.max_x:.3f},"
-            f" y {surface_box.min_y:.3f}..{surface_box.max_y:.3f}, top "
-            f"{surface_box.max_z:.3f}, objects counted with center z "
-            f"{surface_box.max_z - self.contact_tolerance:.3f}.."
-            f"{surface_box.max_z + self.tallest_object_height:.3f}"
-        )
-        for seen_object_pose in seen_object_poses:
-            position = seen_object_pose.robot_T_object.position.to_np()[:3]
-            logger.info(
-                f"[see_objects]   {seen_object_pose.class_name} at x {position[0]:.3f},"
-                f" y {position[1]:.3f}, z {position[2]:.3f}: on the surface "
-                f"{self.is_standing_on(seen_object_pose=seen_object_pose, surface_box=surface_box)}"
-                f", challenge object "
-                f"{ChallengeObjectClassNames.find_challenge_object(class_name=seen_object_pose.class_name)}"
-            )
         poses_on_surface_from_left = SeenObjectPose.sort_from_left(
             seen_object_poses=[
                 seen_object_pose
@@ -346,10 +344,10 @@ class CameraPerception(Perception):
                 )
             ]
         )
-        self.shelf_neighbours[surface] = [
+        self.objects_seen_per_surface[surface] = [
             ShelfNeighbour(
                 spoken_name=LocatedObject.to_spoken_name(
-                    class_name=seen_object_pose.class_name
+                    name=seen_object_pose.class_name
                 ),
                 category=DetectedObjectCategory.categorize(
                     class_name=seen_object_pose.class_name
@@ -364,21 +362,34 @@ class CameraPerception(Perception):
             ),
             description=self.describe_surface(
                 surface=surface,
-                located_objects=[
-                    LocatedObject(
-                        class_name=seen_object_pose.class_name,
-                        region=HorizontalRegion.from_horizontal_fraction(
-                            horizontal_fraction=float(
-                                (
-                                    surface_box.max_y
-                                    - float(seen_object_pose.robot_T_object.y)
-                                )
-                                / (surface_box.max_y - surface_box.min_y)
-                            )
-                        ),
-                    )
-                    for seen_object_pose in poses_on_surface_from_left
-                ],
+                enumeration=LocatedObject.join_descriptions(
+                    located_objects=[
+                        self.locate_object(
+                            seen_object_pose=seen_object_pose, surface_box=surface_box
+                        )
+                        for seen_object_pose in poses_on_surface_from_left
+                    ]
+                ),
+            ),
+        )
+
+    def locate_object(
+        self, *, seen_object_pose: SeenObjectPose, surface_box: AxisAlignedBox
+    ) -> LocatedObject:
+        """
+        :param seen_object_pose: An object RoboKudo posed on a surface.
+        :param surface_box: The box around the surface, in the frame of
+            :attr:`robot_base`.
+        :return: The object with the third of the surface's width it stands in, as the
+            robot sees it.
+        """
+        return LocatedObject(
+            class_name=seen_object_pose.class_name,
+            region=HorizontalRegion.from_horizontal_fraction(
+                horizontal_fraction=float(
+                    (surface_box.max_y - float(seen_object_pose.robot_T_object.y))
+                    / (surface_box.max_y - surface_box.min_y)
+                )
             ),
         )
 
@@ -399,7 +410,7 @@ class CameraPerception(Perception):
         return (
             surface_box.min_x <= x <= surface_box.max_x
             and surface_box.min_y <= y <= surface_box.max_y
-            and surface_box.max_z - self.contact_tolerance
+            and surface_box.max_z - self.center_depth_below_top
             <= z
             <= surface_box.max_z + self.tallest_object_height
         )
@@ -429,12 +440,6 @@ class CameraPerception(Perception):
                 continue
             body = self.world.get_semantic_annotation_by_name(challenge_object).root
             if body in robot_bodies:
-                # Temporary diagnostics; remove after.
-                self.querying.ros_node.get_logger().info(
-                    f"[see_objects]   {challenge_object} left out as held: it hangs "
-                    f"below {self.robot_base.name.name}, on "
-                    f"{body.parent_connection.parent.name.name}"
-                )
                 continue
             body_bottom = (
                 body.collision.as_bounding_box_collection_in_frame(body)
@@ -451,26 +456,12 @@ class CameraPerception(Perception):
             seen_objects.append(challenge_object)
         return seen_objects
 
-    def describe_surface(
-        self, *, surface: HasRootBody, located_objects: list[LocatedObject]
-    ) -> str:
-        """
-        :param surface: The table or shelf layer the robot looked at.
-        :param located_objects: The objects on ``surface``, from left to right.
-        :return: The sentence naming the objects on ``surface`` and where they stand.
-        """
-        spoken_surface = self.find_spoken_name(surface=surface)
-        if not located_objects:
-            return SurfaceDescription.SEEING_NOTHING.format(surface=spoken_surface)
-        return SurfaceDescription.SEEING_OBJECTS.format(
-            surface=spoken_surface,
-            objects=LocatedObject.join_descriptions(located_objects=located_objects),
-        )
-
     def find_shelf_neighbours(
         self, *, contents: ShelfLayerContents
     ) -> list[ShelfNeighbour]:
-        return self.shelf_neighbours[contents.layer]
+        if contents.layer not in self.objects_seen_per_surface:
+            raise SurfaceNotLookedAt(surface=contents.layer)
+        return self.objects_seen_per_surface[contents.layer]
 
 
 # %% the placeholder
@@ -483,7 +474,7 @@ class WorldModelPerception(Perception):
     without looking at them.
     """
 
-    contact_tolerance: float = 0.02
+    bottom_distance_from_top: float = 0.02
     """
     How far the bottom of an object may be from the top of the surface it stands on, in
     meters.
@@ -498,16 +489,11 @@ class WorldModelPerception(Perception):
             )
             and self.is_standing_on(challenge_object=challenge_object, surface=surface)
         ]
-        description = (
-            SurfaceDescription.SEEING_OBJECTS
-            if seen_objects
-            else SurfaceDescription.SEEING_NOTHING
-        )
         return SurfaceObservation(
             seen_objects=seen_objects,
-            description=description.format(
-                surface=self.find_spoken_name(surface=surface),
-                objects=" and ".join(
+            description=self.describe_surface(
+                surface=surface,
+                enumeration=" and ".join(
                     f"the {seen_object.spoken_name}" for seen_object in seen_objects
                 ),
             ),
@@ -532,7 +518,7 @@ class WorldModelPerception(Perception):
             )
         ]
         return (
-            abs(object_box.min_z - surface_box.max_z) <= self.contact_tolerance
+            abs(object_box.min_z - surface_box.max_z) <= self.bottom_distance_from_top
             and surface_box.min_x
             <= (object_box.min_x + object_box.max_x) / 2
             <= surface_box.max_x

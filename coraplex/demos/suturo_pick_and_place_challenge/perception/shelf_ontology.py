@@ -7,7 +7,7 @@ holding objects of the same category as an object to put away.
 from __future__ import annotations
 
 from dataclasses import dataclass
-from enum import Enum
+from enum import Enum, StrEnum
 
 import semantic_digital_twin
 from semantic_digital_twin.semantic_annotations.mixins import IsGraspable
@@ -246,6 +246,7 @@ class DetectedObjectCategory(Enum):
             "marshmallow_",
             "trail_mix",
             "granolabar_",
+            "mueslibar_",
             "chocolatewaffles_",
         ),
         category=Snack,
@@ -393,6 +394,15 @@ class DetectedObjectCategory(Enum):
 # %% choosing the shelf layer
 
 
+class ShelfPhrase(StrEnum):
+    """
+    How the robot says a shelf layer, with its number, counted from 1 at the top, left
+    open.
+    """
+
+    SHELF_LAYER = "shelf {shelf_number}"
+
+
 @dataclass(kw_only=True)
 class ShelfNeighbour:
     """
@@ -499,7 +509,7 @@ class ShelfMatch:
         :return: A sentence saying why the object to put away goes onto this shelf
             layer.
         """
-        shelf = f"shelf {self.shelf_number}"
+        shelf = ShelfPhrase.SHELF_LAYER.format(shelf_number=self.shelf_number)
         if self.same_category_neighbour is None:
             emptiness = ", which is empty," if self.shelf_is_empty else ","
             return (
