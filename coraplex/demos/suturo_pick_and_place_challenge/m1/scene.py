@@ -13,9 +13,9 @@ from pathlib import Path
 
 import mujoco
 import numpy as np
+import trimesh
 from coraplex.plans.executors import SimulatedPlanExecutor
 from krrood.patterns.called_positionally import called_positionally
-from krrood.patterns.path_enumeration import PathEnumeration
 from krrood_spatial_math.spatial_types import (
     HomogeneousTransformationMatrix,
     Pose,
@@ -41,6 +41,7 @@ from semantic_digital_twin.world_description.connections import (
     FixedConnection,
 )
 from semantic_digital_twin.world_description.contact import ContactParameters
+from semantic_digital_twin.world_description.geometry import Mesh, MeshFileFormat
 from typing_extensions import TYPE_CHECKING
 
 from perception.robokudo_pipeline.textured_objects import TexturedObject
@@ -58,26 +59,6 @@ if TYPE_CHECKING:
     from semantic_digital_twin.world_description.world_entity import Body
 
 # %% the kitchen
-
-
-class ResourceDirectory(PathEnumeration):
-    """
-    The folders of the coraplex resources the demo reads, found relative to this file.
-    """
-
-    OBJECTS = Path(__file__).resolve().parents[3] / "resources" / "objects"
-    """
-    The meshes of household objects.
-    """
-
-
-class SceneFile(PathEnumeration):
-    """
-    The meshes of the objects the demo adds to the kitchen that ``iai_objects`` has no
-    textured mesh of.
-    """
-
-    SODA = ResourceDirectory.OBJECTS / "Static_CokeBottle.stl"
 
 
 class KitchenFurniture(StrEnum):
@@ -268,9 +249,17 @@ class MeshPlacement(ObjectPlacement):
     """
 
     def create_body_specification(self) -> BodySpecification:
+        """
+        :return: The body of the object, free to move, built from an untextured copy of
+            :attr:`mesh_file`, since MuJoCo reads no JPEG texture.
+        """
+        untextured_mesh = Mesh.from_trimesh(
+            mesh=trimesh.load(self.mesh_file, force="mesh"),
+            file_type=MeshFileFormat.STL,
+        )
         return BodySpecification.mesh(
             self.body_name.value,
-            str(self.mesh_file),
+            untextured_mesh.filename,
             connection_specification=Connection6DoFSpecification(),
         )
 
@@ -339,7 +328,7 @@ class KitchenScene:
         """
         :return: The setup of the challenge: cereal, mayonnaise and a dishwasher tab on
             the small table, a Fanta, chips and a soup can on the dining table, and a
-            cola on an otherwise empty shelf.
+            cola, shaped like the Fanta can, on an otherwise empty shelf.
         """
         return cls(
             table_objects={
@@ -390,7 +379,7 @@ class KitchenScene:
                     MeshPlacement(
                         annotation_type=Soda,
                         body_name=ChallengeObject.COLA,
-                        mesh_file=SceneFile.SODA,
+                        mesh_file=TexturedObject.SODA_FANTA_CAN_ZERO.mesh_file,
                         spot=SpotOnSurface(x=0.0, y=-0.2),
                     )
                 ],
