@@ -140,8 +140,9 @@ class StorageCategory:
 
 class ObjectCategory(Enum):
     """
-    The categories objects are stored by, as the RoboCup@Home rulebook names them: an
-    object goes next to the objects of its category.
+    The categories objects are stored by, as the RoboCup@Home rulebook names them in its
+    household objects and the Pick and Place Challenge: an object goes next to the
+    objects of its category. An object in none goes onto an empty part of the shelf.
     """
 
     DRINKS = StorageCategory(annotation_types=(Drink,), spoken_name="drinks")
@@ -154,19 +155,11 @@ class ObjectCategory(Enum):
     )
     TABLEWARE = StorageCategory(annotation_types=(Tableware,), spoken_name="tableware")
     CUTLERY = StorageCategory(annotation_types=(Cutlery,), spoken_name="cutlery")
-    COOKWARE = StorageCategory(annotation_types=(Cookware,), spoken_name="cookware")
     CLEANING_SUPPLIES = StorageCategory(
         annotation_types=(CleaningSupply, DishwasherTab),
         spoken_name="cleaning supplies",
     )
     TOYS = StorageCategory(annotation_types=(Toy,), spoken_name="toys")
-    TOOLS = StorageCategory(annotation_types=(HandTool,), spoken_name="tools")
-    DECORATIONS = StorageCategory(
-        annotation_types=(Decoration,), spoken_name="decorations"
-    )
-    KITCHEN_SUPPLIES = StorageCategory(
-        annotation_types=(KitchenSupply,), spoken_name="kitchen supplies"
-    )
 
     @classmethod
     def from_annotation_type(
