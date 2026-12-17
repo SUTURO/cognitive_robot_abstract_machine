@@ -22,7 +22,7 @@ from robokudo.datasets.tshirt_keypoints.garment import (
     FoldNetKeypoint,
     GarmentMesh,
 )
-from semantic_digital_twin.world_description.cloth import TShirtKeypoint
+from robokudo.types.tshirt_keypoints import TShirtKeypoint
 
 # %% the garment
 

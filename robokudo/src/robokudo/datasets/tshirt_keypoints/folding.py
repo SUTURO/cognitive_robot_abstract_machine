@@ -13,7 +13,7 @@ import numpy.typing as npt
 from scipy.spatial import cKDTree
 
 from robokudo.datasets.tshirt_keypoints.garment import GarmentMesh
-from semantic_digital_twin.world_description.cloth import Side, TShirtKeypoint
+from robokudo.types.tshirt_keypoints import Side, TShirtKeypoint
 
 # %% fold lines
 

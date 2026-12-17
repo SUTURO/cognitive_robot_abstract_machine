@@ -15,7 +15,7 @@ import numpy.typing as npt
 
 from robokudo.datasets.tshirt_keypoints.folding import ShirtKeypointPositions
 from robokudo.datasets.tshirt_keypoints.garment import GarmentMesh
-from semantic_digital_twin.world_description.cloth import TShirtKeypoint
+from robokudo.types.tshirt_keypoints import TShirtKeypoint
 
 # %% textures
 

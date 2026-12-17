@@ -13,7 +13,7 @@ import numpy.typing as npt
 
 from robokudo.datasets.tshirt_keypoints.rendering import RenderedFrame
 from robokudo.datasets.tshirt_keypoints.scene import TShirtScene
-from semantic_digital_twin.world_description.cloth import TShirtKeypoint
+from robokudo.types.tshirt_keypoints import TShirtKeypoint
 
 # %% labels
 

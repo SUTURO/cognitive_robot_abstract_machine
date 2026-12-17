@@ -59,7 +59,7 @@ from robokudo.datasets.tshirt_keypoints.scene import (
     SurroundingsSampler,
     TShirtScene,
 )
-from semantic_digital_twin.world_description.cloth import Side, TShirtKeypoint
+from robokudo.types.tshirt_keypoints import Side, TShirtKeypoint
 
 from ..dataset.flat_tshirt_garment import FlatTShirtGarment
 

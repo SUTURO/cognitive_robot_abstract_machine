@@ -14,7 +14,7 @@ from robokudo.datasets.tshirt_keypoints.labels import (
     KeypointVisibility,
     PixelBox,
 )
-from semantic_digital_twin.world_description.cloth import TShirtKeypoint
+from robokudo.types.tshirt_keypoints import TShirtKeypoint
 
 # %% COCO keypoint annotations
 
