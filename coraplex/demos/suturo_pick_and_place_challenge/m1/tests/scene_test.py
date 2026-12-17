@@ -21,8 +21,7 @@ from perception.robokudo_pipeline.textured_objects import TexturedObject
 def textured_placements() -> list[tuple[ObjectPlacement, TexturedObject]]:
     """
     :return: Each object of the challenge setup that ``iai_objects`` has a textured
-        mesh of, with the textured object the YOLO model detects it as, except the
-        mayonnaise, which is shaped like the milk pack.
+        mesh of, with the textured object the YOLO model detects it as.
     """
     scene = KitchenScene.create_challenge_setup()
     textured_class_names = {member.value for member in TexturedObject}
@@ -30,7 +29,6 @@ def textured_placements() -> list[tuple[ObjectPlacement, TexturedObject]]:
         (placement, TexturedObject(class_name))
         for placements in [*scene.table_objects.values(), *scene.shelf_objects]
         for placement in placements
-        if placement.body_name is not ChallengeObject.MAYONNAISE
         for member in ChallengeObjectClassNames
         if member.value.challenge_object is placement.body_name
         for class_name in member.value.class_names
@@ -93,21 +91,3 @@ def test_cola_stands_on_the_shelf_as_a_fanta_can() -> None:
     ]
     assert isinstance(cola, MeshPlacement)
     assert cola.mesh_file == TexturedObject.SODA_FANTA_CAN_ZERO.mesh_file
-
-
-def test_mayonnaise_stands_on_the_small_table_as_a_milk_pack() -> None:
-    """
-    MuJoCo tips the mesh of the mayonnaise bottle over on its rounded bottom, so the
-    mayonnaise is shaped like the milk pack.
-    """
-    scene = KitchenScene.create_challenge_setup()
-    [mayonnaise] = [
-        placement
-        for placements in scene.table_objects.values()
-        for placement in placements
-        if placement.body_name is ChallengeObject.MAYONNAISE
-    ]
-    assert isinstance(mayonnaise, MeshPlacement)
-    assert (
-        mayonnaise.mesh_file == TexturedObject.MILK_MILSANI_PACK_LACTOSEFREE.mesh_file
-    )

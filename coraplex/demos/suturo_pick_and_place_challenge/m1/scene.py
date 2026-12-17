@@ -45,8 +45,8 @@ from perception.robokudo_pipeline.textured_objects import TexturedObject
 from perception.shelf_ontology import (
     BreakfastCereal,
     ChipsCan,
-    Condiment,
     DishwasherDetergent,
+    MilkDrink,
     Soda,
     TomatoSoupCan,
 )
@@ -117,7 +117,7 @@ class ChallengeObject(StrEnum):
     """
 
     CEREAL = "cereal"
-    MAYONNAISE = "mayonnaise"
+    MILK = "milk"
     FANTA = "fanta"
     CHIPS = "chips"
     SOUP = "soup"
@@ -330,7 +330,7 @@ class KitchenScene:
     @classmethod
     def create_challenge_setup(cls) -> KitchenScene:
         """
-        :return: The setup of the challenge: cereal, mayonnaise and a dishwasher tab on
+        :return: The setup of the challenge: cereal, milk and a dishwasher tab on
             the small table, a Fanta, chips and a soup can on the dining table, and a
             cola, shaped like the Fanta can, on an otherwise empty shelf.
         """
@@ -344,8 +344,8 @@ class KitchenScene:
                         spot=SpotOnSurface(x=0.0, y=-0.15),
                     ),
                     MeshPlacement(
-                        annotation_type=Condiment,
-                        body_name=ChallengeObject.MAYONNAISE,
+                        annotation_type=MilkDrink,
+                        body_name=ChallengeObject.MILK,
                         mesh_file=TexturedObject.MILK_MILSANI_PACK_LACTOSEFREE.mesh_file,
                         spot=SpotOnSurface(x=0.0, y=0.15),
                     ),
