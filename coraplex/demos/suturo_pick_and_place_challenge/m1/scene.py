@@ -24,10 +24,7 @@ from krrood_spatial_math.spatial_types import (
 from semantic_digital_twin.adapters.multi_sim import MujocoSim
 from semantic_digital_twin.datastructures.definitions import TorsoState
 from semantic_digital_twin.semantic_annotations.semantic_annotations import (
-    DishwasherTab,
-    Pringles,
     ShelfLayer,
-    TomatoSoup,
     TrashCan,
 )
 from semantic_digital_twin.specifications.connections import (
@@ -45,7 +42,14 @@ from semantic_digital_twin.world_description.geometry import Mesh, MeshFileForma
 from typing_extensions import TYPE_CHECKING
 
 from perception.robokudo_pipeline.textured_objects import TexturedObject
-from perception.shelf_ontology import BreakfastCereal, PantryFood, Soda
+from perception.shelf_ontology import (
+    BreakfastCereal,
+    ChipsCan,
+    Condiment,
+    DishwasherDetergent,
+    Soda,
+    TomatoSoupCan,
+)
 
 if TYPE_CHECKING:
     from semantic_digital_twin.semantic_annotations.mixins import (
@@ -340,13 +344,13 @@ class KitchenScene:
                         spot=SpotOnSurface(x=0.0, y=-0.15),
                     ),
                     MeshPlacement(
-                        annotation_type=PantryFood,
+                        annotation_type=Condiment,
                         body_name=ChallengeObject.MAYONNAISE,
                         mesh_file=TexturedObject.MILK_MILSANI_PACK_LACTOSEFREE.mesh_file,
                         spot=SpotOnSurface(x=0.0, y=0.15),
                     ),
                     MeshPlacement(
-                        annotation_type=DishwasherTab,
+                        annotation_type=DishwasherDetergent,
                         body_name=ChallengeObject.DISHWASHER_TAB,
                         mesh_file=TexturedObject.DISHWASHERTAB.mesh_file,
                         spot=SpotOnSurface(x=0.0, y=0.35),
@@ -360,13 +364,13 @@ class KitchenScene:
                         spot=SpotOnSurface(x=0.15, y=-0.3, yaw=np.pi),
                     ),
                     MeshPlacement(
-                        annotation_type=Pringles,
+                        annotation_type=ChipsCan,
                         body_name=ChallengeObject.CHIPS,
                         mesh_file=TexturedObject.CHIPS_STACKED_CAN_ORIGINAL.mesh_file,
                         spot=SpotOnSurface(x=0.15, y=0.0, yaw=np.pi),
                     ),
                     MeshPlacement(
-                        annotation_type=TomatoSoup,
+                        annotation_type=TomatoSoupCan,
                         body_name=ChallengeObject.SOUP,
                         mesh_file=TexturedObject.TOMATOSOUP_CAMPBELLI_CAN.mesh_file,
                         spot=SpotOnSurface(x=0.15, y=0.3, yaw=np.pi),

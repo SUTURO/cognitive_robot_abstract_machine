@@ -76,6 +76,21 @@ class BreakfastCereal(Cereal, PantryFood):
 
 
 @dataclass(eq=False, kw_only=True)
+class TomatoSoupCan(TomatoSoup, PantryFood):
+    """
+    A can of tomato soup, kept in stock.
+    """
+
+
+@dataclass(eq=False, kw_only=True)
+class Condiment(PantryFood):
+    """
+    Something to season food with, such as mayonnaise, ketchup, mustard, sauce, salt
+    or spices.
+    """
+
+
+@dataclass(eq=False, kw_only=True)
 class Snack(Food):
     """
     Food eaten between meals, such as chips, crackers and sweets.
@@ -83,9 +98,23 @@ class Snack(Food):
 
 
 @dataclass(eq=False, kw_only=True)
+class ChipsCan(Pringles, Snack):
+    """
+    A can of stacked chips.
+    """
+
+
+@dataclass(eq=False, kw_only=True)
 class CleaningSupply(IsGraspable):
     """
     Something to clean with, such as a sponge, a cleanser or a dishwasher tab.
+    """
+
+
+@dataclass(eq=False, kw_only=True)
+class DishwasherDetergent(DishwasherTab, CleaningSupply):
+    """
+    A dishwasher tab, which cleans the dishes in the dishwasher.
     """
 
 
@@ -124,12 +153,12 @@ class KitchenSupply(IsGraspable):
 @dataclass(kw_only=True, frozen=True)
 class StorageCategory:
     """
-    A category objects are stored by, and the classes its objects are instances of.
+    A category objects are stored by, and the class its objects are instances of.
     """
 
-    annotation_types: tuple[type[IsGraspable], ...]
+    annotation_type: type[IsGraspable]
     """
-    The classes in the ontology the objects of the category are instances of.
+    The class in the ontology the objects of the category are instances of.
     """
 
     spoken_name: str
@@ -145,21 +174,18 @@ class ObjectCategory(Enum):
     objects of its category. An object in none goes onto an empty part of the shelf.
     """
 
-    DRINKS = StorageCategory(annotation_types=(Drink,), spoken_name="drinks")
-    FOOD = StorageCategory(
-        annotation_types=(PantryFood, TomatoSoup), spoken_name="food"
-    )
-    SNACKS = StorageCategory(annotation_types=(Snack, Pringles), spoken_name="snacks")
+    DRINKS = StorageCategory(annotation_type=Drink, spoken_name="drinks")
+    FOOD = StorageCategory(annotation_type=PantryFood, spoken_name="food")
+    SNACKS = StorageCategory(annotation_type=Snack, spoken_name="snacks")
     PRODUCE = StorageCategory(
-        annotation_types=(Produce,), spoken_name="fruits and vegetables"
+        annotation_type=Produce, spoken_name="fruits and vegetables"
     )
-    TABLEWARE = StorageCategory(annotation_types=(Tableware,), spoken_name="tableware")
-    CUTLERY = StorageCategory(annotation_types=(Cutlery,), spoken_name="cutlery")
+    TABLEWARE = StorageCategory(annotation_type=Tableware, spoken_name="tableware")
+    CUTLERY = StorageCategory(annotation_type=Cutlery, spoken_name="cutlery")
     CLEANING_SUPPLIES = StorageCategory(
-        annotation_types=(CleaningSupply, DishwasherTab),
-        spoken_name="cleaning supplies",
+        annotation_type=CleaningSupply, spoken_name="cleaning supplies"
     )
-    TOYS = StorageCategory(annotation_types=(Toy,), spoken_name="toys")
+    TOYS = StorageCategory(annotation_type=Toy, spoken_name="toys")
 
     @classmethod
     def from_annotation_type(
@@ -176,7 +202,7 @@ class ObjectCategory(Enum):
                 member
                 for ancestor in annotation_type.__mro__
                 for member in cls
-                if ancestor in member.value.annotation_types
+                if ancestor is member.value.annotation_type
             ),
             None,
         )
@@ -214,9 +240,9 @@ class DetectedObjectCategory(Enum):
         class_name_prefixes=("milk_", "buttermilk_", "sojadrink_"),
         category=MilkDrink,
     )
+    SODA = ClassNameCategory(class_name_prefixes=("soda_",), category=Soda)
     DRINK = ClassNameCategory(
         class_name_prefixes=(
-            "soda_",
             "juice_",
             "water_",
             "icetea_",
@@ -227,6 +253,9 @@ class DetectedObjectCategory(Enum):
     )
     BREAKFAST_CEREAL = ClassNameCategory(
         class_name_prefixes=("cereal_", "muesli_"), category=BreakfastCereal
+    )
+    CHIPS_CAN = ClassNameCategory(
+        class_name_prefixes=("chips_pringles_", "chips_stacked_"), category=ChipsCan
     )
     SNACK = ClassNameCategory(
         class_name_prefixes=(
@@ -244,9 +273,24 @@ class DetectedObjectCategory(Enum):
         ),
         category=Snack,
     )
+    TOMATO_SOUP_CAN = ClassNameCategory(
+        class_name_prefixes=("tomatosoup_",), category=TomatoSoupCan
+    )
+    CONDIMENT = ClassNameCategory(
+        class_name_prefixes=(
+            "mayonnaise_",
+            "mustard_",
+            "ketchup_",
+            "sauce_",
+            "salt_",
+            "seasalt_",
+            "mill_salt",
+            "oregano_",
+        ),
+        category=Condiment,
+    )
     PANTRY_FOOD = ClassNameCategory(
         class_name_prefixes=(
-            "tomatosoup_",
             "soup_",
             "corn_",
             "fish_tuna",
@@ -266,14 +310,6 @@ class DetectedObjectCategory(Enum):
             "teabag_",
             "sprinkles_",
             "crispbread_",
-            "mayonnaise_",
-            "mustard_",
-            "ketchup_",
-            "sauce_",
-            "salt_",
-            "seasalt_",
-            "mill_salt",
-            "oregano_",
         ),
         category=PantryFood,
     )
@@ -309,7 +345,7 @@ class DetectedObjectCategory(Enum):
         class_name_prefixes=("pot_", "skillet_", "spatula_"), category=Cookware
     )
     DISHWASHER_TAB = ClassNameCategory(
-        class_name_prefixes=("dishwashertab",), category=DishwasherTab
+        class_name_prefixes=("dishwashertab",), category=DishwasherDetergent
     )
     CLEANING_SUPPLY = ClassNameCategory(
         class_name_prefixes=(
