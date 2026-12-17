@@ -107,8 +107,6 @@ test/krrood_test/test_ripple_down_rules/test_generated_rdrs
 *.lo
 *.o
 *.obj
-# meshes are Wavefront files, not compiled objects
-!semantic_digital_twin/resources/obj/*.obj
 
 # Precompiled Headers
 *.gch
@@ -180,6 +178,8 @@ CLAUDE.local.md
 # Some robokudo annotators have default models downloaded
 robokudo/src/robokudo/models/
 
+# SAM weights that ultralytics downloads into the working directory
+mobile_sam.pt
 # The collision matrix test writes its SRDF into the directory pytest runs from
 /test.srdf
 /test/test.srdf
