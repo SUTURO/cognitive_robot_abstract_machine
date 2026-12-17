@@ -12,6 +12,7 @@ import dataclasses
 import numpy as np
 import pytest
 
+import robokudo.world
 from robokudo.annotators.laundry.exceptions import GripperOpeningMissing
 from robokudo.annotators.laundry.laundry_grasp_pose import LaundryGraspPoseAnnotator
 from robokudo.cas import CAS
@@ -20,6 +21,8 @@ from robokudo.types.cv import Point2D
 from robokudo.types.laundry import BasketFootprint
 from robokudo.types.scene import ObjectHypothesis
 from semantic_digital_twin.datastructures.camera_resolution import CameraResolution
+from semantic_digital_twin.robots.hsrb import HSRBGripper
+from semantic_digital_twin.world import World
 
 from ..dataset.laundry_basket_on_floor import LaundryBasketScene
 from ..dataset.annotator_pipeline import update_in_pipeline
@@ -85,10 +88,27 @@ def test_the_grasp_keeps_half_the_gripper_opening_from_the_walls(
 
 def test_without_the_gripper_opening_the_walls_cannot_be_kept_clear(cas: CAS) -> None:
     """
-    The opening comes from the robot in use, so it has to be configured.
+    Without a configured opening, and with no gripper in RoboKudo's world to read it
+    off, the walls cannot be kept clear.
     """
     with pytest.raises(GripperOpeningMissing):
         update_in_pipeline(LaundryGraspPoseAnnotator(), cas)
+
+
+def test_the_gripper_opening_is_read_off_the_robot_in_robokudos_world(
+    hsr_world_copy: World,
+) -> None:
+    """
+    Without a configured opening, the grasp keeps clear by as much as the only two-
+    fingered gripper in RoboKudo's world opens.
+    """
+    robokudo.world.set_world(hsr_world_copy)
+    [hand] = hsr_world_copy.get_semantic_annotations_by_type(HSRBGripper)
+
+    assert (
+        LaundryGraspPoseAnnotator().gripper_maximum_opening()
+        == hand.separation_when_open
+    )
 
 
 # %% finding a top wide enough to be laundry

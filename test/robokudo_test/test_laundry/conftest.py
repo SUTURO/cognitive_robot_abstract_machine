@@ -22,12 +22,13 @@ from ..dataset.laundry_basket_on_floor import LaundryBasketScene, detected_laund
 
 
 @pytest.fixture
-def grasp_annotator() -> LaundryGraspPoseAnnotator:
+def grasp_annotator(_hsr_world_setup: World) -> LaundryGraspPoseAnnotator:
     """
     :return: A laundry grasp annotator for the HSRB's hand.
     """
+    [hand] = _hsr_world_setup.get_semantic_annotations_by_type(HSRBGripper)
     descriptor = LaundryGraspPoseAnnotator.Descriptor()
-    descriptor.parameters.gripper_maximum_opening = HSRBGripper.maximum_opening_width
+    descriptor.parameters.gripper_maximum_opening = hand.separation_when_open
     return LaundryGraspPoseAnnotator(descriptor=descriptor)
 
 

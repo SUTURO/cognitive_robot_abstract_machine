@@ -88,16 +88,25 @@ class FloorPlaneMissing(RoboKudoError, LookupError):
 class GripperOpeningMissing(RoboKudoError, ValueError):
     """
     The laundry grasp keeps the gripper's fingers clear of the basket's walls, but no
-    maximum opening of the gripper was configured.
+    maximum opening of the gripper was configured, and RoboKudo's world holds no single
+    two-fingered gripper to read it off.
+    """
+
+    gripper_count: int
+    """
+    How many two-fingered grippers RoboKudo's world holds.
     """
 
     def error_message(self) -> str:
-        return "The LaundryGraspPoseAnnotator has no gripper_maximum_opening."
+        return (
+            "The LaundryGraspPoseAnnotator has no gripper_maximum_opening, and "
+            f"RoboKudo's world holds {self.gripper_count} two-fingered grippers."
+        )
 
     def suggest_correction(self) -> str:
         return (
-            "set its descriptor's gripper_maximum_opening from the robot in use, for "
-            "example HSRBGripper.maximum_opening_width."
+            "join the world of the robot in use, which has to have one two-fingered "
+            "gripper, or set the descriptor's gripper_maximum_opening."
         )
 
 

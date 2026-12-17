@@ -19,6 +19,8 @@ from krrood_spatial_math.spatial_types import (
 from krrood.patterns.classproperty import classproperty
 from py_trees.common import Status
 
+from robokudo import world
+
 from robokudo.annotators.core import BaseAnnotator
 from robokudo.annotators.laundry.exceptions import (
     CameraImageAxisVertical,
@@ -38,6 +40,7 @@ from robokudo.types.laundry import (
 )
 from robokudo.types.scene import ObjectHypothesis
 from semantic_digital_twin.datastructures.camera_resolution import CameraResolution
+from semantic_digital_twin.robots.robot_part_mixins import HasTwoFingers
 from semantic_digital_twin.world_description.geometry import Color
 
 # %% annotator
@@ -132,9 +135,10 @@ class LaundryGraspPoseAnnotator(BaseAnnotator):
                 """
                 self.gripper_maximum_opening: float | None = None
                 """
-                The widest the robot's gripper opens, in metres. The grasp keeps half
-                of it between the grasp point and the basket's walls, so that the open
-                fingers clear them.
+                The widest the robot's gripper opens, in metres, or ``None`` to read it
+                off the only two-fingered gripper in RoboKudo's world. The grasp keeps
+                half of it between the grasp point and the basket's walls, so that the
+                open fingers clear them.
                 """
                 self.maximum_slope: float = 2.0
                 """
@@ -177,13 +181,13 @@ class LaundryGraspPoseAnnotator(BaseAnnotator):
         Annotate each laundry basket with the grasp on its laundry, where the camera
         measured depth on it, and show the laundry's heights above the floor.
 
-        :raises GripperOpeningMissing: If no maximum opening of the gripper is set.
+        :raises GripperOpeningMissing: If no maximum opening of the gripper is set and
+            RoboKudo's world holds not exactly one two-fingered gripper.
         :raises FloorPlaneMissing: If no plane was detected to measure heights from.
         :raises CameraImageAxisVertical: If the image's horizontal axis points straight
             up or down in the world.
         """
-        if self.descriptor.parameters.gripper_maximum_opening is None:
-            raise GripperOpeningMissing()
+        gripper_maximum_opening = self.gripper_maximum_opening()
         cas = self.get_cas()
         floors = CAS.filter_by_type(Plane, cas.annotations)
         if len(floors) == 0:
@@ -222,6 +226,7 @@ class LaundryGraspPoseAnnotator(BaseAnnotator):
                 heights=heights,
                 slopes=slopes,
                 depth=depth,
+                gripper_maximum_opening=gripper_maximum_opening,
             )
             if grasp is None:
                 continue
@@ -235,6 +240,24 @@ class LaundryGraspPoseAnnotator(BaseAnnotator):
         self.show_grasp_arrows_in_cloud(cas=cas, grasps=grasps, depth=depth)
         return Status.SUCCESS
 
+    def gripper_maximum_opening(self) -> float:
+        """
+        :return: The widest the robot's gripper opens, in metres: the configured
+            :attr:`Descriptor.Parameters.gripper_maximum_opening`, or else the
+            separation of the only two-fingered gripper in RoboKudo's world when open.
+        :raises GripperOpeningMissing: If none is configured and RoboKudo's world holds
+            not exactly one two-fingered gripper.
+        """
+        configured = self.descriptor.parameters.gripper_maximum_opening
+        if configured is not None:
+            return configured
+        grippers = world.world_instance().get_semantic_annotations_by_type(
+            HasTwoFingers
+        )
+        if len(grippers) != 1:
+            raise GripperOpeningMissing(gripper_count=len(grippers))
+        return grippers[0].separation_when_open
+
     def laundry_grasp(
         self,
         *,
@@ -242,6 +265,7 @@ class LaundryGraspPoseAnnotator(BaseAnnotator):
         heights: npt.NDArray[np.float64],
         slopes: npt.NDArray[np.float32],
         depth: RegisteredDepthImage,
+        gripper_maximum_opening: float,
     ) -> LaundryGraspAnnotation | None:
         """
         :param basket: A detected laundry basket with a mask.
@@ -249,11 +273,16 @@ class LaundryGraspPoseAnnotator(BaseAnnotator):
             elsewhere.
         :param slopes: How steeply the heights around each pixel rise.
         :param depth: The depth image the laundry was measured in.
+        :param gripper_maximum_opening: The widest the gripper opens, in metres.
         :return: The grasp on the highest graspable top of the laundry, or ``None`` if
             the laundry offers none or curves down there more sharply than cloth.
         """
         graspable_heights = self.graspable_heights(
-            basket=basket, heights=heights, slopes=slopes, depth=depth
+            basket=basket,
+            heights=heights,
+            slopes=slopes,
+            depth=depth,
+            gripper_maximum_opening=gripper_maximum_opening,
         )
         grasp_pixel = self.top_pixel(heights=graspable_heights, depth=depth)
         if grasp_pixel is None:
@@ -287,6 +316,7 @@ class LaundryGraspPoseAnnotator(BaseAnnotator):
         heights: npt.NDArray[np.float64],
         slopes: npt.NDArray[np.float32],
         depth: RegisteredDepthImage,
+        gripper_maximum_opening: float,
     ) -> npt.NDArray[np.float64]:
         """
         :param basket: A detected laundry basket with a mask.
@@ -294,6 +324,7 @@ class LaundryGraspPoseAnnotator(BaseAnnotator):
             elsewhere.
         :param slopes: How steeply the heights around each pixel rise.
         :param depth: The depth image the laundry and the basket were measured in.
+        :param gripper_maximum_opening: The widest the gripper opens, in metres.
         :return: The heights, ``NaN`` also at the laundry's edge, where the heights
             rise more steeply than :attr:`Descriptor.Parameters.maximum_slope` and
             closer to the basket's walls than half the gripper's opening.
@@ -322,7 +353,7 @@ class LaundryGraspPoseAnnotator(BaseAnnotator):
         clearances = BasketFootprint.from_points(points=basket_points).distances_inside(
             points=depth.world_points(color_pixels=np.column_stack([columns, rows]))
         )
-        clear = clearances >= parameters.gripper_maximum_opening / 2
+        clear = clearances >= gripper_maximum_opening / 2
         graspable_heights[rows[clear], columns[clear]] = steady_heights[
             rows[clear], columns[clear]
         ]

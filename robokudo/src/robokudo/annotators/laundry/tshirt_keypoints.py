@@ -31,14 +31,12 @@ from robokudo.types.scene import ObjectHypothesis
 from robokudo.types.tshirt_keypoints import (
     DetectedTShirtKeypoint,
     TShirtClassName,
+    TShirtKeypoint,
     TShirtKeypointAnnotation,
+    TShirtKeypointPosition,
 )
 from semantic_digital_twin.semantic_annotations.semantic_annotations import Table
 from semantic_digital_twin.world_description.geometry import Color
-from semantic_digital_twin.world_description.cloth import (
-    TShirtKeypoint,
-    TShirtKeypointPosition,
-)
 
 # %% annotator
 

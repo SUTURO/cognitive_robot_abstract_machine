@@ -56,7 +56,6 @@ from robokudo.types.annotation import PoseAnnotation
 from robokudo.types.laundry import LaundryBasketClassName, LaundryClassName
 from robokudo.types.scene import ObjectHypothesis
 from robokudo.utils.file_loader import FileLoader
-from semantic_digital_twin.robots.hsrb import HSRBGripper
 from semantic_digital_twin.semantic_annotations.semantic_annotations import (
     Cloth,
     LaundryBasket,
@@ -146,12 +145,12 @@ def test_a_tshirt_pile_query_answers_once_with_the_grasp(
     } <= subtree_types
 
 
-def test_the_tshirt_pile_grasp_keeps_the_hsrb_hand_clear_of_the_walls(
+def test_the_tshirt_pile_grasp_reads_the_hand_width_off_the_robot_in_use(
     scheduler: QueryBasedScheduler,
 ) -> None:
     """
-    The grasp keeps the open fingers of the robot in use, the HSRB, clear of the
-    basket's walls.
+    The engine sets no hand width, so the grasp keeps the open fingers of whichever
+    robot shares its world clear of the basket's walls.
     """
     route = scheduler.filter_fn(Query.Goal(query=DoingLaundryQuery.TSHIRT_PILE))
 
@@ -160,10 +159,7 @@ def test_the_tshirt_pile_grasp_keeps_the_hsrb_hand_clear_of_the_walls(
         for behaviour in scheduler.tasks[route].iterate()
         if isinstance(behaviour, LaundryGraspPoseAnnotator)
     ]
-    assert (
-        grasp_annotator.descriptor.parameters.gripper_maximum_opening
-        == HSRBGripper.maximum_opening_width
-    )
+    assert grasp_annotator.descriptor.parameters.gripper_maximum_opening is None
 
 
 def test_a_find_basket_query_answers_once_with_the_pose_of_the_basket(

@@ -49,16 +49,21 @@ from robokudo.descriptors.analysis_engines.subtree_tshirt_keypoints import Subtr
 from robokudo.types.annotation import Classification, Plane
 from robokudo.types.cv import Rect
 from robokudo.types.scene import ObjectHypothesis
-from robokudo.types.tshirt_keypoints import TShirtClassName, TShirtKeypointAnnotation
+from robokudo.types.tshirt_keypoints import (
+    Side,
+    TShirtClassName,
+    TShirtKeypoint,
+    TShirtKeypointAnnotation,
+)
 from robokudo.utils.annotation_conversion import TShirtKeypoints2ODConverter
+from krrood_spatial_math.spatial_types import Point3
 from semantic_digital_twin.semantic_annotations.semantic_annotations import (
-    LandmarkKnowledge,
     Table,
     TShirt,
     TShirtLandmark,
+    TShirtLandmarkPosition,
 )
 from semantic_digital_twin.world import World
-from semantic_digital_twin.world_description.cloth import Side, TShirtKeypoint
 
 from ..dataset.cloth_on_table import ClothOnTableScene
 from ..dataset.table_in_world import SquareTableInWorld
@@ -735,11 +740,11 @@ def annotated_t_shirt_hypothesis(
     return t_shirt_hypothesis
 
 
-def test_the_t_shirt_records_its_keypoints_as_observed_landmarks(
+def test_the_t_shirt_records_its_keypoints_as_landmarks(
     cas: CAS, annotated_t_shirt_hypothesis: ObjectHypothesis, perception_world: World
 ) -> None:
     """
-    The keypoints found on the T-shirt become observed landmarks of its body's T-shirt
+    The keypoints found on the T-shirt become landmarks of its body's T-shirt
     annotation, each where the keypoint was placed.
     """
     with perception_world.modify_world():
@@ -755,19 +760,49 @@ def test_the_t_shirt_records_its_keypoints_as_observed_landmarks(
     update_in_pipeline(TShirtKeypointConnector(), cas)
 
     expected = {
-        TShirtLandmark.from_keypoint(keypoint=detected.position.keypoint): (
-            detected.position.point.to_np()
-        )
+        detected.position.keypoint.landmark: detected.position.point.to_np()
         for detected in annotation.keypoints
     }
     assert {
         landmark_position.landmark for landmark_position in t_shirt.landmark_positions
     } == set(expected)
     for landmark_position in t_shirt.landmark_positions:
-        assert landmark_position.knowledge is LandmarkKnowledge.OBSERVED
         np.testing.assert_allclose(
             landmark_position.position.to_np(), expected[landmark_position.landmark]
         )
+
+
+def test_the_t_shirt_keeps_the_landmarks_its_keypoints_left_out(
+    cas: CAS, annotated_t_shirt_hypothesis: ObjectHypothesis, perception_world: World
+) -> None:
+    """
+    A landmark known before and not among the keypoints found stays where it was known,
+    since an arm or a fold may hide it.
+    """
+    root = perception_world.root
+    hidden = TShirtLandmarkPosition(
+        landmark=TShirtLandmark.LEFT_HEM,
+        position=Point3(0.1, 0.2, 0.3, reference_frame=root),
+    )
+    with perception_world.modify_world():
+        t_shirt = TShirt(
+            root=robokudo.world.find_believed_body(annotated_t_shirt_hypothesis),
+            class_label=TShirtClassName.T_SHIRT,
+        )
+        perception_world.add_semantic_annotation(t_shirt)
+        t_shirt.update_landmark_positions(landmark_positions=[hidden])
+    [annotation] = CAS.filter_by_type(
+        TShirtKeypointAnnotation, annotated_t_shirt_hypothesis.annotations
+    )
+    annotation.keypoints = [
+        detected
+        for detected in annotation.keypoints
+        if detected.position.keypoint.landmark is not TShirtLandmark.LEFT_HEM
+    ]
+
+    update_in_pipeline(TShirtKeypointConnector(), cas)
+
+    assert t_shirt.landmark_position(landmark=TShirtLandmark.LEFT_HEM) == hidden
 
 
 @pytest.mark.usefixtures("annotator_output_buffer", "annotated_t_shirt_hypothesis")
@@ -777,6 +812,35 @@ def test_keypoints_on_a_body_not_annotated_as_t_shirt_are_refused(cas: CAS) -> N
     """
     with pytest.raises(TShirtNotAnnotated):
         update_in_pipeline(TShirtKeypointConnector(), cas)
+
+
+# %% the keypoint names
+
+
+def test_every_landmark_is_the_landmark_of_exactly_one_keypoint() -> None:
+    """
+    The aRTF keypoints and the landmarks of the semantic digital twin name the same
+    twelve points.
+    """
+    assert sorted(keypoint.landmark for keypoint in TShirtKeypoint) == sorted(
+        TShirtLandmark
+    )
+
+
+def test_a_waist_keypoint_is_the_hem_corner_on_its_side() -> None:
+    """
+    ARTF calls the hem corners the waist.
+    """
+    assert TShirtKeypoint.WAIST_LEFT.landmark is TShirtLandmark.LEFT_HEM
+    assert TShirtKeypoint.WAIST_RIGHT.landmark is TShirtLandmark.RIGHT_HEM
+
+
+def test_a_keypoint_mirrored_is_the_same_point_on_the_other_side() -> None:
+    """
+    Mirroring swaps left and right and leaves the rest of the point's identity alone.
+    """
+    assert TShirtKeypoint.SLEEVE_LEFT_TOP.mirrored == TShirtKeypoint.SLEEVE_RIGHT_TOP
+    assert all(keypoint.mirrored.mirrored == keypoint for keypoint in TShirtKeypoint)
 
 
 # %% the subtree

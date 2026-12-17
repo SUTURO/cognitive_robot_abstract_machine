@@ -31,7 +31,6 @@ from robokudo.idioms import pipeline_init
 from robokudo.pipeline import Pipeline
 from robokudo.tree_components.query_based_task_scheduler import QueryBasedScheduler
 from robokudo.utils.file_loader import FileLoader
-from semantic_digital_twin.robots.hsrb import HSRBGripper
 
 # %% queries
 
@@ -87,9 +86,7 @@ class AnalysisEngine(AnalysisEngineInterface):
         task_scheduling.add_child(
             QueryBasedScheduler(
                 tasks={
-                    DoingLaundryQuery.TSHIRT_PILE: TShirtPileSubtree(
-                        gripper_maximum_opening=HSRBGripper.maximum_opening_width,
-                    ).implementation(),
+                    DoingLaundryQuery.TSHIRT_PILE: TShirtPileSubtree().implementation(),
                     DoingLaundryQuery.FIND_BASKET: FindBasketSubtree().implementation(),
                     DoingLaundryQuery.FOLDING_KEYPOINTS: TShirtKeypointsSubtree(
                         keypoint_model_directory=FileLoader.get_path_to_file_in_ros_package(

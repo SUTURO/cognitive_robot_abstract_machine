@@ -14,7 +14,7 @@ import torch
 from transformers import VitPoseForPoseEstimation
 
 from robokudo.types.cv import Rect
-from semantic_digital_twin.world_description.cloth import Side, TShirtKeypoint
+from robokudo.types.tshirt_keypoints import Side, TShirtKeypoint
 
 # %% estimated pixels
 

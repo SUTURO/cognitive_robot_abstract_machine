@@ -36,11 +36,6 @@ class Subtree(SubtreeInterface):
     semantic digital twin, and answers the query with the grasp.
     """
 
-    gripper_maximum_opening: float
-    """
-    The widest the gripper of the robot in use opens, in metres.
-    """
-
     def name(self) -> str:
         """
         :return: ``tshirt_pile``, the name of the subtree.
@@ -60,11 +55,6 @@ class Subtree(SubtreeInterface):
         ]
         detection_descriptor.parameters.precision_mode = True
 
-        grasp_descriptor = LaundryGraspPoseAnnotator.Descriptor()
-        grasp_descriptor.parameters.gripper_maximum_opening = (
-            self.gripper_maximum_opening
-        )
-
         sequence = Sequence("T-shirt Pile", memory=True)
         sequence.add_children(
             [
@@ -72,7 +62,7 @@ class Subtree(SubtreeInterface):
                     name="LaundryBasketDetection", descriptor=detection_descriptor
                 ),
                 PlaneAnnotator(name="FloorPlaneDetection"),
-                LaundryGraspPoseAnnotator(descriptor=grasp_descriptor),
+                LaundryGraspPoseAnnotator(),
                 LaundryWorldSubtree(
                     behaviour_name_prefix="TShirtPile"
                 ).implementation(),
