@@ -552,6 +552,28 @@ class KinematicallySimulatedPlanExecutor(SimulatedPlanExecutor):
 
 
 @dataclass(kw_only=True)
+class DrivingKinematicallySimulatedPlanExecutor(KinematicallySimulatedPlanExecutor):
+    """
+    Performs plans kinematically with a base that drives to every pose it navigates to:
+    :attr:`plan_adaptations` is stripped of
+    :class:`~coraplex.robot_plans.plan_transformations.WriteTheOdometryInsteadOfCommandingAPose`.
+    """
+
+    def __post_init__(self) -> None:
+        """
+        Remove every
+        :class:`~coraplex.robot_plans.plan_transformations.WriteTheOdometryInsteadOfCommandingAPose`
+        from :attr:`plan_adaptations` before the executor is set up.
+        """
+        self.plan_adaptations = [
+            plan_adaptation
+            for plan_adaptation in self.plan_adaptations
+            if not isinstance(plan_adaptation, WriteTheOdometryInsteadOfCommandingAPose)
+        ]
+        super().__post_init__()
+
+
+@dataclass(kw_only=True)
 class PhysicallySimulatedPlanExecutor(SimulatedPlanExecutor):
     """
     Ticks the plan's statechart against a physically simulated world, whose servos take
