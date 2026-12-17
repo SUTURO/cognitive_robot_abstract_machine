@@ -13,8 +13,10 @@ from dataclasses import dataclass, field
 from datetime import timedelta
 from enum import StrEnum
 
+from coraplex.demonstrations import RobotDemonstration
 from coraplex.perception import RoboKudoQuerying
 from coraplex.plans.context_extensions import RobotAccess
+from coraplex.plans.executors import PhysicallySimulatedPlanExecutor
 from coraplex.robot_plans.actions.core.navigation import (
     LookAtAction,
     PathPlanningNavigateAction,
@@ -24,11 +26,18 @@ from coraplex.robot_plans.actions.core.speech import TalkAction
 from cramph.composites import Sequence
 from cramph.statechart import Statechart
 from krrood.patterns.called_positionally import called_positionally
-from krrood_spatial_math.spatial_types import Pose
+from krrood_spatial_math.spatial_types import HomogeneousTransformationMatrix, Pose
+from semantic_digital_twin.collision_checking.collision_rules import (
+    AllowCollisionBetweenGroups,
+)
 from semantic_digital_twin.datastructures.definitions import TorsoState
+from semantic_digital_twin.predefined_maps.kitchen_environment import KitchenEnvironment
+from semantic_digital_twin.robots.hsrb import HSRB
+from semantic_digital_twin.semantic_annotations.semantic_annotations import Floor
+from semantic_digital_twin.specifications.robots import RobotSpecification
+from semantic_digital_twin.specifications.worlds import WorldSpecification
 from typing_extensions import TYPE_CHECKING
 
-from demo_furniture_navigation import NavigationDemonstration
 from m1.manipulation import ArmManipulation, Manipulation, PlacementTarget
 from m1.robot_perception import (
     CameraPerception,
@@ -42,10 +51,10 @@ from m1.stations import Station
 
 if TYPE_CHECKING:
     from coraplex.plans.executors import PlanExecutor
-    from cramph.context import StatechartContext
+    from cramph.context import ContextExtension, StatechartContext
     from cramph.node import StatechartNode
     from krrood.entity_query_language.query.match import Match
-    from semantic_digital_twin.robots.robot_parts import Arm
+    from semantic_digital_twin.robots.robot_parts import AbstractRobot, Arm
     from semantic_digital_twin.semantic_annotations.mixins import HasRootBody
     from semantic_digital_twin.world import World
 
@@ -123,15 +132,43 @@ class ObjectTransport:
 
 
 @dataclass(kw_only=True)
-class PickAndPlaceDemonstration(HasKitchenScene, NavigationDemonstration):
+class PickAndPlaceDemonstration(HasKitchenScene, RobotDemonstration):
     """
     The HSR starts in the door, carries out :attr:`transports` one after the other, then
     picks up the dishwasher tab and asks for the dishwasher to be opened.
     """
 
+    used_robot: type[AbstractRobot] = HSRB
+    """
+    The robot that handles the objects.
+    """
+
     ros_node_name: str = "hsr_pick_and_place_m1_demo"
     """
     Name of the node this demonstration registers.
+    """
+
+    executor_type: type[PlanExecutor] = PhysicallySimulatedPlanExecutor
+    """
+    The executor running the plan, which by default performs it in MuJoCo.
+    """
+
+    collision_avoidance: bool = True
+    """
+    Whether collision avoidance is added to every motion state chart of this run.
+    """
+
+    robot_start: HomogeneousTransformationMatrix = field(
+        default_factory=lambda: HomogeneousTransformationMatrix.from_xyz_rpy(x=0, y=0)
+    )
+    """
+    Where the HSR stands before the plan begins.
+    """
+
+    obstacle_clearance: float = 0.4
+    """
+    How much further than its base radius the HSR keeps away from furniture and walls, in
+    meters, along its whole drive, so that its parked arm passes them too.
     """
 
     scene: KitchenScene = field(default_factory=KitchenScene.create_challenge_setup)
@@ -202,6 +239,40 @@ class PickAndPlaceDemonstration(HasKitchenScene, NavigationDemonstration):
     How far the base may be from a station it drives to, in meters and in radians, to
     count as arrived.
     """
+
+    # %% the world
+
+    def scene_specification(self) -> WorldSpecification:
+        return WorldSpecification(world_source=KitchenEnvironment())
+
+    def robot_specification(self) -> RobotSpecification:
+        return RobotSpecification(
+            semantic_annotation_type=self.used_robot,
+            odometry_T_robot_start=self.robot_start,
+        )
+
+    def acquire_world(self) -> World:
+        """
+        Obtain the world as :meth:`~coraplex.demonstrations.RobotDemonstration.acquire_world`
+        does, in which the whole HSR may touch the kitchen's floors.
+        """
+        world = super().acquire_world()
+        [robot] = world.get_semantic_annotations_by_type(self.used_robot)
+        with world.modify_world():
+            world.collision_manager.add_ignore_collision_rule(
+                AllowCollisionBetweenGroups(
+                    body_group_a=robot.bodies_with_collision,
+                    body_group_b=[
+                        floor.root
+                        for floor in world.get_semantic_annotations_by_type(Floor)
+                    ],
+                )
+            )
+        return world
+
+    def build_context_extensions(self, world: World) -> list[ContextExtension]:
+        [robot] = world.get_semantic_annotations_by_type(self.used_robot)
+        return [RobotAccess(robot=robot)]
 
     # %% the parts of the others
 
