@@ -66,7 +66,7 @@ class PumasTopic(StrEnum):
 
 
 @dataclass(eq=False, repr=False, kw_only=True)
-class PumasNavigation(SucceedsOnObservingTrue, MotionStatechartNode):
+class PumasNavigation(MotionStatechartNode, SucceedsOnObservingTrue):
     """
     Has the running Pumas navigation drive the base of :attr:`drive` to
     :attr:`goal_position`, facing the way it travels, and succeeds once the base stands

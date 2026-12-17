@@ -2726,7 +2726,10 @@ def test_a_surface_search_detects_above_the_top_but_not_under_the_table(
     )
     [first_look, *_] = search.looks
     detection_box = first_look.detect.detection_box
-    assert (detection_box.contains(on_top), detection_box.contains(underneath)) == (
+    assert (
+        detection_box.contains(point=on_top),
+        detection_box.contains(point=underneath),
+    ) == (
         True,
         False,
     )
