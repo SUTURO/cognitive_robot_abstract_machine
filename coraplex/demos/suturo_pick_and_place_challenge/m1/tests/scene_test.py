@@ -12,7 +12,7 @@ from __future__ import annotations
 import pytest
 
 from m1.robot_perception import ChallengeObjectClassNames
-from m1.scene import KitchenScene, MeshPlacement, ObjectPlacement
+from m1.scene import ChallengeObject, KitchenScene, MeshPlacement, ObjectPlacement
 from perception.robokudo_pipeline.textured_objects import TexturedObject
 
 # %% the meshes of the objects
@@ -52,3 +52,42 @@ def test_object_looks_like_its_textured_mesh(
     """
     assert isinstance(placement, MeshPlacement)
     assert placement.mesh_file == textured_object.mesh_file
+
+
+def test_object_is_built_without_its_texture() -> None:
+    """
+    MuJoCo reads no JPEG texture, so every object of the challenge setup is built from
+    an untextured copy of its mesh.
+    """
+    scene = KitchenScene.create_challenge_setup()
+    placements = [
+        placement
+        for placements in [*scene.table_objects.values(), *scene.shelf_objects]
+        for placement in placements
+    ]
+    textured_shapes = [
+        placement.body_name
+        for placement in placements
+        for shape in placement.create_body_specification().shapes
+        if shape.is_textured
+    ]
+    assert textured_shapes == []
+
+
+# %% the shelf
+
+
+def test_cola_stands_on_the_shelf_as_a_fanta_can() -> None:
+    """
+    ``iai_objects`` has no mesh of a cola can, so the cola on the shelf is shaped like
+    the Fanta can.
+    """
+    scene = KitchenScene.create_challenge_setup()
+    [cola] = [
+        placement
+        for placements in scene.shelf_objects
+        for placement in placements
+        if placement.body_name is ChallengeObject.COLA
+    ]
+    assert isinstance(cola, MeshPlacement)
+    assert cola.mesh_file == TexturedObject.SODA_FANTA_CAN_ZERO.mesh_file
