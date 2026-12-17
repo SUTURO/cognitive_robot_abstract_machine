@@ -27,7 +27,7 @@ from perception.shelf_ontology import DetectedObjectCategory, ObjectCategory
         (ChallengeObject.CHIPS, ObjectCategory.SNACKS),
         (ChallengeObject.CEREAL, ObjectCategory.FOOD),
         (ChallengeObject.SOUP, ObjectCategory.FOOD),
-        (ChallengeObject.MAYONNAISE, ObjectCategory.FOOD),
+        (ChallengeObject.MILK, ObjectCategory.DRINKS),
         (ChallengeObject.DISHWASHER_TAB, ObjectCategory.CLEANING_SUPPLIES),
     ],
     ids=str,

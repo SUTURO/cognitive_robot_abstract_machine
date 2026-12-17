@@ -200,7 +200,7 @@ class PickAndPlaceDemonstration(HasKitchenScene, RobotDemonstration):
                 destination=Station.DINING_TABLE,
             ),
             ObjectTransport(
-                transported_object=ChallengeObject.MAYONNAISE,
+                transported_object=ChallengeObject.MILK,
                 source=Station.SMALL_TABLE,
                 destination=Station.DINING_TABLE,
                 neighbour=ChallengeObject.CEREAL,

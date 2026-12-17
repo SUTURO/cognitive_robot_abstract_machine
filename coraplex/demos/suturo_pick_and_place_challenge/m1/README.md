@@ -6,7 +6,7 @@ The HSR starts in the door and tidies up the kitchen:
 2. Soup from the dining table onto an empty shelf layer
 3. Chips from the dining table into the trash can
 4. Cereal from the small extra table (`coffee_table`) onto the dining table
-5. Mayonnaise from the small table onto the dining table, next to the cereal
+5. Milk from the small table onto the dining table, next to the cereal
 6. Picks up the dishwasher tab from the small table, carries it to the dishwasher, asks for the dishwasher to be opened
    and waits 10 seconds
 
