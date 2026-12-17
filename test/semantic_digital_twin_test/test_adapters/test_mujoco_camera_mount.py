@@ -102,7 +102,7 @@ def camera_simulation(camera_facing_a_box: CameraFacingABox) -> Iterator[MujocoS
     MujocoCamera.mount(camera=camera)
     simulation = MujocoSim(world=camera.root._world, headless=True)
     simulation.start_stepped_simulation()
-    simulation.step_simulation(timedelta(milliseconds=10))
+    simulation.step_simulation(duration=timedelta(milliseconds=10))
     yield simulation
     simulation.stop_simulation()
 

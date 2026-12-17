@@ -884,7 +884,7 @@ def test_the_plan_captures_frames_through_the_simulated_perception(
         used_robot=MinimalRobot,
         simulated_perception=simulated_perception,
     )
-    executor = demonstration.create_executor(cylinder_bot_world)
+    executor = demonstration.create_executor(world=cylinder_bot_world)
 
     executor.context.require_extension(
         extension_type=CameraFrameCapture
@@ -906,7 +906,7 @@ def test_candidates_tried_in_a_copy_of_the_world_capture_no_frames(
         simulated_perception=RecordingSimulatedPerception(),
     )
 
-    executor = demonstration.create_executor(cylinder_bot_world)
+    executor = demonstration.create_executor(world=cylinder_bot_world)
 
     assert not any(
         isinstance(extension, CameraFrameCapture)

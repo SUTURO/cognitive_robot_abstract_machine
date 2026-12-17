@@ -269,10 +269,10 @@ class LabMilkTransportDemonstration(RobotDemonstration):
             odometry_T_robot_start=self.robot_start,
         )
 
-    def is_scene_populated(self, world: World) -> bool:
+    def is_scene_populated(self, *, world: World) -> bool:
         return world.is_kinematic_structure_entity_in_world_by_name(name=SceneBody.MILK)
 
-    def populate_scene(self, world: World) -> None:
+    def populate_scene(self, *, world: World) -> None:
         """
         Stand the milk on the counter, free to be picked up, see
         :meth:`RobotDemonstration.populate_scene`.
@@ -321,14 +321,14 @@ class LabMilkTransportDemonstration(RobotDemonstration):
             )
         return world
 
-    def build_context_extensions(self, world: World) -> list[ContextExtension]:
+    def build_context_extensions(self, *, world: World) -> list[ContextExtension]:
         return [
             RobotAccess(
                 robot=world.get_semantic_annotations_by_type(semantic_annotation_type=self.used_robot)[0]
             )
         ]
 
-    def segment_events(self, world: World) -> AbstractContextManager:
+    def segment_events(self, *, world: World) -> AbstractContextManager:
         """
         Detect the milk being grasped, picked up and placed, see
         :meth:`RobotDemonstration.segment_events`.
@@ -339,7 +339,7 @@ class LabMilkTransportDemonstration(RobotDemonstration):
             detector_types=(PickUpDetector, PlacingDetector, GraspDetector),
         )
 
-    def build_statechart(self, context: StatechartContext) -> Statechart:
+    def build_statechart(self, *, context: StatechartContext) -> Statechart:
         robot = context.require_extension(extension_type=RobotAccess).robot
 
         [milk] = context.world.get_semantic_annotations_by_type(semantic_annotation_type=Milk)
@@ -382,7 +382,7 @@ class LabMilkTransportDemonstration(RobotDemonstration):
         )
         return statechart
 
-    def build_simulation(self, world: World) -> MujocoSim:
+    def build_simulation(self, *, world: World) -> MujocoSim:
         """
         Build the physics of :meth:`RobotDemonstration.build_simulation` with the contacts
         of :attr:`friction_cone`, :attr:`impedance_ratio` and :attr:`no_slip_iterations`.

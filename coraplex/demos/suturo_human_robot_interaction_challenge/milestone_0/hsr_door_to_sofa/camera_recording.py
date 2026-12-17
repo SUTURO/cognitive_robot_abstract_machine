@@ -314,7 +314,7 @@ class RecordedDoorToSofaDemonstration(OneLookDoorToSofaDemonstration):
         self.replay.start()
         return world
 
-    def build_context_extensions(self, world: World) -> list[ContextExtension]:
+    def build_context_extensions(self, *, world: World) -> list[ContextExtension]:
         """
         As :meth:`OneLookDoorToSofaDemonstration.build_context_extensions`, with the
         perception answered by RoboKudo.

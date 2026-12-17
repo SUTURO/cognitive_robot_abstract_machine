@@ -138,7 +138,7 @@ class KitchenNavigationDemonstration(RobotDemonstration):
             odometry_T_robot_start=self.robot_start,
         )
 
-    def is_scene_populated(self, world: World) -> bool:
+    def is_scene_populated(self, *, world: World) -> bool:
         return world.is_kinematic_structure_entity_in_world_by_name(name="sofa")
 
     def acquire_world(self) -> World:
@@ -160,14 +160,14 @@ class KitchenNavigationDemonstration(RobotDemonstration):
             )
         return world
 
-    def build_context_extensions(self, world: World) -> list[ContextExtension]:
+    def build_context_extensions(self, *, world: World) -> list[ContextExtension]:
         return [
             RobotAccess(
                 robot=world.get_semantic_annotations_by_type(semantic_annotation_type=self.used_robot)[0]
             )
         ]
 
-    def build_statechart(self, context: StatechartContext) -> Statechart:
+    def build_statechart(self, *, context: StatechartContext) -> Statechart:
         robot = context.require_extension(extension_type=RobotAccess).robot
         goal = Pose2Dimensional.from_xy_yaw(
             x=self.goal_x,

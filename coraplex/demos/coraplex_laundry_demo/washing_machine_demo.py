@@ -68,24 +68,24 @@ class LaundryDemonstration(RobotDemonstration):
     def robot_specification(self) -> RobotSpecification:
         return RobotSpecification(semantic_annotation_type=self.used_robot)
 
-    def is_scene_populated(self, world: World) -> bool:
+    def is_scene_populated(self, *, world: World) -> bool:
         return bool(world.get_semantic_annotations_by_type(semantic_annotation_type=WashingMachine))
 
-    def populate_scene(self, world: World) -> None:
+    def populate_scene(self, *, world: World) -> None:
         """
         Crack the door of the washing machine open by :attr:`door_crack_angle`.
         """
         [door] = self._washing_machine(world=world).doors
         door.root.parent_connection.position = self.door_crack_angle
 
-    def build_context_extensions(self, world: World) -> list[ContextExtension]:
+    def build_context_extensions(self, *, world: World) -> list[ContextExtension]:
         return [
             RobotAccess(
                 robot=world.get_semantic_annotations_by_type(semantic_annotation_type=self.used_robot)[0]
             )
         ]
 
-    def build_statechart(self, context: StatechartContext) -> Statechart:
+    def build_statechart(self, *, context: StatechartContext) -> Statechart:
         """
         Park the arms, drive to the washing machine and open the door with the arm whose wrist is closest to the door
         handle, by reaching over the rim of the door ring at its grip recess, the

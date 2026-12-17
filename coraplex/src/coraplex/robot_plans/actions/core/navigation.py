@@ -427,10 +427,12 @@ class PathPlanningNavigateAction(
             target_frame=self.world.root,
         )
         level_floors = self._floors_level_with(floor=start_floor)
+        # The start floor comes first, so a target on it is planned to on it alone, even
+        # where another floor of the storey, such as the one below a mat, holds it too.
         target_floor = next(
             (
                 floor
-                for floor in level_floors
+                for floor in [start_floor, *level_floors]
                 if self._footprint_contains(floor=floor, position=target_position)
             ),
             start_floor,

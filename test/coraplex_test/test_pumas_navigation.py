@@ -494,7 +494,7 @@ def test_the_action_has_pumas_drive_to_the_position_before_the_base_turns(
         context=StatechartContext.with_extensions(world=world, extensions=extensions)
     )
 
-    executor.prepare(statechart_of(executor, action))
+    executor.prepare(statechart=statechart_of(executor, action))
 
     navigation, turn = action.nodes
     expected_goal = robot.mobile_base.pose_facing(heading=planar_goal_pose)
@@ -555,7 +555,7 @@ def test_a_navigation_of_a_plan_is_driven_by_pumas(hsr_apartment_context):
         )
     )
 
-    executor.prepare(statechart_of(executor, plan))
+    executor.prepare(statechart=statechart_of(executor, plan))
 
     [pumas_navigation] = plan.nodes
     assert isinstance(pumas_navigation, PumasNavigateAction)
@@ -576,7 +576,7 @@ def test_the_navigations_an_action_creates_are_driven_by_pumas(hsr_apartment_con
         context=StatechartContext.with_extensions(world=world, extensions=extensions)
     )
 
-    executor.prepare(statechart_of(executor, action))
+    executor.prepare(statechart=statechart_of(executor, action))
 
     assert [type(step) for step in action.nodes] == [
         PumasNavigateAction,

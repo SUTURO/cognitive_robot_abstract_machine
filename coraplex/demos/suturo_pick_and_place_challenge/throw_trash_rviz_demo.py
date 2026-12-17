@@ -239,10 +239,10 @@ class FloorToTrashCanDemonstration(RobotDemonstration):
             localization_pose=self.robot_start.homogeneous_matrix,
         )
 
-    def is_scene_populated(self, world: World) -> bool:
+    def is_scene_populated(self, *, world: World) -> bool:
         return world.is_kinematic_structure_entity_in_world_by_name(name=SceneBody.MILK)
 
-    def populate_scene(self, world: World) -> None:
+    def populate_scene(self, *, world: World) -> None:
         """
         Unlike :meth:`RobotDemonstration.populate_scene`, moves the trash can to
         :attr:`trash_can_spot` and stands the milk on the floor at :attr:`milk_start`.
@@ -271,12 +271,12 @@ class FloorToTrashCanDemonstration(RobotDemonstration):
             self.milk_start, milk.root
         )
 
-    def create_executor(self, world: World) -> PlanExecutor:
+    def create_executor(self, *, world: World) -> PlanExecutor:
         """
         Does what :meth:`RobotDemonstration.create_executor` does, and lets a kinematic
         simulation run at :attr:`real_time_factor`.
         """
-        executor = super().create_executor(world)
+        executor = super().create_executor(world=world)
         if self.real_time_factor is None or not isinstance(
             executor, KinematicallySimulatedPlanExecutor
         ):
@@ -285,10 +285,10 @@ class FloorToTrashCanDemonstration(RobotDemonstration):
         executor.pacer.pace_ticks_of(context=executor.context)
         return executor
 
-    def build_context_extensions(self, world: World) -> list[ContextExtension]:
+    def build_context_extensions(self, *, world: World) -> list[ContextExtension]:
         return [RobotAccess(robot=world.get_semantic_annotations_by_type(semantic_annotation_type=self.used_robot)[0])]
 
-    def build_statechart(self, context: StatechartContext) -> Statechart:
+    def build_statechart(self, *, context: StatechartContext) -> Statechart:
         world = context.world
         hsrb = context.require_extension(extension_type=RobotAccess).robot
         [arm] = hsrb.all_arms

@@ -349,10 +349,10 @@ class NavigateWithPumas(PlanTransformation[NavigateAction]):
     threshold of the turn on the spot.
     """
 
-    def is_applicable(self, plan_node: NavigateAction) -> bool:
+    def is_applicable(self, *, plan_node: NavigateAction) -> bool:
         return True
 
-    def apply(self, plan_node: NavigateAction) -> None:
+    def apply(self, *, plan_node: NavigateAction) -> None:
         plan_node.statechart.replace(
             node=plan_node,
             replacement=PumasNavigateAction(

@@ -182,6 +182,9 @@ from semantic_digital_twin.specifications.kinematic_structure_entities import (
 from semantic_digital_twin.specifications.robots import RobotSpecification
 from semantic_digital_twin.specifications.worlds import WorldSpecification
 from semantic_digital_twin.world import World
+from semantic_digital_twin.world_description.graph_of_convex_sets.adjoining import (
+    express_planar_point,
+)
 from semantic_digital_twin.world_description.connections import (
     ActiveConnection1DOF,
     DifferentialDrive,
@@ -1044,7 +1047,9 @@ def test_gcs_navigation_plans_from_the_given_start(multiple_robot_apartment_cont
     )
     attach_to_statechart(action, extensions)
 
-    first_waypoint = world.transform(spatial_object=action._waypoints()[0], target_frame=world.root)
+    first_waypoint = express_planar_point(
+        world=world, point=action._waypoints()[0], target_frame=world.root
+    )
     assert (float(first_waypoint.x), float(first_waypoint.y)) == pytest.approx(
         (float(start.x), float(start.y))
     )
@@ -2518,7 +2523,7 @@ def test_a_pick_up_only_gets_ready_to_drive_before_it_drives(
         ]
     )
 
-    executor.prepare(statechart_of(executor, Sequence(nodes=[move_and_pick_up])))
+    executor.prepare(statechart=statechart_of(executor, Sequence(nodes=[move_and_pick_up])))
 
     assert [type(step) for step in move_and_pick_up.nodes] == [
         GetReadyToDriveAction,
@@ -2558,7 +2563,7 @@ def lifted_pick_up_from(*, robot: HSRB, surface_name: str) -> MoveAndPickUpActio
             ),
         ]
     )
-    executor.prepare(statechart_of(executor, Sequence(nodes=[move_and_pick_up])))
+    executor.prepare(statechart=statechart_of(executor, Sequence(nodes=[move_and_pick_up])))
     return move_and_pick_up
 
 

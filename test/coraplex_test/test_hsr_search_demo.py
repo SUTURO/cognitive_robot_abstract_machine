@@ -73,12 +73,12 @@ class ContactRecordingSimulation(MujocoSim):
         the robot's body.
         """
 
-    def step_simulation(self, duration: timedelta) -> None:
+    def step_simulation(self, *, duration: timedelta) -> None:
         """
         :meth:`MujocoSim.step_simulation`, after which the bodies of the scene that
         touch the robot are added to :attr:`scene_bodies_touched_by`.
         """
-        super().step_simulation(duration)
+        super().step_simulation(duration=duration)
         robot_body_names = {body.name.name for body in self.robot.bodies}
         for robot_body_name in robot_body_names:
             touched = self.simulator.get_contact_bodies(

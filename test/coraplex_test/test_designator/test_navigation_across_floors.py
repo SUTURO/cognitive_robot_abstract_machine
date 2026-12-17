@@ -92,9 +92,9 @@ def test_path_leads_around_an_obstacle_on_the_straight_line(kitchen_lab):
         scale=Scale(x=side_length, y=side_length, z=1.0),
         color=Color(hue=0.0, saturation=1.0, value=1.0),
     ).spawn(
-        kitchen_lab,
+        world=kitchen_lab,
         parent_T_self=HomogeneousTransformationMatrix3Dimensional.from_xyz_rpy(
-            *obstacle_position, 0.5
+            x=obstacle_position[0], y=obstacle_position[1], z=0.5
         ),
     )
     [robot] = kitchen_lab.get_semantic_annotations_by_type(semantic_annotation_type=HSRB)

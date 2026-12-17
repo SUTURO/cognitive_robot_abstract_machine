@@ -1614,7 +1614,9 @@ def reported_region(pr2_apartment_context) -> Region:
         name="reported_region",
         scale=Scale(x=0.5, y=0.5, z=0.5),
         parent_T_self=HomogeneousTransformationMatrix3Dimensional.from_xyz_rpy(
-            *PERCEIVED_MILK_POSITION
+            x=PERCEIVED_MILK_POSITION[0],
+            y=PERCEIVED_MILK_POSITION[1],
+            z=PERCEIVED_MILK_POSITION[2],
         ),
     ).spawn(world=world)
 
@@ -1627,8 +1629,8 @@ def seat_report(occupied: bool, seat_place: Region | None = None) -> ReportedObj
     :return: A seat the stand-in pipeline reports at :data:`PERCEIVED_MILK_POSITION`.
     """
     return ReportedObject(
-        "",
-        PERCEIVED_MILK_POSITION,
+        class_label="",
+        position=PERCEIVED_MILK_POSITION,
         uid="" if seat_place is None else seat_place.name.name,
         attribute=[SeatQueryTerm.OCCUPIED if occupied else SeatQueryTerm.FREE],
     )
@@ -1808,7 +1810,7 @@ def test_detect_seats_action_asks_robokudo_on_the_real_robot(
         look_targets=[Pose3Dimensional.from_xyz_rpy(reference_frame=reported_region)]
     )
     executor = robot_executor(extensions)
-    executor.prepare(statechart_of(executor, plan))
+    executor.prepare(statechart=statechart_of(executor, plan))
 
     tasks = [node for node in plan.descendants if isinstance(node, SeatPerceptionTask)]
     assert [task.answered_by for task in tasks] == [PerceptionSource.ROBOKUDO]
