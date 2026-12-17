@@ -40,6 +40,7 @@ from coraplex.robot_plans.plan_transformations import (
     CloseFingersToObjectWidth,
     DetectWithRoboKudo,
     LetContactCarryTheBodies,
+    WriteTheOdometryInsteadOfCommandingAPose,
 )
 from coraplex.robot_plans.robot_specific_plan_transformations import (
     DriveWithTheDifferentialDrive,
@@ -78,7 +79,6 @@ from giskardpy.motion_statechart.ros_context import RosNodeAccess
 from giskardpy.qp.exceptions import InfeasibleException
 from giskardpy.motion_statechart.tasks.drive_tasks import StraightLineBaseGoal
 from giskardpy.qp.qp_controller_config import QPControllerConfig
-from krrood.patterns.classproperty import classproperty
 from krrood.symbolic_math.symbolic_math import logic_or
 from semantic_digital_twin.robots.robot_part_mixins import HasTwoFingers
 
@@ -540,27 +540,37 @@ class KinematicallySimulatedPlanExecutor(SimulatedPlanExecutor):
     """
 
     plan_adaptations: list[PlanTransformation] = field(
-        default_factory=lambda: (
-            KinematicallySimulatedPlanExecutor.default_plan_adaptations
-        ),
+        default_factory=lambda: [
+            WriteTheOdometryInsteadOfCommandingAPose(),
+            KeepStretchInFrontOfTheContainerItCloses(),
+        ],
         kw_only=True,
     )
-    """
-    The plan transformations adapting every plan to being performed kinematically, by
-    default :attr:`default_plan_adaptations`.
-    """
-
-    @classproperty
-    def default_plan_adaptations(cls) -> list[PlanTransformation]:
-        """
-        :return: New instances of the plan transformations a kinematic simulation adapts
-            every plan with unless it is given others; none of them puts the base at its
-            goal, so it drives there.
-        """
-        return [KeepStretchInFrontOfTheContainerItCloses()]
 
     def create_qp_controller_config(self) -> QPControllerConfig:
         return QPControllerConfig.create_with_fast_simulation_defaults()
+
+
+@dataclass(kw_only=True)
+class DrivingKinematicallySimulatedPlanExecutor(KinematicallySimulatedPlanExecutor):
+    """
+    Performs plans kinematically with a base that drives to every pose it navigates to:
+    :attr:`plan_adaptations` is stripped of
+    :class:`~coraplex.robot_plans.plan_transformations.WriteTheOdometryInsteadOfCommandingAPose`.
+    """
+
+    def __post_init__(self) -> None:
+        """
+        Remove every
+        :class:`~coraplex.robot_plans.plan_transformations.WriteTheOdometryInsteadOfCommandingAPose`
+        from :attr:`plan_adaptations` before the executor is set up.
+        """
+        self.plan_adaptations = [
+            plan_adaptation
+            for plan_adaptation in self.plan_adaptations
+            if not isinstance(plan_adaptation, WriteTheOdometryInsteadOfCommandingAPose)
+        ]
+        super().__post_init__()
 
 
 @dataclass(kw_only=True)

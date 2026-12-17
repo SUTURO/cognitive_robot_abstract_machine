@@ -12,8 +12,15 @@ import numpy as np
 import pytest
 
 from cramph.context import StatechartContext
-from coraplex.plans.executors import PlanExecutor, KinematicallySimulatedPlanExecutor
+from coraplex.plans.executors import (
+    DrivingKinematicallySimulatedPlanExecutor,
+    KinematicallySimulatedPlanExecutor,
+    PlanExecutor,
+)
 from coraplex.plans.failures import MotionMadeNoProgress
+from coraplex.robot_plans.plan_transformations import (
+    WriteTheOdometryInsteadOfCommandingAPose,
+)
 from coraplex.robot_plans.actions.core.container import CloseAction
 from coraplex.robot_plans.actions.core.misc import MoveToReach
 from coraplex.robot_plans.actions.core.navigation import (
@@ -39,6 +46,7 @@ from giskardpy.motion_statechart.tasks.grasped_mechanism import (
 )
 from giskardpy.motion_statechart.tasks.gripper import MoveGripper
 from giskardpy.motion_statechart.graph_node import ConvergingTask
+from giskardpy.motion_statechart.monitors.overwrite_state_monitors import SetOdometry
 from giskardpy.motion_statechart.tasks.align_planes import AlignPlanes
 from giskardpy.motion_statechart.tasks.cartesian_tasks import (
     CartesianPose,
@@ -292,7 +300,7 @@ def test_a_tiago_drives_with_its_differential_drive(
     assert_drives_differentially_to(action.goal, action, robot)
 
 
-def test_a_simulated_tiago_without_its_robot_adaptations_commands_a_pose(
+def test_a_simulated_tiago_without_its_robot_adaptations_writes_the_odometry(
     tiago_context,
 ) -> None:
     world, robot, extensions = tiago_context
@@ -301,12 +309,12 @@ def test_a_simulated_tiago_without_its_robot_adaptations_commands_a_pose(
         navigation_to(world), simulated_executor(extensions, robot_adaptations=[])
     )
 
-    assert type(action.goal) is HolonomicBaseGoal
+    assert type(action.goal) is SetOdometry
 
 
 @pytest.mark.parametrize(
     "build_executor, goal_type",
-    [(simulated_executor, HolonomicBaseGoal), (robot_executor, HolonomicBaseGoal)],
+    [(simulated_executor, SetOdometry), (robot_executor, HolonomicBaseGoal)],
 )
 def test_a_robot_of_another_type_keeps_its_drive_goal(
     pr2_apartment_context, build_executor, goal_type
@@ -396,6 +404,48 @@ def test_a_drive_chosen_while_running_is_watched_for_stalling_as_it_is_driven(
     [action] = navigation.grounded_nodes
     assert stalled.monitored_tasks == [
         node for node in action.descendants if isinstance(node, ConvergingTask)
+    ]
+
+
+# %% driving the base in a kinematic simulation
+
+
+def test_a_driving_kinematic_simulation_drives_the_base_to_its_goal(
+    pr2_apartment_context,
+) -> None:
+    """
+    A kinematic simulation that drives commands the base pose instead of writing the
+    odometry.
+    """
+    world, _, extensions = pr2_apartment_context
+    executor = DrivingKinematicallySimulatedPlanExecutor(
+        context=StatechartContext.with_extensions(world=world, extensions=extensions)
+    )
+
+    action = prepared(navigation_to(world), executor)
+
+    assert type(action.goal) is HolonomicBaseGoal
+
+
+def test_a_driving_kinematic_simulation_keeps_the_other_kinematic_adaptations(
+    pr2_apartment_context,
+) -> None:
+    """
+    Only the odometry writer is left out; every other adaptation of a kinematic
+    simulation is kept.
+    """
+    world, _, extensions = pr2_apartment_context
+    teleporting = KinematicallySimulatedPlanExecutor(
+        context=StatechartContext.with_extensions(world=world, extensions=extensions)
+    )
+    driving = DrivingKinematicallySimulatedPlanExecutor(
+        context=StatechartContext.with_extensions(world=world, extensions=extensions)
+    )
+
+    assert [type(adaptation) for adaptation in driving.plan_adaptations] == [
+        type(adaptation)
+        for adaptation in teleporting.plan_adaptations
+        if not isinstance(adaptation, WriteTheOdometryInsteadOfCommandingAPose)
     ]
 
 
