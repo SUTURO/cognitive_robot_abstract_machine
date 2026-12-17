@@ -6,6 +6,7 @@ vocabulary detection and vision language.
 from __future__ import annotations
 
 # %% Imports
+from robokudo.annotators.gpsr.human_activity_annotator import HumanActivityAnnotatorParameters
 from py_trees.common import Status
 from robokudo_msgs.action import Query
 from robokudo_msgs.msg import ObjectDesignator
@@ -57,9 +58,9 @@ class GenerateWavingRaisingResult(GenerateResult):
 
         :return: :attr:`Status.SUCCESS`.
         """
-        query = self.get_cas().get(CASViews.QUERY)
+        query = self.get_cas().get(view_name=CASViews.QUERY)
 
-        human_hypotheses = self.get_cas().filter_annotations_by_type(HumanHypothesis)
+        human_hypotheses = self.get_cas().filter_annotations_by_type(type_to_include=HumanHypothesis)
         query_result = []
         result = Query.Result()
 
@@ -67,10 +68,10 @@ class GenerateWavingRaisingResult(GenerateResult):
             object_designator = ObjectDesignator()
             object_designator.type = query.obj.type
             positions = self.get_cas().filter_by_type(
-                PositionAnnotation, human_hypothesis.annotations
+                type_to_include=PositionAnnotation, input_list=human_hypothesis.annotations
             )
             activities = self.get_cas().filter_by_type(
-                ActivityAnnotation, human_hypothesis.annotations
+                type_to_include=ActivityAnnotation, input_list=human_hypothesis.annotations
             )
 
             for activity in activities:
@@ -85,7 +86,7 @@ class GenerateWavingRaisingResult(GenerateResult):
                 query_result.append(object_designator)
 
         result.res = query_result
-        QueryHandler.send_answer(result)
+        QueryHandler.send_answer(result=result)
 
         self.feedback_message = "Query result generated."
         return Status.SUCCESS
@@ -110,9 +111,9 @@ class GeneratePointingResult(GenerateResult):
 
         :return: :attr:`Status.SUCCESS`.
         """
-        query = self.get_cas().get(CASViews.QUERY)
+        query = self.get_cas().get(view_name=CASViews.QUERY)
 
-        human_hypotheses = self.get_cas().filter_annotations_by_type(HumanHypothesis)
+        human_hypotheses = self.get_cas().filter_annotations_by_type(type_to_include=HumanHypothesis)
         query_result = []
         result = Query.Result()
 
@@ -120,10 +121,10 @@ class GeneratePointingResult(GenerateResult):
             object_designator = ObjectDesignator()
             object_designator.type = query.obj.type
             activities = self.get_cas().filter_by_type(
-                ActivityAnnotation, human_hypothesis.annotations
+                type_to_include=ActivityAnnotation, input_list=human_hypothesis.annotations
             )
             positions = self.get_cas().filter_by_type(
-                PositionAnnotation, human_hypothesis.annotations
+                type_to_include=PositionAnnotation, input_list=human_hypothesis.annotations
             )
 
             pointing_directions = [
@@ -144,7 +145,7 @@ class GeneratePointingResult(GenerateResult):
                 query_result.append(object_designator)
 
         result.res = query_result
-        QueryHandler.send_answer(result)
+        QueryHandler.send_answer(result=result)
 
         self.feedback_message = "Query result generated."
         return Status.SUCCESS
@@ -172,9 +173,9 @@ class GenerateHumanActivityResult(GenerateResult):
 
         :return: :attr:`Status.SUCCESS`.
         """
-        query = self.get_cas().get(CASViews.QUERY)
+        query = self.get_cas().get(view_name=CASViews.QUERY)
 
-        human_hypotheses = self.get_cas().filter_annotations_by_type(HumanHypothesis)
+        human_hypotheses = self.get_cas().filter_annotations_by_type(type_to_include=HumanHypothesis)
         if query.obj.location:
             human_hypotheses = [
                 human_hypothesis
@@ -192,10 +193,10 @@ class GenerateHumanActivityResult(GenerateResult):
             object_designator = ObjectDesignator()
             object_designator.type = query.obj.type
             positions = self.get_cas().filter_by_type(
-                PositionAnnotation, human_hypothesis.annotations
+                type_to_include=PositionAnnotation, input_list=human_hypothesis.annotations
             )
             activities = self.get_cas().filter_by_type(
-                ActivityAnnotation, human_hypothesis.annotations
+                type_to_include=ActivityAnnotation, input_list=human_hypothesis.annotations
             )
 
             pointing_directions = [
@@ -208,7 +209,7 @@ class GenerateHumanActivityResult(GenerateResult):
                 if activity.source == HumanActivityAnnotator.__name__:
                     if (
                         activity.type
-                        in HumanActivityAnnotator.Descriptor.Parameters().posture_labels
+                        in HumanActivityAnnotatorParameters().posture_labels
                     ):
                         object_designator.attribute.append(activity.type)
                     elif activity.type == HumanGesture.POINTING and pointing_directions:
@@ -237,7 +238,7 @@ class GenerateHumanActivityResult(GenerateResult):
                 query_result.append(object_designator)
 
         result.res = query_result
-        QueryHandler.send_answer(result)
+        QueryHandler.send_answer(result=result)
         self.feedback_message = "Query result generated."
         return Status.SUCCESS
 
@@ -311,14 +312,14 @@ class GenerateOpenVocabularyResult(GenerateResult):
             otherwise :attr:`Status.SUCCESS`.
         :raises MissingObjectClassification: If an object has no classification.
         """
-        query = self.get_cas().get(CASViews.QUERY)
+        query = self.get_cas().get(view_name=CASViews.QUERY)
 
         if query.obj.type == QueryType.HUMAN or query.obj.type == QueryType.HUMANS:
             human_hypotheses = self.get_cas().filter_annotations_by_type(
-                HumanHypothesis
+                type_to_include=HumanHypothesis
             )
             object_hypotheses = self.get_cas().filter_annotations_by_type(
-                ObjectHypothesis
+                type_to_include=ObjectHypothesis
             )
 
             if self.with_room_filter and query.obj.location:
@@ -339,7 +340,7 @@ class GenerateOpenVocabularyResult(GenerateResult):
                 for object_hypothesis in object_hypotheses:
                     if not isinstance(object_hypothesis, HumanHypothesis):
                         detection_classification = self.get_cas().filter_by_type(
-                            Classification, object_hypothesis.annotations
+                            type_to_include=Classification, input_list=object_hypothesis.annotations
                         )[0]
                         if (
                             detection_classification.source
@@ -357,7 +358,7 @@ class GenerateOpenVocabularyResult(GenerateResult):
                                 self.add_identity(object_designator, human_hypothesis)
 
                                 positions = self.get_cas().filter_by_type(
-                                    PositionAnnotation, human_hypothesis.annotations
+                                    type_to_include=PositionAnnotation, input_list=human_hypothesis.annotations
                                 )
                                 self.add_positions(object_designator, positions)
 
@@ -365,14 +366,14 @@ class GenerateOpenVocabularyResult(GenerateResult):
 
         elif query.obj.type == QueryType.OBJECT:
             object_hypotheses = self.get_cas().filter_annotations_by_type(
-                ObjectHypothesis
+                type_to_include=ObjectHypothesis
             )
             query_result = []
             result = Query.Result()
 
             for object_hypothesis in object_hypotheses:
                 classifications = self.get_cas().filter_by_type(
-                    Classification, object_hypothesis.annotations
+                    type_to_include=Classification, input_list=object_hypothesis.annotations
                 )
                 if not classifications:
                     raise MissingObjectClassification()
@@ -388,7 +389,7 @@ class GenerateOpenVocabularyResult(GenerateResult):
                     )
 
                     positions = self.get_cas().filter_by_type(
-                        PositionAnnotation, object_hypothesis.annotations
+                        type_to_include=PositionAnnotation, input_list=object_hypothesis.annotations
                     )
                     self.add_positions(object_designator, positions)
 
@@ -397,7 +398,7 @@ class GenerateOpenVocabularyResult(GenerateResult):
             return Status.FAILURE
 
         result.res = query_result
-        QueryHandler.send_answer(result)
+        QueryHandler.send_answer(result=result)
 
         self.feedback_message = "Query result generated."
         return Status.SUCCESS
@@ -423,15 +424,15 @@ class GenerateVisionLanguageResult(GenerateResult):
 
         :return: :attr:`Status.SUCCESS`.
         """
-        query = self.get_cas().get(CASViews.QUERY)
+        query = self.get_cas().get(view_name=CASViews.QUERY)
         query_result = []
         for human_hypothesis in self.get_cas().filter_annotations_by_type(
-            HumanHypothesis
+            type_to_include=HumanHypothesis
         ):
             object_designator = ObjectDesignator()
             object_designator.type = query.obj.type
             for activity in self.get_cas().filter_by_type(
-                ActivityAnnotation, human_hypothesis.annotations
+                type_to_include=ActivityAnnotation, input_list=human_hypothesis.annotations
             ):
                 if activity.source != VisionLanguageAnnotator.__name__:
                     continue
@@ -443,11 +444,11 @@ class GenerateVisionLanguageResult(GenerateResult):
             if not object_designator.attribute:
                 continue
             positions = self.get_cas().filter_by_type(
-                PositionAnnotation, human_hypothesis.annotations
+                type_to_include=PositionAnnotation, input_list=human_hypothesis.annotations
             )
             self.add_identity(object_designator, human_hypothesis)
             self.add_positions(object_designator, positions)
             query_result.append(object_designator)
-        QueryHandler.send_answer(Query.Result(res=query_result))
+        QueryHandler.send_answer(result=Query.Result(res=query_result))
         self.feedback_message = "Query result generated."
         return Status.SUCCESS

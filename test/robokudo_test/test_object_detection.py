@@ -5,6 +5,7 @@ Tests for the analysis engine that finds the objects of the kind a query names.
 from __future__ import annotations
 
 # %% imports
+from robokudo.annotators.open_vocabulary_object_detection_annotator import OpenVocabularyObjectDetectionDescriptor
 from unittest.mock import MagicMock
 
 import pytest
@@ -84,7 +85,7 @@ def test_a_query_makes_the_detector_search_for_the_words_of_its_kind(
     """
     scheduler = scheduler_of(pipeline_without_models)
 
-    assert scheduler.filter_fn(gpsr_query(kind)) == ObjectRoute.DETECTION
+    assert scheduler.filter_function(gpsr_query(kind)) == ObjectRoute.DETECTION
     assert detector_of(pipeline_without_models).classes == [searched_text] + [
         f"{searched_text} {package_word}" for package_word in PackageWord
     ]
@@ -96,7 +97,7 @@ def test_a_query_without_a_kind_has_no_route(pipeline_without_models: Pipeline) 
     """
     scheduler = scheduler_of(pipeline_without_models)
 
-    assert scheduler.filter_fn(gpsr_query("")) is None
+    assert scheduler.filter_function(gpsr_query("")) is None
 
 
 # %% from what is found to where it is
@@ -132,12 +133,12 @@ def test_the_masks_come_from_the_segmentation_model_of_robokudo(
     """
     The segmentation model is the one shipped in the models of RoboKudo.
     """
-    default_parameters = OpenVocabularyObjectDetectionAnnotator.Descriptor().parameters
+    default_parameters = OpenVocabularyObjectDetectionDescriptor().parameters
 
     parameters = detector_of(pipeline_without_models).descriptor.parameters
 
     assert parameters.segment_anything_model_path == str(
-        ModuleLoader.get_module_path(PACKAGE_NAME)
+        ModuleLoader.get_module_path(module_name=PACKAGE_NAME)
         / "models"
         / default_parameters.segment_anything_model_path
     )

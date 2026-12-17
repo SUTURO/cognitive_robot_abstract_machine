@@ -18,13 +18,19 @@ The module is used for:
 * Asynchronous data exchange
 """
 
+# %% Imports
+from __future__ import annotations
+
 import logging
 import queue
 import time
+from dataclasses import dataclass, field
 from threading import Event
 
 import rclpy
 from geometry_msgs.msg import PoseStamped
+from krrood.patterns.called_positionally import called_positionally
+
 from py_trees.blackboard import Blackboard
 from py_trees.common import Status
 from rclpy.action import CancelResponse, GoalResponse
@@ -32,10 +38,13 @@ from rclpy.action.server import ActionServer, ServerGoalHandle
 from rclpy.node import Node
 from robokudo_msgs.action import Query
 from robokudo_msgs.msg import ObjectDesignator
-from typing_extensions import Any
+from typing_extensions import TYPE_CHECKING, Any
 
 from robokudo.annotators.core import BaseAnnotator
+from robokudo.annotators.exceptions import QueryServerNotStarted
 from robokudo.cas import CASViews
+from robokudo.datastructures.annotator_descriptor import AnnotatorDescriptor
+from robokudo.datastructures.annotator_parameters import AnnotatorParameters
 from robokudo.defs import LOGGING_IDENTIFIER_QUERY, PACKAGE_NAME
 from robokudo.identifier import BBIdentifier
 from robokudo.types.annotation import (
@@ -75,7 +84,13 @@ from robokudo.utils.error_handling import (
 )
 from robokudo.utils.query import ObjectHypothesisQueryMatcher, QueryHandler
 
+logger = logging.getLogger(__name__)
 
+if TYPE_CHECKING:
+    from robokudo.utils.annotation_conversion import Annotation2ODConverter
+
+
+@dataclass(kw_only=True, eq=False)
 class QueryAnnotator(BaseAnnotator):
     """
     Handle external queries through ROS action server.
@@ -86,21 +101,21 @@ class QueryAnnotator(BaseAnnotator):
     to a specific type of query. You can pass these from your AE to this QueryAnnotator.
     """
 
-    def __init__(self, name: str = "QueryAnnotator") -> None:
-        """
-        Initialize the query annotator.
+    feedback_instance: Query.Feedback = field(init=False, repr=False)
+    """Feedback message prepared for the active query."""
 
-        :param name: Annotator name
-        """
-        super().__init__(name=name)
+    result_instance: Query.Result = field(init=False, repr=False)
+    """Result message prepared for the active query."""
+
+    action_server: ActionServer | None = field(default=None, init=False, repr=False)
+    """Action server placeholder."""
+
+    def __post_init__(self) -> None:
+        """Initialize annotator resources after :meth:`robokudo.annotators.core.BaseAnnotator.__post_init__`."""
+        super().__post_init__()
 
         self.feedback_instance = Query.Feedback()
         self.result_instance = Query.Result()
-
-        self.action_server = None
-        """
-        Action server placeholder.
-        """
 
     def setup(self, **kwargs: Any) -> None:
         """
@@ -115,7 +130,7 @@ class QueryAnnotator(BaseAnnotator):
         Sets up the action server if not already initialized. Stores server instance on
         blackboard for access by other nodes.
         """
-        self.rk_logger.debug(f"{self.__class__.__name__}.initialise()")
+        logger.debug(f"{self.__class__.__name__}.initialise()")
         blackboard = Blackboard()
         if not blackboard.exists(BBIdentifier.QUERY_SERVER):
             query_action_server = QueryActionServer(name="query")
@@ -134,17 +149,16 @@ class QueryAnnotator(BaseAnnotator):
 
         :return: SUCCESS if query processed, RUNNING if waiting
         """
-        self.rk_logger.debug(f"{self.__class__.__name__}.update()")
+        logger.debug(f"{self.__class__.__name__}.update()")
 
-        assert (
-            self.action_server is not None
-        ), "Action server should be initialized by now."
+        if self.action_server is None:
+            raise QueryServerNotStarted(annotator_name=self.name)
         query = self.action_server.new_query
-        self.rk_logger.debug(f"self.action_server.new_query: {query}")
+        logger.debug(f"self.action_server.new_query: {query}")
 
         if query:
             self.feedback_message = f"Query: {query}"
-            self.get_cas().set(CASViews.QUERY, query)
+            self.get_cas().set(view_name=CASViews.QUERY, value=query)
             self.action_server.start_processing()
             # self.publish_feedback()
 
@@ -154,32 +168,28 @@ class QueryAnnotator(BaseAnnotator):
         return Status.RUNNING
 
 
+@dataclass(kw_only=True, eq=False)
 class QueryFeedback(BaseAnnotator):
     """
     A test class which simply generates a fixed-string feedback.
     """
 
-    def __init__(self, name: str = "QueryFeedback", feedback_str: str = "") -> None:
-        """
-        Initialize query feedback generator.
-
-        :param name: Annotator name
-        :param feedback_str: Feedback string to send to the client
-        """
-        super().__init__(name=name)
-
-        self.feedback_str = feedback_str
-        """
-        Feedback string to send to the client.
-        """
+    feedback_text: str = ""
+    """Feedback text sent to the active query client."""
 
     def update(self) -> Status:
+        """
+        Send fixed query feedback and return success.
+
+        Overrides :meth:`BaseAnnotator.update`.
+        """
         self.rk_logger.debug(f"{self.__class__.__name__}.update()")
-        QueryHandler.send_feedback_str(self.feedback_str)
+        QueryHandler.send_feedback_str(feedback_str=self.feedback_text)
 
         return Status.SUCCESS
 
 
+@dataclass(kw_only=True, eq=False)
 class QueryFeedbackAndCount(BaseAnnotator):
     """
     A test class which simply counts up until a fixed number.
@@ -187,45 +197,32 @@ class QueryFeedbackAndCount(BaseAnnotator):
     Until this number is reached, a pre-defined status is returned.
     """
 
-    def __init__(
-        self,
-        name: str = "QueryFeedback",
-        count_until: int = 20,
-        return_code: Status = Status.RUNNING,
-    ) -> None:
-        """
-        Initialize query feedback generator.
+    count_until: int = 20
+    """Number of updates before the feedback node finishes."""
 
-        :param name: Annotator name
-        :param count_until: Number until which to count before stopping
-        :param return_code: The return code to return while still counting
-        """
-        super().__init__(name=name)
+    return_code: Status = Status.RUNNING
+    """Status returned while the feedback counter is still running."""
 
-        self.i = 0
-        """
-        The current count.
-        """
-        self.count_until = count_until
-        """
-        The number until which to count.
-        """
-        self.return_code = return_code
-        """
-        The return code to return while still counting.
-        """
+    current_count: int = field(default=0, init=False, repr=False)
+    """The current count."""
 
     def update(self) -> Status:
+        """
+        Send counter feedback and return success once the configured count is exceeded.
+
+        Overrides :meth:`BaseAnnotator.update`.
+        """
         self.rk_logger.debug(f"{self.__class__.__name__}.update()")
-        QueryHandler.send_feedback_str(f"Count: {self.i}")
-        self.i = self.i + 1
-        if self.i > self.count_until:
-            self.i = 0
+        QueryHandler.send_feedback_str(feedback_str=f"Count: {self.current_count}")
+        self.current_count = self.current_count + 1
+        if self.current_count > self.count_until:
+            self.current_count = 0
             return Status.SUCCESS
         else:
             return self.return_code
 
 
+@dataclass(kw_only=True, eq=False)
 class QueryReply(BaseAnnotator):
     """
     A test class which simply generates an empty Query Answer to check if the Action
@@ -234,19 +231,11 @@ class QueryReply(BaseAnnotator):
     Create a single, empty Object Designator that will be sent to the caller.
     """
 
-    def __init__(self, name: str = "QueryReply"):
-        """
-        Initialize query reply generator.
-
-        :param name: Annotator name
-        """
-        super().__init__(name=name)
-
     def initialise(self) -> None:
         """
         Initialize reply generator.
         """
-        self.rk_logger.debug(f"{self.__class__.__name__}.initialise()")
+        logger.debug(f"{self.__class__.__name__}.initialise()")
 
     def update(self) -> Status:
         """
@@ -256,7 +245,7 @@ class QueryReply(BaseAnnotator):
 
         :return: SUCCESS after generating response
         """
-        self.rk_logger.debug(f"{self.__class__.__name__}.update()")
+        logger.debug(f"{self.__class__.__name__}.update()")
         result = Query.Result()
         od = ObjectDesignator()
 
@@ -275,12 +264,40 @@ class QueryReply(BaseAnnotator):
         od.pose.append(pose_stamped)
         result.res = [od]
 
-        QueryHandler.send_answer(result)
+        QueryHandler.send_answer(result=result)
 
         return Status.SUCCESS
 
 
-class GenerateQueryResult(BaseAnnotator):
+# %% GenerateQueryResult parameters
+
+
+@dataclass(kw_only=True)
+class GenerateQueryResultParameters(AnnotatorParameters):
+    """Settings specific to this annotation operation."""
+
+    filter_by_query: bool = False
+    """Only return ObjectHypotheses matching requested query attributes."""
+
+
+# %% GenerateQueryResult descriptor
+
+
+@dataclass(kw_only=True)
+class GenerateQueryResultDescriptor(AnnotatorDescriptor[GenerateQueryResultParameters]):
+    """Declarative configuration of :class:`GenerateQueryResult`."""
+
+    parameters: GenerateQueryResultParameters = field(
+        default_factory=GenerateQueryResultParameters.from_defaults
+    )
+    """Effective settings initialized from application and annotator defaults."""
+
+
+# %% GenerateQueryResult annotator
+
+
+@dataclass(kw_only=True, eq=False)
+class GenerateQueryResult(BaseAnnotator[GenerateQueryResultDescriptor]):
     """
     This class reads in the annotations done by the previous Annotators and generates
     Object Designators from them.
@@ -289,22 +306,54 @@ class GenerateQueryResult(BaseAnnotator):
     pick the information up and send it as a query reply.
     """
 
-    class Descriptor(BaseAnnotator.Descriptor):
-        class Parameters:
-            def __init__(self) -> None:
-                self.filter_by_query: bool = False
-                """Only return ObjectHypotheses matching requested query attributes."""
+    color_converter: SemanticColor2ODConverter = field(init=False, repr=False)
+    """Converts semantic colors into query result properties."""
 
-        parameters = Parameters()
+    class_converter: Classification2ODConverter = field(init=False, repr=False)
+    """Converts classifications into query result properties."""
 
-    def __init__(
-        self, name: str = "GenerateQueryResult", descriptor: Descriptor | None = None
-    ) -> None:
-        """Initialize query result generator.
+    position_converter: Position2ODConverter = field(init=False, repr=False)
+    """Converts positions into query result properties."""
 
-        :param name: Annotator name
-        :param descriptor: Annotator configuration descriptor
-        """
+    stamped_position_converter: StampedPosition2ODConverter = field(
+        init=False, repr=False
+    )
+    """Converts stamped positions into query result properties."""
+
+    pose_converter: Pose2ODConverter = field(init=False, repr=False)
+    """Converts poses into query result properties."""
+
+    stamped_pose_converter: StampedPose2ODConverter = field(init=False, repr=False)
+    """Converts stamped poses into query result properties."""
+
+    shape_converter: Shape2ODConverter = field(init=False, repr=False)
+    """Converts shape annotations into query result properties."""
+
+    cuboid_converter: Cuboid2ODConverter = field(init=False, repr=False)
+    """Converts cuboid geometry into query result properties."""
+
+    cylinder_converter: Cylinder2ODConverter = field(init=False, repr=False)
+    """Converts cylinder geometry into query result properties."""
+
+    sphere_converter: Sphere2ODConverter = field(init=False, repr=False)
+    """Converts sphere geometry into query result properties."""
+
+    location_converter: Location2ODConverter = field(init=False, repr=False)
+    """Converts locations into query result properties."""
+
+    bounding_box_size_converter: BoundingBox3DForShapeSizeConverter = field(
+        init=False, repr=False
+    )
+    """Converts bounding-box dimensions into query result properties."""
+
+    type_converter: dict[type, Annotation2ODConverter] = field(init=False, repr=False)
+    """Conversion of each annotation type into query result properties."""
+
+    query_matcher: ObjectHypothesisQueryMatcher = field(init=False, repr=False)
+    """Matches object hypotheses against the active query."""
+
+    def __post_init__(self) -> None:
+        """Initialize annotator resources after :meth:`robokudo.annotators.core.BaseAnnotator.__post_init__`."""
         self.rk_logger = logging.getLogger(PACKAGE_NAME)
 
         self.color_converter = SemanticColor2ODConverter()
@@ -318,7 +367,7 @@ class GenerateQueryResult(BaseAnnotator):
         self.cylinder_converter = Cylinder2ODConverter()
         self.sphere_converter = Sphere2ODConverter()
         self.location_converter = Location2ODConverter()
-        self.bb_size_converter = BoundingBox3DForShapeSizeConverter()
+        self.bounding_box_size_converter = BoundingBox3DForShapeSizeConverter()
 
         self.type_converter = {
             SemanticColor: self.color_converter,
@@ -332,12 +381,12 @@ class GenerateQueryResult(BaseAnnotator):
             Cylinder: self.cylinder_converter,
             Sphere: self.sphere_converter,
             LocationAnnotation: self.location_converter,
-            BoundingBox3D: self.bb_size_converter,
-            BoundingBox3DAnnotation: self.bb_size_converter,
+            BoundingBox3D: self.bounding_box_size_converter,
+            BoundingBox3DAnnotation: self.bounding_box_size_converter,
         }
         self.query_matcher = ObjectHypothesisQueryMatcher()
 
-        super().__init__(name=name, descriptor=descriptor)
+        super().__post_init__()
 
     def update(self) -> Status:
         """
@@ -354,7 +403,7 @@ class GenerateQueryResult(BaseAnnotator):
         """
         if QueryHandler.preempt_requested():
             QueryHandler.acknowledge_preempt_request()
-            self.rk_logger.warning("Acknowledge preempt")
+            logger.warning("Acknowledge preempt")
             return Status.FAILURE
 
         cas = self.get_cas()
@@ -364,8 +413,10 @@ class GenerateQueryResult(BaseAnnotator):
         query_result = []
         result = Query.Result()
         requested_object = None
-        if self.descriptor.parameters.filter_by_query and cas.contains(CASViews.QUERY):
-            query = cas.get(CASViews.QUERY)
+        if self.descriptor.parameters.filter_by_query and cas.contains(
+            view_name=CASViews.QUERY
+        ):
+            query = cas.get(view_name=CASViews.QUERY)
             requested_object = query.obj
 
         for annotation in annotations:
@@ -373,7 +424,7 @@ class GenerateQueryResult(BaseAnnotator):
                 continue
 
             if requested_object is not None and not self.query_matcher.matches(
-                annotation, requested_object
+                object_hypothesis=annotation, requested_object=requested_object
             ):
                 skipped_object_hypotheses_count += 1
                 continue
@@ -383,26 +434,30 @@ class GenerateQueryResult(BaseAnnotator):
             for oh_annotation in annotation.annotations:
                 converter = self.type_converter.get(type(oh_annotation), None)
                 if converter is None:
-                    self.rk_logger.warning(
+                    logger.warning(
                         f"no converter available for annotation type {type(oh_annotation)}, skipping annotation."
                     )
                     continue
-                if not converter.can_convert(oh_annotation):
-                    self.rk_logger.warning(
+                if not converter.can_convert(annotation=oh_annotation):
+                    logger.warning(
                         f"converter for {type(oh_annotation)} available but cannot convert, skipping annotation."
                     )
                     continue
 
-                converter.convert(oh_annotation, cas, object_designator)
-                self.rk_logger.info(
-                    f"converted {type(oh_annotation)} on OH {object_hypotheses_count}"
+                converter.convert(
+                    annotation=oh_annotation,
+                    cas=cas,
+                    object_designator=object_designator,
+                )
+                logger.info(
+                    f"converted {type(oh_annotation)} on object hypothesis {object_hypotheses_count}"
                 )
 
             query_result.append(object_designator)
             object_hypotheses_count += 1
 
         result.res = query_result
-        QueryHandler.send_answer(result)
+        QueryHandler.send_answer(result=result)
 
         self.feedback_message = (
             f"Send result for {object_hypotheses_count} object hypotheses "
@@ -479,11 +534,27 @@ class QueryActionServer(Node):
         Blackboard().set(BBIdentifier.QUERY_PREEMPT_REQUESTED, False)
         Blackboard().set(BBIdentifier.QUERY_PREEMPT_ACK, False)
 
+    @called_positionally
     def goal_cb(self, goal_request: Query.Goal) -> GoalResponse:
+        """
+        Accept every goal the action server receives.
+
+        :param goal_request: The received query goal.
+        :return: :attr:`GoalResponse.ACCEPT`.
+        """
         self.logger.info(f"Received new goal: {goal_request}")
         return GoalResponse.ACCEPT
 
+    @called_positionally
     def cancel_cb(self, goal_handle: ServerGoalHandle) -> CancelResponse:
+        """
+        Accept a cancel request and ask the running pipeline to preempt the query
+        through the
+        blackboard entry :attr:`BBIdentifier.QUERY_PREEMPT_REQUESTED`.
+
+        :param goal_handle: Handle of the goal to cancel.
+        :return: :attr:`CancelResponse.ACCEPT`.
+        """
         self.logger.info(f"Received cancel request:{goal_handle}")
         Blackboard().set(BBIdentifier.QUERY_PREEMPT_REQUESTED, True)
         return CancelResponse.ACCEPT
@@ -506,6 +577,7 @@ class QueryActionServer(Node):
         """
         return self.query is not None
 
+    @called_positionally
     async def execute_cb(self, goal_handle: ServerGoalHandle) -> Query.Result | None:
         """
         Action server execution callback.
@@ -536,7 +608,9 @@ class QueryActionServer(Node):
             # to properly shutdown.
             preempt_acknowledge = Blackboard().get(BBIdentifier.QUERY_PREEMPT_ACK)
             if goal_handle.is_cancel_requested and preempt_acknowledge:
-                self.logger.info("Goal cancel acknowledged by PPT.")
+                self.logger.info(
+                    "Goal cancel acknowledged by the perception pipeline tree."
+                )
                 goal_handle.canceled()
                 cancel_result = Query.Result()
                 cancel_result.text_result = "Canceled"

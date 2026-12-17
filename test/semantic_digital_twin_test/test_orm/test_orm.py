@@ -20,14 +20,21 @@ from semantic_digital_twin.orm.utils import semantic_digital_twin_sessionmaker
 from semantic_digital_twin.robots.hsrb import HSRB
 from semantic_digital_twin.robots.pr2 import PR2, PR2RightArm
 from semantic_digital_twin.world_description.derivatives import DerivativeMap
+from semantic_digital_twin.testing import world_setup  # noqa: F401
 from semantic_digital_twin.world import World
-from semantic_digital_twin.world_description.connections import RevoluteConnection
+from semantic_digital_twin.world_description.connections import ScrewAxisConnection
 from semantic_digital_twin.world_description.degree_of_freedom import (
     DegreeOfFreedomLimits,
 )
-from semantic_digital_twin.world_description.geometry import Box, Scale, Color
+from semantic_digital_twin.world_description.geometry import (
+    Box,
+    Scale,
+)
+from krrood_image.color import Color
 from semantic_digital_twin.datastructures.prefixed_name import PrefixedName
-from krrood_spatial_math.spatial_types import HomogeneousTransformationMatrix
+from krrood_spatial_math.spatial_types import (
+    HomogeneousTransformationMatrix3Dimensional,
+)
 from semantic_digital_twin.world_description.shape_collection import ShapeCollection
 from semantic_digital_twin.world_description.world_entity import Actuator, Body
 from semantic_digital_twin.world_description.inertial_properties import (
@@ -35,16 +42,17 @@ from semantic_digital_twin.world_description.inertial_properties import (
     InertiaTensor,
 )
 from semantic_digital_twin.adapters.multi_sim import MujocoCamera
-from krrood_spatial_math.spatial_types import Vector3
+from krrood_spatial_math.spatial_types import Vector3Dimensional
 from semantic_digital_twin.specifications.connections import (
-    RevoluteConnectionSpecification,
+    ScrewAxisConnectionSpecification,
 )
 from semantic_digital_twin.semantic_annotations.semantic_annotations import (
+    Airplane,
     Door,
     EntryWay,
     Handle,
 )
-from semantic_digital_twin.semantic_annotations.part_whole import (
+from semantic_digital_twin.semantic_annotations.part_whole.relationship_marker import (
     IsPartWholeRelationship,
 )
 from krrood.class_diagrams.class_diagram import WrappedClass
@@ -87,7 +95,13 @@ def test_table_world(session, table_world):
         WorldMappingDAO,
     )
 
-    revolute_connection = table_world.get_connections_by_type(RevoluteConnection)[0]
+    revolute_connection = [
+        connection
+        for connection in table_world.get_connections_by_type(
+            connection_type=ScrewAxisConnection
+        )
+        if connection.behaves_like_a_revolute_connection
+    ][0]
     revolute_connection.position = 1
     revolute_connection.velocity = 23
     revolute_connection.acceleration = 42
@@ -110,9 +124,13 @@ def test_table_world(session, table_world):
         root=revolute_connection.parent, tip=revolute_connection.child
     )
     assert np.allclose(fk, fk2)
-    reconstructed_connection = reconstructed.get_connections_by_type(
-        RevoluteConnection
-    )[0]
+    reconstructed_connection = [
+        connection
+        for connection in reconstructed.get_connections_by_type(
+            connection_type=ScrewAxisConnection
+        )
+        if connection.behaves_like_a_revolute_connection
+    ][0]
     assert reconstructed_connection.position == revolute_connection.position
     assert reconstructed_connection.velocity == revolute_connection.velocity
     assert reconstructed_connection.acceleration == revolute_connection.acceleration
@@ -126,11 +144,13 @@ def test_insert(session):
     """
     from semantic_digital_twin.orm.ormatic_interface import BodyDAO, BoxDAO, ShapeDAO
 
-    origin = HomogeneousTransformationMatrix.from_xyz_rpy(1, 2, 3, 1, 2, 3)
-    scale = Scale(1.0, 1.0, 1.0)
-    color = Color.from_rgba(red=0.0, green=1.0, blue=1.0)
+    origin = HomogeneousTransformationMatrix3Dimensional.from_xyz_rpy(
+        x=1, y=2, z=3, roll=1, pitch=2, yaw=3
+    )
+    scale = Scale(x=1.0, y=1.0, z=1.0)
+    color = Color.from_red_green_blue(red=0.0, green=1.0, blue=1.0)
     shape1 = Box(origin=origin, scale=scale, color=color)
-    b1 = Body(name=PrefixedName("b1"), collision=ShapeCollection([shape1]))
+    b1 = Body(name=PrefixedName(name="b1"), collision=ShapeCollection(shapes=[shape1]))
 
     dao: BodyDAO = to_dao(b1)
     assert dao.collision.shapes[0].target.origin is not None
@@ -177,7 +197,7 @@ def test_pr2_world(pr2_world_state_reset, session):
     are stored as rows.
     """
     from semantic_digital_twin.orm.ormatic_interface import (
-        RevoluteConnectionDAO,
+        ScrewAxisConnectionDAO,
         WorldMappingDAO,
     )
 
@@ -193,7 +213,7 @@ def test_pr2_world(pr2_world_state_reset, session):
     # confirm the modification history
     deepcopy(reconstructed)
 
-    q = select(RevoluteConnectionDAO)
+    q = select(ScrewAxisConnectionDAO)
     r = session.scalars(q).all()
     assert len(r) > 0
 
@@ -230,15 +250,19 @@ def _is_part_whole_relationship(annotation_type, field_name):
 
 
 def test_part_whole_relationship_field_survives_deepcopy():
+    """
+    A part-whole relationship field keeps its marker and its part when the world is
+    copied.
+    """
     copy_functions = [copy, deepcopy]
     for copy_function in copy_functions:
-        world = World.create_with_root_body("root")
+        world = World.create_with_root_body(root_body_name="root")
         with world.modify_world():
             door = Door.create_with_new_body_in_world(
-                name="door", scale=Scale(0.03, 1, 2), world=world
+                name="door", scale=Scale(x=0.03, y=1, z=2), world=world
             )
             handle = Handle.create_with_new_body_in_world(name="handle", world=world)
-            door.add(handle)
+            door.add(part=handle)
 
         # The marker is present on the source class before persisting.
         assert _is_part_whole_relationship(Door, "handle")
@@ -294,7 +318,9 @@ def test_hsrb_world(hsr_world_state_reset, session):
     queried_world = session.scalar(select(WorldMappingDAO))
     reconstructed: World = queried_world.from_dao()
 
-    [hsrb] = reconstructed.get_semantic_annotations_by_type(HSRB)
+    [hsrb] = reconstructed.get_semantic_annotations_by_type(
+        semantic_annotation_type=HSRB
+    )
     assert hsrb.mobile_base is not None
     assert hsrb.mobile_base.torso is not None
     assert hsrb.mobile_base.torso.arm is not None
@@ -312,13 +338,13 @@ def test_part_whole_relationship_field_metadata_survives_orm_round_trip(session)
     """
     from semantic_digital_twin.orm.ormatic_interface import WorldMappingDAO
 
-    world = World.create_with_root_body("root")
+    world = World.create_with_root_body(root_body_name="root")
     with world.modify_world():
         door = Door.create_with_new_body_in_world(
-            name="door", scale=Scale(0.03, 1, 2), world=world
+            name="door", scale=Scale(x=0.03, y=1, z=2), world=world
         )
         handle = Handle.create_with_new_body_in_world(name="handle", world=world)
-        door.add(handle)
+        door.add(part=handle)
 
     # The marker is present on the source class before persisting.
     assert _is_part_whole_relationship(Door, "handle")
@@ -329,7 +355,9 @@ def test_part_whole_relationship_field_metadata_survives_orm_round_trip(session)
     session.commit()
 
     reconstructed: World = session.scalar(select(WorldMappingDAO)).from_dao()
-    [reconstructed_door] = reconstructed.get_semantic_annotations_by_type(Door)
+    [reconstructed_door] = reconstructed.get_semantic_annotations_by_type(
+        semantic_annotation_type=Door
+    )
 
     # The reconstructed object is a real Door, so its fields still carry the marker.
     assert isinstance(reconstructed_door, Door)
@@ -357,26 +385,161 @@ def test_door_swings_about_its_hinge_after_orm_round_trip(session):
     """
     from semantic_digital_twin.orm.ormatic_interface import WorldMappingDAO
 
-    hinge_T_door = HomogeneousTransformationMatrix.from_xyz_rpy(y=0.5)
-    world = World.create_with_root_body("root")
+    hinge_T_door = HomogeneousTransformationMatrix3Dimensional.from_xyz_rpy(y=0.5)
+    world = World.create_with_root_body(root_body_name="root")
     with world.modify_world():
         Door.create_with_new_body_in_world(
             name="door",
-            scale=Scale(0.03, 1, 2),
+            scale=Scale(x=0.03, y=1, z=2),
             world=world,
-            parent_connection_specification=RevoluteConnectionSpecification(
-                axis=Vector3.Z(), connection_T_child=hinge_T_door
+            parent_connection_specification=ScrewAxisConnectionSpecification(
+                screw_axis=ScrewAxisConnection.create_revolute_screw_axis(
+                    axis=Vector3Dimensional.Z()
+                ),
+                connection_T_child=hinge_T_door,
             ),
         )
 
     session.add(to_dao(world))
     session.commit()
     reconstructed: World = session.scalar(select(WorldMappingDAO)).from_dao()
-    [reconstructed_door] = reconstructed.get_semantic_annotations_by_type(Door)
+    [reconstructed_door] = reconstructed.get_semantic_annotations_by_type(
+        semantic_annotation_type=Door
+    )
 
     np.testing.assert_allclose(
         reconstructed_door.movable_joint.connection_T_child_expression.to_np(),
         hinge_T_door.to_np(),
+    )
+
+
+# %% a world whose history moved a branch
+
+
+def test_a_moved_branch_stays_moved_through_a_round_trip(session, world_setup):
+    """
+    A world is stored with the history it was built from, so the move of a branch has to
+    come back from the database as well.
+    """
+    from semantic_digital_twin.orm.ormatic_interface import WorldMappingDAO
+
+    world, l1, l2, bf, r1, r2 = world_setup
+    with world.modify_world():
+        world.move_branch(branch_root=r2, new_parent=bf)
+
+    session.add(to_dao(world))
+    session.commit()
+    reconstructed: World = session.scalar(select(WorldMappingDAO)).from_dao()
+
+    moved = reconstructed.get_kinematic_structure_entity_by_id(entity_id=r2.id)
+    assert moved.parent_kinematic_structure_entity.id == bf.id
+    np.testing.assert_allclose(
+        moved.global_transform.to_np(), r2.global_transform.to_np()
+    )
+
+
+# %% airplanes
+
+
+def test_an_airplane_keeps_its_attached_parts_through_an_orm_round_trip(
+    session: Session, assembled_airplane_world: World
+) -> None:
+    """
+    Every part attached to an airplane, one or several of its kind, comes back in the
+    field of its kind once the world is stored and loaded.
+    """
+    [airplane] = assembled_airplane_world.get_semantic_annotations_by_type(
+        semantic_annotation_type=Airplane
+    )
+    [reconstructed_airplane] = load_after_storing(
+        assembled_airplane_world, session
+    ).get_semantic_annotations_by_type(semantic_annotation_type=Airplane)
+
+    assert [part.name for part in reconstructed_airplane.wings] == [
+        part.name for part in airplane.wings
+    ]
+    assert [part.name for part in reconstructed_airplane.rear_wings] == [
+        part.name for part in airplane.rear_wings
+    ]
+    assert [part.name for part in reconstructed_airplane.motor_grills] == [
+        part.name for part in airplane.motor_grills
+    ]
+    assert reconstructed_airplane.landing_gear.name == airplane.landing_gear.name
+    assert reconstructed_airplane.under_body.name == airplane.under_body.name
+    assert [part.name for part in reconstructed_airplane.wheels] == [
+        part.name for part in airplane.wheels
+    ]
+    assert [part.name for part in reconstructed_airplane.propellers] == [
+        part.name for part in airplane.propellers
+    ]
+    assert [part.name for part in reconstructed_airplane.cockpit_windows] == [
+        part.name for part in airplane.cockpit_windows
+    ]
+
+
+# %% screw axis connection
+
+
+def test_screw_axis_connection_survives_an_orm_round_trip(
+    session, world_with_two_bodies
+):
+    """
+    The screw axis and the child's pose survive storing the world and reading it back.
+    """
+    from semantic_digital_twin.orm.ormatic_interface import WorldMappingDAO
+
+    world, parent, child = world_with_two_bodies
+    with world.modify_world():
+        connection = ScrewAxisConnection.create_with_dofs(
+            world=world,
+            parent=parent,
+            child=child,
+            screw_axis=ScrewAxisConnection.create_helical_screw_axis(
+                axis=Vector3Dimensional.Y(), pitch=0.25
+            ),
+        )
+        world.add_connection(connection=connection)
+    connection.position = 2.5
+    parent_T_child = world.compute_forward_kinematics_np(root=parent, tip=child)
+
+    session.add(to_dao(world))
+    session.commit()
+    reconstructed: World = session.scalar(select(WorldMappingDAO)).from_dao()
+
+    reconstructed_connection = reconstructed.get_connections_by_type(
+        connection_type=ScrewAxisConnection
+    )[0]
+    assert np.allclose(reconstructed_connection.screw_axis, connection.screw_axis)
+    assert np.allclose(
+        reconstructed.compute_forward_kinematics_np(
+            root=reconstructed_connection.parent, tip=reconstructed_connection.child
+        ),
+        parent_T_child,
+    )
+
+
+# %% spatial values given as expressions over the world state
+
+
+def test_a_pose_given_by_the_world_state_is_stored_as_it_stands(
+    pr2_world_state_reset: World,
+):
+    """
+    A pose given as an expression of where a body stands is stored as the pose the body
+    has when it is stored.
+    """
+    world = pr2_world_state_reset
+    tool_frame = world.get_kinematic_structure_entity_by_name(
+        name="r_gripper_tool_frame"
+    )
+    world_T_tool_frame = world.compose_forward_kinematics_expression(
+        root=world.root, tip=tool_frame
+    )
+
+    stored = to_dao(world_T_tool_frame).from_dao()
+
+    np.testing.assert_allclose(
+        stored.to_np(), tool_frame.global_pose.to_np(), atol=1e-12
     )
 
 
@@ -390,8 +553,8 @@ def world_with_box() -> World:
     """
     world = World()
     box = Body(
-        name=PrefixedName("box"),
-        collision=ShapeCollection([Box(scale=Scale(0.1, 0.2, 0.3))]),
+        name=PrefixedName(name="box"),
+        collision=ShapeCollection(shapes=[Box(scale=Scale(x=0.1, y=0.2, z=0.3))]),
         inertial=Inertial(
             mass=2.0,
             inertia=InertiaTensor.from_values(
@@ -400,7 +563,7 @@ def world_with_box() -> World:
         ),
     )
     with world.modify_world():
-        world.add_kinematic_structure_entity(box)
+        world.add_kinematic_structure_entity(kinematic_structure_entity=box)
     return world
 
 
@@ -419,11 +582,11 @@ def test_the_inertia_tensor_of_a_body_survives_a_round_trip(session, world_with_
     """
     A body read back from the database has the inertia tensor it was stored with.
     """
-    box = world_with_box.get_body_by_name("box")
+    box = world_with_box.get_body_by_name(name="box")
 
     loaded = load_after_storing(world_with_box, session)
 
-    loaded_box = loaded.get_body_by_name("box")
+    loaded_box = loaded.get_body_by_name(name="box")
     assert np.array_equal(loaded_box.inertial.inertia.data, box.inertial.inertia.data)
 
 
@@ -433,13 +596,15 @@ def test_a_camera_keeps_the_body_it_is_attached_to_through_a_round_trip(
     """
     A camera read back from the database is attached to the body read back with it.
     """
-    box = world_with_box.get_body_by_name("box")
+    box = world_with_box.get_body_by_name(name="box")
     with world_with_box.modify_world():
-        box.add_simulator_property(MujocoCamera(name="eye", body=box))
+        box.add_simulator_property(
+            simulator_property=MujocoCamera(name="eye", body=box)
+        )
 
     loaded = load_after_storing(world_with_box, session)
 
-    loaded_box = loaded.get_body_by_name("box")
+    loaded_box = loaded.get_body_by_name(name="box")
     [camera] = [
         simulator_property
         for simulator_property in loaded_box.simulator_additional_properties
@@ -455,20 +620,22 @@ def test_an_actuator_keeps_the_degree_of_freedom_it_drives_through_a_round_trip(
     An actuator read back from the database drives the degree of freedom it drove when
     it was stored.
     """
-    box = world_with_box.get_body_by_name("box")
-    arm = Body(name=PrefixedName("arm"))
-    actuator = Actuator(name=PrefixedName("servo"))
+    box = world_with_box.get_body_by_name(name="box")
+    arm = Body(name=PrefixedName(name="arm"))
+    actuator = Actuator(name=PrefixedName(name="servo"))
     with world_with_box.modify_world():
-        world_with_box.add_kinematic_structure_entity(arm)
-        joint = RevoluteConnection.create_with_dofs(
+        world_with_box.add_kinematic_structure_entity(kinematic_structure_entity=arm)
+        joint = ScrewAxisConnection.create_with_dofs(
             world=world_with_box,
             parent=box,
             child=arm,
-            axis=Vector3.Z(reference_frame=box),
+            screw_axis=ScrewAxisConnection.create_revolute_screw_axis(
+                axis=Vector3Dimensional.Z()
+            ),
         )
-        world_with_box.add_connection(joint)
-        actuator.add_dof(joint.dof)
-        world_with_box.add_actuator(actuator)
+        world_with_box.add_connection(connection=joint)
+        actuator.add_dof(dof=joint.dof)
+        world_with_box.add_actuator(actuator=actuator)
 
     loaded = load_after_storing(world_with_box, session)
 

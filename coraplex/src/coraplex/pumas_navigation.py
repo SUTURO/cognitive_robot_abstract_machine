@@ -36,7 +36,7 @@ from giskardpy.motion_statechart.graph_node import (
 from giskardpy.motion_statechart.ros_context import RosContextExtension
 from giskardpy.motion_statechart.tasks.cartesian_tasks import CartesianOrientation
 from krrood.patterns.classproperty import classproperty
-from krrood_spatial_math.spatial_types import Point3, Pose
+from krrood_spatial_math.spatial_types import Point3Dimensional, Pose3Dimensional
 from semantic_digital_twin.adapters.ros.semdt_to_ros2_converters import (
     PoseToRos2StampedConverter,
 )
@@ -53,7 +53,7 @@ class PumasTopic(StrEnum):
 
     GOAL = "/move_base_simple/goal"
     """
-    Where to drive to, a pose in the map frame; RViz's *2D Goal Pose* tool sends there.
+    Where to drive to, a pose in the map frame; RViz's *2D Goal Pose3Dimensional* tool sends there.
     """
 
     STOP = "/navigation/stop"
@@ -66,7 +66,7 @@ class PumasTopic(StrEnum):
 
 
 @dataclass(eq=False, repr=False, kw_only=True)
-class PumasNavigation(SucceedsOnObservingTrue, MotionStatechartNode):
+class PumasNavigation(MotionStatechartNode, SucceedsOnObservingTrue):
     """
     Has the running Pumas navigation drive the base of :attr:`drive` to
     :attr:`goal_position`, facing the way it travels, and succeeds once the base stands
@@ -82,7 +82,7 @@ class PumasNavigation(SucceedsOnObservingTrue, MotionStatechartNode):
         paused.
     """
 
-    goal_position: Point3
+    goal_position: Point3Dimensional
     """
     Where the base should stand. The root of the world is the map frame Pumas plans in.
     """
@@ -158,7 +158,7 @@ class PumasNavigation(SucceedsOnObservingTrue, MotionStatechartNode):
         """
         map_P_goal = self.goal_position_in_map_frame()
         map_T_base = self.world.compose_forward_kinematics_expression(
-            self.world.root, self.drive.child
+            root=self.world.root, tip=self.drive.child
         )
         position_error = sm.sqrt(
             (map_T_base.x - map_P_goal.x) ** 2 + (map_T_base.y - map_P_goal.y) ** 2
@@ -231,7 +231,7 @@ class PumasNavigation(SucceedsOnObservingTrue, MotionStatechartNode):
         self.stop_pumas()
         self.give_back_drive()
 
-    def goal_position_in_map_frame(self) -> Point3:
+    def goal_position_in_map_frame(self) -> Point3Dimensional:
         """
         :return: :attr:`goal_position`, expressed in the root frame of the world.
         """
@@ -246,27 +246,27 @@ class PumasNavigation(SucceedsOnObservingTrue, MotionStatechartNode):
         """
         map_P_goal = self.goal_position_in_map_frame()
         map_T_base = self.world.compute_forward_kinematics(
-            self.world.root, self.drive.child
+            root=self.world.root, tip=self.drive.child
         )
         return math.hypot(
             float(map_P_goal.x) - float(map_T_base.x),
             float(map_P_goal.y) - float(map_T_base.y),
         )
 
-    def goal_facing_travel_direction(self) -> Pose:
+    def goal_facing_travel_direction(self) -> Pose3Dimensional:
         """
         :return: The pose at :attr:`goal_position` whose x-axis points from where the
             base stands now towards :attr:`goal_position`, in the map frame.
         """
         map_P_goal = self.goal_position_in_map_frame()
         map_T_base = self.world.compute_forward_kinematics(
-            self.world.root, self.drive.child
+            root=self.world.root, tip=self.drive.child
         )
         travel_direction = math.atan2(
             float(map_P_goal.y) - float(map_T_base.y),
             float(map_P_goal.x) - float(map_T_base.x),
         )
-        return Pose.from_xyz_rpy(
+        return Pose3Dimensional.from_xyz_rpy(
             x=map_P_goal.x,
             y=map_P_goal.y,
             z=map_P_goal.z,
@@ -279,7 +279,7 @@ class PumasNavigation(SucceedsOnObservingTrue, MotionStatechartNode):
         :return: :meth:`goal_facing_travel_direction`, stamped now.
         """
         message = PoseToRos2StampedConverter.convert(
-            self.goal_facing_travel_direction()
+            data=self.goal_facing_travel_direction()
         )
         message.header.frame_id = str(self.world.root.name.name)
         message.header.stamp = self.ros_node.get_clock().now().to_msg()
@@ -349,10 +349,10 @@ class NavigateWithPumas(PlanTransformation[NavigateAction]):
     threshold of the turn on the spot.
     """
 
-    def is_applicable(self, plan_node: NavigateAction) -> bool:
+    def is_applicable(self, *, plan_node: NavigateAction) -> bool:
         return True
 
-    def apply(self, plan_node: NavigateAction) -> None:
+    def apply(self, *, plan_node: NavigateAction) -> None:
         plan_node.statechart.replace(
             node=plan_node,
             replacement=PumasNavigateAction(

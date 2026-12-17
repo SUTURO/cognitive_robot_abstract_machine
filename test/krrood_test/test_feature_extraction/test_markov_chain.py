@@ -1,26 +1,28 @@
 import numpy as np
 import pytest
-from random_events.product_algebra import SimpleEvent
-from random_events.set import Set
-from random_events.variable import Symbolic
+from krrood.random_events.product_algebra import SimpleEvent
+from krrood.random_events.set import Set
+from krrood.random_events.variable import Symbolic
 
 from krrood.entity_query_language.factories import a
-from probabilistic_model.distributions.distributions import SymbolicDistribution
-from probabilistic_model.distributions.helper import make_dirac
-from probabilistic_model.distributions.multinomial import MultinomialDistribution
-from probabilistic_model.exceptions import ShapeMismatchError
-from probabilistic_model.probabilistic_circuit.relational.markov_chain import (
+from krrood.probabilistic_models.distributions.distributions import SymbolicDistribution
+from krrood.probabilistic_models.distributions.helper import make_dirac
+from krrood.probabilistic_models.distributions.multinomial import (
+    MultinomialDistribution,
+)
+from krrood.probabilistic_models.exceptions import ShapeMismatchError
+from krrood.probabilistic_models.probabilistic_circuit.relational.markov_chain import (
     MarkovChainDistributionTemplate,
 )
-from probabilistic_model.probabilistic_circuit.relational.relational_probabilistic_circuit import (
+from krrood.probabilistic_models.probabilistic_circuit.relational.relational_probabilistic_circuit import (
     RelationalProbabilisticCircuit,
 )
-from probabilistic_model.probabilistic_circuit.rx.probabilistic_circuit import (
+from krrood.probabilistic_models.probabilistic_circuit.rx.probabilistic_circuit import (
     ProbabilisticCircuit,
     SumUnit,
     leaf,
 )
-from probabilistic_model.utils import MissingDict
+from krrood.probabilistic_models.utils import MissingDict
 from ..dataset.example_classes import (
     KRROODOrientation,
     KRROODPosition,
@@ -34,7 +36,7 @@ from ..dataset.example_classes import (
 
 @pytest.fixture
 def type_variable() -> Symbolic:
-    return Symbolic(name="type", domain=Set.from_iterable(SceneObjectType))
+    return Symbolic(name="type", domain=Set.from_iterable(iterable=SceneObjectType))
 
 
 @pytest.fixture
@@ -51,10 +53,12 @@ def dirac_hidden_state_template(type_variable):
     circuit = ProbabilisticCircuit()
     root = SumUnit(probabilistic_circuit=circuit)
     root.add_subcircuit(
-        leaf(make_dirac(type_variable, SceneObjectType.CHAIR), circuit), np.log(0.5)
+        subcircuit=leaf(make_dirac(type_variable, SceneObjectType.CHAIR), circuit),
+        log_weight=np.log(0.5),
     )
     root.add_subcircuit(
-        leaf(make_dirac(type_variable, SceneObjectType.TABLE), circuit), np.log(0.5)
+        subcircuit=leaf(make_dirac(type_variable, SceneObjectType.TABLE), circuit),
+        log_weight=np.log(0.5),
     )
     template_distribution = RelationalProbabilisticCircuit()
     template_distribution.class_probabilistic_circuit = circuit
@@ -77,7 +81,10 @@ def type_by_state(dirac_hidden_state_template) -> list:
         next(
             candidate
             for candidate in SceneObjectType
-            if subcircuit.distribution.probabilities[hash(candidate)] == 1.0
+            if subcircuit.distribution.probabilities[
+                subcircuit.distribution.variable.domain.element_indices[candidate]
+            ]
+            == 1.0
         )
         for subcircuit in root.subcircuits
     ]
@@ -85,7 +92,7 @@ def type_by_state(dirac_hidden_state_template) -> list:
 
 @pytest.fixture
 def state_domain() -> Set:
-    return Set.from_iterable(range(2))
+    return Set.from_iterable(iterable=range(2))
 
 
 @pytest.fixture
@@ -102,9 +109,7 @@ def transition_probabilities() -> np.ndarray:
 def starting_distribution(state_domain, starting_probabilities) -> SymbolicDistribution:
     return SymbolicDistribution(
         variable=Symbolic(name="state", domain=state_domain),
-        probabilities=MissingDict(
-            float, {hash(state): p for state, p in enumerate(starting_probabilities)}
-        ),
+        probabilities=MissingDict(float, enumerate(starting_probabilities)),
     )
 
 
@@ -137,9 +142,9 @@ def _scene_object_parts(count: int) -> list:
     part per exchangeable child.
     """
     room_query = a(SceneRoom)(
-        position=a(KRROODPosition)(x=..., y=..., z=...),
-        orientation=a(KRROODOrientation)(x=..., y=..., z=..., w=...),
-        objects=[a(SceneObject)(type=...) for _ in range(count)],
+        position=a(KRROODPosition),
+        orientation=a(KRROODOrientation),
+        objects=[a(SceneObject) for _ in range(count)],
     )
     room_query.resolve()
     return room_query._kwargs_["objects"]
@@ -149,12 +154,14 @@ def _scene_object_parts(count: int) -> list:
 
 
 def test_mismatched_transition_shape_raises(dirac_hidden_state_template):
-    mismatched_domain = Set.from_iterable(range(1))
+    mismatched_domain = Set.from_iterable(iterable=range(1))
     with pytest.raises(ShapeMismatchError):
         MarkovChainDistributionTemplate(
             template_distribution=dirac_hidden_state_template,
             starting_distribution=SymbolicDistribution(
-                variable=Symbolic(name="state", domain=Set.from_iterable(range(2))),
+                variable=Symbolic(
+                    name="state", domain=Set.from_iterable(iterable=range(2))
+                ),
                 probabilities=MissingDict(float, {0: 0.5, 1: 0.5}),
             ),
             transition_model=MultinomialDistribution(
@@ -171,7 +178,7 @@ def test_mismatched_transition_shape_raises(dirac_hidden_state_template):
 
 
 def test_ground_with_no_parts_returns_empty_circuit(markov_chain_template):
-    grounded = markov_chain_template.ground([])
+    grounded = markov_chain_template.ground(parts_to_ground=[])
     assert len(grounded.nodes()) == 0
 
 
@@ -179,14 +186,14 @@ def test_ground_single_part_uses_starting_distribution(
     markov_chain_template, starting_probabilities, type_by_state
 ):
     [part] = _scene_object_parts(1)
-    grounded = markov_chain_template.ground([part])
+    grounded = markov_chain_template.ground(parts_to_ground=[part])
     assert grounded.is_valid()
     [type_variable_at_position] = [
         v for v in grounded.variables if v.name == f"{part._variable_}.type"
     ]
     for state, type_value in enumerate(type_by_state):
         probability = grounded.probability(
-            SimpleEvent.from_data(
+            event=SimpleEvent.from_data(
                 {type_variable_at_position: type_value}
             ).as_composite_set()
         )
@@ -195,7 +202,7 @@ def test_ground_single_part_uses_starting_distribution(
 
 def test_ground_three_parts_is_valid(markov_chain_template):
     parts = _scene_object_parts(3)
-    assert markov_chain_template.ground(parts).is_valid()
+    assert markov_chain_template.ground(parts_to_ground=parts).is_valid()
 
 
 def test_ground_three_parts_matches_forward_algorithm(
@@ -214,7 +221,7 @@ def test_ground_three_parts_matches_forward_algorithm(
     match what the grounded circuit itself reports.
     """
     parts = _scene_object_parts(3)
-    grounded = markov_chain_template.ground(parts)
+    grounded = markov_chain_template.ground(parts_to_ground=parts)
     type_variables_by_position = [
         next(v for v in grounded.variables if v.name == f"{part._variable_}.type")
         for part in parts
@@ -236,7 +243,7 @@ def test_ground_three_parts_matches_forward_algorithm(
                     * transition_probabilities[i, j]
                     * transition_probabilities[j, k]
                 )
-                assert grounded.probability(event) == pytest.approx(expected)
+                assert grounded.probability(event=event) == pytest.approx(expected)
 
 
 def test_ground_position_probability_matches_forward_marginal(
@@ -252,7 +259,7 @@ def test_ground_position_probability_matches_forward_marginal(
     (``starting_probabilities @ transition_probabilities ** t``).
     """
     parts = _scene_object_parts(3)
-    grounded = markov_chain_template.ground(parts)
+    grounded = markov_chain_template.ground(parts_to_ground=parts)
 
     forward_marginal = starting_probabilities
     for part in parts:
@@ -261,7 +268,7 @@ def test_ground_position_probability_matches_forward_marginal(
         )
         for state, type_value in enumerate(type_by_state):
             probability = grounded.probability(
-                SimpleEvent.from_data(
+                event=SimpleEvent.from_data(
                     {type_variable_at_position: type_value}
                 ).as_composite_set()
             )

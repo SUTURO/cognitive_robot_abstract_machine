@@ -57,7 +57,7 @@ def test_pipeline_reads_the_hsr_head_camera(node):
 
     reader = _child_of_type(pipeline, CollectionReaderAnnotator)
 
-    assert isinstance(reader.descriptor.parameters.camera_config, HsrRos2CameraConfig)
+    assert isinstance(reader.descriptor.parameters.camera_configuration, HsrRos2CameraConfig)
 
 
 def test_detector_uses_the_model_and_threshold_of_the_engine(node):

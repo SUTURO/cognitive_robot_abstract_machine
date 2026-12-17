@@ -40,7 +40,7 @@ class FilterObjectBySemanticAnnotation(SemanticTypeMappingAnnotator):
 
         :return: :attr:`Status.SUCCESS`.
         """
-        query = self.get_cas().get(CASViews.QUERY)
+        query = self.get_cas().get(view_name=CASViews.QUERY)
         # Receptionist sends the type itself, the GPSR dispatcher sends 'object' with
         # the type in the description.
         query_type = query.obj.type
@@ -123,7 +123,7 @@ class FilterObjectBySemanticAnnotation(SemanticTypeMappingAnnotator):
         :param object_hypotheses: The hypotheses to draw.
         :param query_type: The semantic type the hypotheses are matched against.
         """
-        image = cas.get_copy(CASViews.COLOR_IMAGE)
+        image = cas.get_copy(view_name=CASViews.COLOR_IMAGE)
         font = cv2.FONT_HERSHEY_COMPLEX
         for object_hypothesis in object_hypotheses:
             color = (
@@ -146,4 +146,4 @@ class FilterObjectBySemanticAnnotation(SemanticTypeMappingAnnotator):
                 1,
                 2,
             )
-        self.get_annotator_output_struct().set_image(image)
+        self.get_annotator_output_struct().set_image(img=image)

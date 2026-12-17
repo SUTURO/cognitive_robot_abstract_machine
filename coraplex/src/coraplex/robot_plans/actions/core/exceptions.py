@@ -1,5 +1,5 @@
 """
-Errors the core robot actions raise when they are given something they cannot carry out.
+The exceptions raised by the core actions.
 """
 
 from __future__ import annotations
@@ -13,13 +13,13 @@ from krrood.exceptions import DataclassException
 
 if TYPE_CHECKING:
     from coraplex.robot_plans.actions.core.misc import DetectAction
-    from krrood_spatial_math.spatial_types import Pose2D
+    from krrood_spatial_math.spatial_types_2_dimensional import Pose2Dimensional
     from semantic_digital_twin.robots.robot_part_mixins import HasTwoFingers
 
 # %% detecting
 
 
-@dataclass
+@dataclass(kw_only=True)
 class DetectionTargetMissing(DataclassException):
     """
     Raised when a detection is given neither the type of object to look for nor the box
@@ -41,7 +41,7 @@ class DetectionTargetMissing(DataclassException):
 # %% sending the fingers to a width
 
 
-@dataclass
+@dataclass(kw_only=True)
 class WidthBeyondGripperOpening(DataclassException):
     """
     Raised when the fingers of a gripper are sent to a width wider than the gripper
@@ -78,10 +78,11 @@ class WidthBeyondGripperOpening(DataclassException):
 class NavigationGoalOutsideFreeSpace(PlanFailure):
     """
     Raised when a drive along a planned path is sent to a goal its base cannot stand on,
-    because furniture or a wall is too close to it or no floor lies below it.
+    because furniture or a wall is too close to it or it lies beyond the floor the robot
+    drives on.
     """
 
-    goal: Pose2D
+    goal: Pose2Dimensional
     """
     The goal the drive was sent to.
     """

@@ -5,6 +5,7 @@ YOLO object detection on request, answering with the detected objects and saying
 from __future__ import annotations
 
 # %% imports
+from robokudo.annotators.yolo_annotator import YoloDescriptor
 from dataclasses import dataclass
 
 from robokudo.analysis_engine import AnalysisEngineInterface
@@ -50,8 +51,8 @@ class AnalysisEngine(AnalysisEngineInterface):
         :return: The pipeline that waits for a query, detects the objects in one camera
             image, says them and answers with them.
         """
-        camera = CollectionReaderDescriptorFactory.create_descriptor("hsr_ros2")
-        yolo = YoloAnnotator.Descriptor()
+        camera = CollectionReaderDescriptorFactory.create_descriptor(camera="hsr_ros2")
+        yolo = YoloDescriptor()
         yolo.parameters.pretrained_model = self.pretrained_model
         yolo.parameters.threshold = self.detection_threshold
 

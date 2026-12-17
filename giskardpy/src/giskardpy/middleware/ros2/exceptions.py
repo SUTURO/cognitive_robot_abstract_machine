@@ -341,6 +341,36 @@ class GiskardWorldUpdateNotReceivedError(InterruptedExecutionException):
 
 
 @dataclass(kw_only=True)
+class GiskardStatechartUpdateNotReceivedError(InterruptedExecutionException):
+    """
+    Raised when the client's copy of the motion statechart of a goal did not catch up
+    with the updates Giskard published, so its states are not the final ones.
+    """
+
+    awaited_sequence_number: int
+    """
+    The position in the stream of Giskard's statechart that was waited for.
+    """
+
+    timeout: timedelta
+    """
+    The time that was spent waiting.
+    """
+
+    def error_message(self) -> str:
+        return (
+            f"Update #{self.awaited_sequence_number} of Giskard's statechart did not "
+            f"arrive within {self.timeout.total_seconds()}s."
+        )
+
+    def suggest_correction(self) -> str:
+        return (
+            "Check that this client is still connected to the statechart update topic, "
+            "and that its statechart is the one it sent as the goal."
+        )
+
+
+@dataclass(kw_only=True)
 class ExecutionAbortedException(ExecutionException):
     """
     Raised when the execution is aborted by Giskard.
@@ -491,35 +521,6 @@ class StatechartNotEndedByResultError(ExecutionException):
         return (
             "Check that the statechart Giskard ran holds the same nodes as the "
             "client's copy of it."
-        )
-
-
-@dataclass(kw_only=True)
-class StateUpdateAheadOfStatechartError(ExecutionException):
-    """
-    Raised when Giskard reports the states of more nodes than the client's copy of the
-    statechart holds.
-    """
-
-    node_count: int
-    """
-    How many nodes the client's copy holds.
-    """
-
-    reported_node_count: int
-    """
-    How many nodes Giskard reported a state for.
-    """
-
-    def error_message(self) -> str:
-        return (
-            f"Giskard reported the states of {self.reported_node_count} nodes, but the "
-            f"client's statechart holds {self.node_count}."
-        )
-
-    def suggest_correction(self) -> str:
-        return (
-            "Apply the states only to the statechart that was sent as the running goal."
         )
 
 
