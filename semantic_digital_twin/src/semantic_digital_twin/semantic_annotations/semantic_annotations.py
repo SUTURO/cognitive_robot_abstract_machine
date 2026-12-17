@@ -78,18 +78,12 @@ from krrood_spatial_math.spatial_types import (
     Vector3,
 )
 from krrood_spatial_math.spatial_types import Pose, RotationMatrix
-from semantic_digital_twin.world_description.cloth import (
-    ClothSheet,
-    Cotton,
-    Fabric,
-    TShirtKeypoint,
-)
+from semantic_digital_twin.world_description.cloth import Cotton, Fabric
 from semantic_digital_twin.world_description.connections import (
     FixedConnection,
 )
 from semantic_digital_twin.world_description.geometry import (
     VolumetricBoundingBox,
-    Mesh,
     Scale,
     Color,
 )
@@ -118,9 +112,6 @@ if TYPE_CHECKING:
     from semantic_digital_twin.world import World
     from semantic_digital_twin.world_description.graph_of_convex_sets.boxes import (
         PlanarGraphOfBoundingBoxes,
-    )
-    from semantic_digital_twin.world_description.world_entity import (
-        KinematicStructureEntity,
     )
 
 
@@ -2130,59 +2121,6 @@ class TShirtLandmark(StrEnum):
     Where the hem meets the left side seam.
     """
 
-    @classmethod
-    def from_keypoint(cls, *, keypoint: TShirtKeypoint) -> TShirtLandmark:
-        """
-        :param keypoint: A keypoint the T-shirt keypoint model finds.
-        :return: The landmark at the keypoint.
-
-        .. note::
-           The model cannot tell the front of a T-shirt from its back, so it names the
-           sides by where they lie in the image instead of by the wearer.
-        """
-        match keypoint:
-            case TShirtKeypoint.SHOULDER_LEFT:
-                return cls.LEFT_SHOULDER
-            case TShirtKeypoint.NECK_LEFT:
-                return cls.LEFT_COLLAR
-            case TShirtKeypoint.NECK_RIGHT:
-                return cls.RIGHT_COLLAR
-            case TShirtKeypoint.SHOULDER_RIGHT:
-                return cls.RIGHT_SHOULDER
-            case TShirtKeypoint.SLEEVE_RIGHT_TOP:
-                return cls.RIGHT_SLEEVE_TOP
-            case TShirtKeypoint.SLEEVE_RIGHT_BOTTOM:
-                return cls.RIGHT_SLEEVE_BOTTOM
-            case TShirtKeypoint.ARMPIT_RIGHT:
-                return cls.RIGHT_ARMPIT
-            case TShirtKeypoint.WAIST_RIGHT:
-                return cls.RIGHT_HEM
-            case TShirtKeypoint.WAIST_LEFT:
-                return cls.LEFT_HEM
-            case TShirtKeypoint.ARMPIT_LEFT:
-                return cls.LEFT_ARMPIT
-            case TShirtKeypoint.SLEEVE_LEFT_BOTTOM:
-                return cls.LEFT_SLEEVE_BOTTOM
-            case TShirtKeypoint.SLEEVE_LEFT_TOP:
-                return cls.LEFT_SLEEVE_TOP
-
-
-class LandmarkKnowledge(StrEnum):
-    """
-    How the position of a landmark of a garment is known.
-    """
-
-    OBSERVED = "observed"
-    """
-    The latest observation of the garment saw the landmark there.
-    """
-
-    PREDICTED = "predicted"
-    """
-    The landmark was last seen elsewhere, and is expected there from what happened to
-    the garment since, such as being carried by a gripper.
-    """
-
 
 @dataclass(kw_only=True)
 class TShirtLandmarkPosition:
@@ -2201,342 +2139,6 @@ class TShirtLandmarkPosition:
     world when nothing does.
     """
 
-    knowledge: LandmarkKnowledge = LandmarkKnowledge.OBSERVED
-    """
-    How the position is known.
-    """
-
-
-# %% garment folding
-
-
-@dataclass(kw_only=True, frozen=True)
-class GarmentPoint:
-    """
-    A point of a T-shirt midway between landmarks, or a landmark itself when it is
-    given by one.
-    """
-
-    landmarks: tuple[TShirtLandmark, ...]
-    """
-    The landmarks the point lies midway between.
-    """
-
-    @classmethod
-    def from_landmark(cls, *, landmark: TShirtLandmark) -> Self:
-        """
-        :param landmark: A landmark.
-        :return: The point at the landmark.
-        """
-        return cls(landmarks=(landmark,))
-
-    @classproperty
-    def neck_middle(cls) -> GarmentPoint:
-        """
-        The middle of the neck hole, between the collar points.
-        """
-        return cls(landmarks=(TShirtLandmark.LEFT_COLLAR, TShirtLandmark.RIGHT_COLLAR))
-
-    @classproperty
-    def hem_middle(cls) -> GarmentPoint:
-        """
-        The middle of the hem, between the hem corners.
-        """
-        return cls(landmarks=(TShirtLandmark.LEFT_HEM, TShirtLandmark.RIGHT_HEM))
-
-
-@dataclass(kw_only=True, frozen=True)
-class Placement(ABC):
-    """
-    Where a fold move lays the point it grasped, worked out from where the landmarks of
-    the T-shirt lie when the move begins.
-    """
-
-    @abstractmethod
-    def target(self, *, t_shirt: TShirt, grasped: Point3) -> Point3:
-        """
-        :param t_shirt: The T-shirt being folded.
-        :param grasped: Where the grasped point lies, in the world's root frame.
-        :return: Where the move lays the grasped point, in the world's root frame.
-        :raises LandmarkPositionUnknown: If the position of a landmark the placement
-            depends on is not known.
-        """
-
-
-@dataclass(kw_only=True, frozen=True)
-class OntoPoint(Placement):
-    """
-    Lays the grasped point onto another point of the T-shirt.
-    """
-
-    point: GarmentPoint
-    """
-    The point the grasped point is laid onto.
-    """
-
-    def target(self, *, t_shirt: TShirt, grasped: Point3) -> Point3:
-        return t_shirt.point_position(point=self.point)
-
-
-@dataclass(kw_only=True, frozen=True)
-class OntoMidline(Placement):
-    """
-    Lays the grasped point onto the line midway between two points of the T-shirt, as
-    the centre line lies midway between the hem corners, where it is nearest.
-    """
-
-    first: GarmentPoint
-    """
-    One of the points the line lies midway between.
-    """
-
-    second: GarmentPoint
-    """
-    The other point the line lies midway between.
-    """
-
-    def target(self, *, t_shirt: TShirt, grasped: Point3) -> Point3:
-        first = t_shirt.point_position(point=self.first).to_np()[:3]
-        second = t_shirt.point_position(point=self.second).to_np()[:3]
-        across = (second - first) / np.linalg.norm(second - first)
-        point = grasped.to_np()[:3]
-        laid = point - np.dot(point - (first + second) / 2.0, across) * across
-        return Point3.from_iterable(laid, reference_frame=grasped.reference_frame)
-
-
-@dataclass(kw_only=True, frozen=True)
-class AcrossLine(Placement):
-    """
-    Lays the grasped point where folding the T-shirt over the line through two of its
-    points takes it: half a turn about the line.
-    """
-
-    start: GarmentPoint
-    """
-    One point of the fold line.
-    """
-
-    end: GarmentPoint
-    """
-    The other point of the fold line.
-    """
-
-    def target(self, *, t_shirt: TShirt, grasped: Point3) -> Point3:
-        start = t_shirt.point_position(point=self.start)
-        end = t_shirt.point_position(point=self.end)
-        nearest, _ = grasped.project_to_line(start, end - start)
-        return nearest + (nearest - grasped)
-
-
-@dataclass(kw_only=True, frozen=True)
-class FoldMove:
-    """
-    One gripper's part of a fold stage: grasping a point of the T-shirt and laying it
-    down elsewhere.
-    """
-
-    grasped: GarmentPoint
-    """
-    The point the gripper grasps.
-    """
-
-    placement: Placement
-    """
-    Where the gripper lays the grasped point.
-    """
-
-    def target(self, *, t_shirt: TShirt) -> Point3:
-        """
-        :param t_shirt: The T-shirt being folded, its landmarks where they lie before
-            the move.
-        :return: Where the move lays the grasped point, in the world's root frame.
-        :raises LandmarkPositionUnknown: If the position of a landmark the move depends
-            on is not known.
-        """
-        return self.placement.target(
-            t_shirt=t_shirt, grasped=t_shirt.point_position(point=self.grasped)
-        )
-
-
-@dataclass(kw_only=True, frozen=True)
-class FoldStage:
-    """
-    The moves made at once, one per gripper, as in the stages of a FoldNet folding
-    demonstration (Chen et al., *FoldNet*, RA-L 2026).
-    """
-
-    moves: tuple[FoldMove, ...]
-    """
-    The moves, each worked out from where the landmarks lie when the stage begins.
-    """
-
-
-class FoldingStyle(StrEnum):
-    """
-    A way to fold a T-shirt that lies spread out, front or back up, as a sequence of
-    stages. Left and right are the wearer's.
-    """
-
-    TWO_FOLD = "two_fold"
-    """
-    The top is laid down so the neck middle lies on the hem middle; then on each side
-    the collar point is laid onto the neck middle and the shoulder onto the centre line.
-    """
-
-    SLEEVES_IN_BOTTOM_UP = "sleeves_in_bottom_up"
-    """
-    Each sleeve is folded onto the body over the line from its shoulder to the hem
-    corner below, then the bottom half is folded up onto the top, as FoldNet's
-    *T-Shirt-1*.
-    """
-
-    SLEEVES_IN_SIDE_OVER = "sleeves_in_side_over"
-    """
-    The sleeves are folded in as in :attr:`SLEEVES_IN_BOTTOM_UP`, then the left half is
-    folded over the centre line onto the right half, as FoldNet's *T-Shirt-2*.
-    """
-
-    @property
-    def stages(self) -> tuple[FoldStage, ...]:
-        """
-        The stages of the folding, in the order they are made.
-        """
-        match self:
-            case FoldingStyle.TWO_FOLD:
-                return (
-                    FoldStage(
-                        moves=(
-                            FoldMove(
-                                grasped=GarmentPoint.neck_middle,
-                                placement=OntoPoint(point=GarmentPoint.hem_middle),
-                            ),
-                        )
-                    ),
-                    self.collar_and_shoulder_in(
-                        collar=TShirtLandmark.LEFT_COLLAR,
-                        shoulder=TShirtLandmark.LEFT_SHOULDER,
-                    ),
-                    self.collar_and_shoulder_in(
-                        collar=TShirtLandmark.RIGHT_COLLAR,
-                        shoulder=TShirtLandmark.RIGHT_SHOULDER,
-                    ),
-                )
-            case FoldingStyle.SLEEVES_IN_BOTTOM_UP:
-                bottom_up = AcrossLine(
-                    start=GarmentPoint(
-                        landmarks=(
-                            TShirtLandmark.RIGHT_HEM,
-                            TShirtLandmark.RIGHT_SHOULDER,
-                        )
-                    ),
-                    end=GarmentPoint(
-                        landmarks=(
-                            TShirtLandmark.LEFT_HEM,
-                            TShirtLandmark.LEFT_SHOULDER,
-                        )
-                    ),
-                )
-                return (
-                    *self.sleeves_in,
-                    self.stage_moving(
-                        landmarks=(TShirtLandmark.RIGHT_HEM, TShirtLandmark.LEFT_HEM),
-                        placement=bottom_up,
-                    ),
-                )
-            case FoldingStyle.SLEEVES_IN_SIDE_OVER:
-                centre_line = AcrossLine(
-                    start=GarmentPoint.neck_middle, end=GarmentPoint.hem_middle
-                )
-                return (
-                    *self.sleeves_in,
-                    self.stage_moving(
-                        landmarks=(
-                            TShirtLandmark.LEFT_SHOULDER,
-                            TShirtLandmark.LEFT_HEM,
-                        ),
-                        placement=centre_line,
-                    ),
-                )
-
-    @classproperty
-    def sleeves_in(cls) -> tuple[FoldStage, FoldStage]:
-        """
-        The stages folding each sleeve onto the body over the line from its shoulder to
-        the hem corner below, right sleeve first.
-        """
-        return tuple(
-            cls.stage_moving(
-                landmarks=(sleeve_top, sleeve_bottom),
-                placement=AcrossLine(
-                    start=GarmentPoint.from_landmark(landmark=shoulder),
-                    end=GarmentPoint.from_landmark(landmark=hem),
-                ),
-            )
-            for sleeve_top, sleeve_bottom, shoulder, hem in (
-                (
-                    TShirtLandmark.RIGHT_SLEEVE_TOP,
-                    TShirtLandmark.RIGHT_SLEEVE_BOTTOM,
-                    TShirtLandmark.RIGHT_SHOULDER,
-                    TShirtLandmark.RIGHT_HEM,
-                ),
-                (
-                    TShirtLandmark.LEFT_SLEEVE_TOP,
-                    TShirtLandmark.LEFT_SLEEVE_BOTTOM,
-                    TShirtLandmark.LEFT_SHOULDER,
-                    TShirtLandmark.LEFT_HEM,
-                ),
-            )
-        )
-
-    @staticmethod
-    def stage_moving(
-        *, landmarks: tuple[TShirtLandmark, ...], placement: Placement
-    ) -> FoldStage:
-        """
-        :param landmarks: The landmarks to grasp, one per gripper.
-        :param placement: Where each of them is laid.
-        :return: The stage laying each landmark as the placement says.
-        """
-        return FoldStage(
-            moves=tuple(
-                FoldMove(
-                    grasped=GarmentPoint.from_landmark(landmark=landmark),
-                    placement=placement,
-                )
-                for landmark in landmarks
-            )
-        )
-
-    @staticmethod
-    def collar_and_shoulder_in(
-        *, collar: TShirtLandmark, shoulder: TShirtLandmark
-    ) -> FoldStage:
-        """
-        :param collar: The collar point of the side to fold in.
-        :param shoulder: The shoulder of the side to fold in.
-        :return: The stage laying the collar point onto the neck middle and the shoulder
-            onto the centre line, midway between the hem corners.
-        """
-        return FoldStage(
-            moves=(
-                FoldMove(
-                    grasped=GarmentPoint.from_landmark(landmark=collar),
-                    placement=OntoPoint(point=GarmentPoint.neck_middle),
-                ),
-                FoldMove(
-                    grasped=GarmentPoint.from_landmark(landmark=shoulder),
-                    placement=OntoMidline(
-                        first=GarmentPoint.from_landmark(
-                            landmark=TShirtLandmark.LEFT_HEM
-                        ),
-                        second=GarmentPoint.from_landmark(
-                            landmark=TShirtLandmark.RIGHT_HEM
-                        ),
-                    ),
-                ),
-            )
-        )
-
 
 @dataclass(eq=False, kw_only=True)
 class TShirt(Cloth, IsPerceivable):
@@ -2545,7 +2147,6 @@ class TShirt(Cloth, IsPerceivable):
     of at a landmark in any orientation a plan chooses.
 
     Its root body locates the T-shirt and does not follow the cloth; the landmarks do.
-    Each of the methods changing the landmarks runs within a modification of the world.
     """
 
     fabric: Fabric = field(default_factory=Cotton, hash=False)
@@ -2561,11 +2162,6 @@ class TShirt(Cloth, IsPerceivable):
     position of is missing.
     """
 
-    folding_style: FoldingStyle | None = field(default=None, hash=False)
-    """
-    How the T-shirt is to be folded, or ``None`` if no way was chosen.
-    """
-
     def landmark_position(self, *, landmark: TShirtLandmark) -> TShirtLandmarkPosition:
         """
         :param landmark: The landmark to look up.
@@ -2577,43 +2173,18 @@ class TShirt(Cloth, IsPerceivable):
                 return landmark_position
         raise LandmarkPositionUnknown(t_shirt=self, landmark=landmark)
 
-    def point_position(self, *, point: GarmentPoint) -> Point3:
-        """
-        :param point: A point of the T-shirt.
-        :return: Where the point lies now, in the world's root frame.
-        :raises LandmarkPositionUnknown: If the position of one of the landmarks the
-            point lies between is not known.
-        """
-        positions = [
-            self._world.transform(
-                self.landmark_position(landmark=landmark).position, self._world.root
-            ).to_np()[:3]
-            for landmark in point.landmarks
-        ]
-        return Point3.from_iterable(
-            np.mean(positions, axis=0), reference_frame=self._world.root
-        )
-
     @synchronized_attribute_modification
-    def merge_observation(self, *, observation: list[TShirtLandmarkPosition]) -> None:
+    def update_landmark_positions(
+        self, *, landmark_positions: list[TShirtLandmarkPosition]
+    ) -> None:
         """
-        Take the landmarks an observation saw where it saw them, and keep the others
-        where they were known to lie, as predicted, since they may have been hidden.
+        Record where the landmarks lie whose position is known.
 
-        :param observation: Where the observation saw the landmarks it saw.
+        :param landmark_positions: Each known landmark at most once; a landmark left out
+            is no longer known.
         """
-        observed = {landmark_position.landmark for landmark_position in observation}
-        kept = [
-            TShirtLandmarkPosition(
-                landmark=landmark_position.landmark,
-                position=landmark_position.position,
-                knowledge=LandmarkKnowledge.PREDICTED,
-            )
-            for landmark_position in self.landmark_positions
-            if landmark_position.landmark not in observed
-        ]
         self.landmark_positions = sorted(
-            [*kept, *observation],
+            landmark_positions,
             key=lambda landmark_position: list(TShirtLandmark).index(
                 landmark_position.landmark
             ),
@@ -2639,91 +2210,6 @@ class TShirt(Cloth, IsPerceivable):
             reference_frame=world.root,
         )
         return self.pinch_at(surface_pose=world_T_surface.pose)
-
-    @synchronized_attribute_modification
-    def hold_landmarks_near(
-        self, *, grasp_point: Point3, radius: float
-    ) -> list[TShirtLandmark]:
-        """
-        Make the landmarks within ``radius`` of a grasp point move with the frame the
-        grasp point is given in, such as a gripper's, as predicted.
-
-        :param grasp_point: Where the cloth is held, in the frame that holds it.
-        :param radius: How far from the grasp point a landmark may lie to be held, in
-            metres.
-        :return: The landmarks held.
-        """
-        holding_frame = grasp_point.reference_frame
-        held = []
-        for index, landmark_position in enumerate(self.landmark_positions):
-            position = self._world.transform(landmark_position.position, holding_frame)
-            if (position - grasp_point).norm() > radius:
-                continue
-            self.landmark_positions[index] = TShirtLandmarkPosition(
-                landmark=landmark_position.landmark,
-                position=position,
-                knowledge=LandmarkKnowledge.PREDICTED,
-            )
-            held.append(landmark_position.landmark)
-        return held
-
-    @synchronized_attribute_modification
-    def release_landmarks_held_by(
-        self, *, holding_frame: KinematicStructureEntity
-    ) -> None:
-        """
-        Leave the landmarks a frame held where the frame let go of them, as predicted.
-
-        :param holding_frame: The frame that held them.
-        """
-        self.landmark_positions = [
-            TShirtLandmarkPosition(
-                landmark=landmark_position.landmark,
-                position=self._world.transform(
-                    landmark_position.position, self._world.root
-                ),
-                knowledge=LandmarkKnowledge.PREDICTED,
-            )
-            if landmark_position.position.reference_frame is holding_frame
-            else landmark_position
-            for landmark_position in self.landmark_positions
-        ]
-
-    @synchronized_attribute_modification
-    def forget_landmarks(self, *, landmarks: list[TShirtLandmark]) -> None:
-        """
-        Forget where landmarks lie, once nothing predicts where they went, such as when
-        the cloth hangs from a gripper.
-
-        :param landmarks: The landmarks to forget.
-        """
-        self.landmark_positions = [
-            landmark_position
-            for landmark_position in self.landmark_positions
-            if landmark_position.landmark not in landmarks
-        ]
-
-    @synchronized_attribute_modification
-    def add_cloth_sheet(
-        self, *, surface: Mesh, mass: float, color: Color | None = None
-    ) -> None:
-        """
-        Make a physical simulation deform this T-shirt, as a sheet of its fabric named
-        after it.
-
-        :param surface: The triangles of the sheet, placed in the world frame.
-        :param mass: The mass of the whole T-shirt, in kilograms.
-        :param color: The color the T-shirt is drawn in, the sheet's default if omitted.
-        """
-        self.add_simulator_property(
-            ClothSheet(
-                name=self.name.name,
-                surface=surface,
-                mass=mass,
-                fabric=self.fabric,
-                color=color if color is not None else Color(),
-            )
-        )
 
 
 # %% laundry
