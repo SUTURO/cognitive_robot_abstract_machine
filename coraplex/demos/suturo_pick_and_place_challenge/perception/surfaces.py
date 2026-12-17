@@ -14,6 +14,8 @@ from cramph.composites import Sequence
 from krrood_spatial_math.spatial_types import Pose
 from semantic_digital_twin.datastructures.definitions import TorsoState
 
+from perception.shelf_ontology import ShelfPhrase
+
 # %% where an object stands
 
 
@@ -72,19 +74,20 @@ class LocatedObject:
     """
 
     @staticmethod
-    def to_spoken_name(*, class_name: str) -> str:
+    def to_spoken_name(*, name: str) -> str:
         """
-        :param class_name: A class the YOLO model detects.
-        :return: ``class_name`` as the robot says it, such as "milk ja pack".
+        :param name: A name with underscores between its words, such as a class the YOLO
+            model detects or the name of a body.
+        :return: ``name`` as the robot says it, such as "milk ja pack".
         """
-        return class_name.replace("_", " ")
+        return name.replace("_", " ")
 
     def describe(self) -> str:
         """
         :return: The object with its English article and where it stands, such as "an
             apple on the left".
         """
-        spoken_name = self.to_spoken_name(class_name=self.class_name)
+        spoken_name = self.to_spoken_name(name=self.class_name)
         article = "an" if spoken_name[0] in "aeiou" else "a"
         return f"{article} {spoken_name} {self.region}"
 
@@ -96,13 +99,16 @@ class LocatedObject:
         :param located_objects: The objects to name, in the order they are named.
         :param unnamed_object_count: How many more objects are only counted.
         :return: The descriptions of ``located_objects`` as one English enumeration, such
-            as "a cup on the left, an apple in the middle and 2 more objects".
+            as "a cup on the left, an apple in the middle and 2 more objects"; empty if
+            there are none.
         """
         phrases = [located_object.describe() for located_object in located_objects]
         if unnamed_object_count == 1:
             phrases.append("1 more object")
         if unnamed_object_count > 1:
             phrases.append(f"{unnamed_object_count} more objects")
+        if not phrases:
+            return ""
         if len(phrases) == 1:
             return phrases[0]
         return f"{', '.join(phrases[:-1])} and {phrases[-1]}"
@@ -180,7 +186,9 @@ class ShelfContents:
             where they stand, such as "Shelf 1 has a milk ja pack on the left and 2 more
             objects."
         """
-        shelf = f"Shelf {self.shelf_number}"
+        shelf = ShelfPhrase.SHELF_LAYER.format(
+            shelf_number=self.shelf_number
+        ).capitalize()
         if not self.objects:
             return f"{shelf} is empty."
         enumeration = LocatedObject.join_descriptions(

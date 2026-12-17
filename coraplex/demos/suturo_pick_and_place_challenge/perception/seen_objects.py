@@ -49,8 +49,9 @@ class SeenObjectPose:
         :param world: The world the poses RoboKudo answers with are resolved in.
         :param designators: What RoboKudo answered with.
         :param robot_base: The root of the robot, whose frame the poses are given in.
-        :return: The objects of ``designators`` with their pose; objects without a pose
-            are left out.
+        :return: The objects of ``designators``, each with the first pose RoboKudo
+            answers it with, which FoundationPose estimates for a textured object;
+            objects without a pose are left out.
         """
         return [
             cls(
