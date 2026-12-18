@@ -560,10 +560,14 @@ class HasRootBody(HasRootKinematicStructureEntity[Body], HasMaterialElasticity, 
         :return: The annotations of this type whose root body's origin lies within the
             bounding boxes of the region's area.
         """
-        bounding_boxes = region.area.bounding_box_collection_in_frame(reference_frame=region)
+        bounding_boxes = region.area.bounding_box_collection_in_frame(
+            reference_frame=region
+        )
         return [
             annotation
-            for annotation in region._world.get_semantic_annotations_by_type(semantic_annotation_type=cls)
+            for annotation in region._world.get_semantic_annotations_by_type(
+                semantic_annotation_type=cls
+            )
             if bounding_boxes.contains(point=annotation.root.global_pose.position)
         ]
 
@@ -764,6 +768,49 @@ class HasGraspFromAboveByDefault(IsGraspable, Mixin):
         ]
 
 
+# %% diagonal grasp
+@dataclass(eq=False, kw_only=True)
+class HasDiagonalGraspByDefault(HasGraspFromAboveByDefault, Mixin):
+    """A mixin class for semantic annotations of objects lying flat, which,
+    while no model is given, are grasped diagonally from above: the grasp from
+    above, leaned over by :attr:`approach_tilt_angle`."""
+
+    approach_tilt_angle: float = 0.6
+    """How far the approach direction leans away from straight down, in
+    radians."""
+
+    def default_grasp_candidates(self) -> list[GraspCandidate]:
+        """Offers the leaned grasp from evenly spaced yaws about the object's
+        z-axis, each also with the fingers' sides swapped, so that a caller can
+        choose the side facing the robot and the wrist turn that suits its arm.
+
+        :return: :attr:`grasp_candidate_count` grasps, half of them the
+            side-swapped counterparts of the others.
+        """
+        lean = RotationMatrix.from_rpy(pitch=-self.approach_tilt_angle)
+        side_swap = RotationMatrix.from_rpy(roll=np.pi)
+        [from_above] = super().default_grasp_candidates()
+        from_above_orientation = RotationMatrix.from_quaternion(
+            quaternion=from_above.grasp_pose.orientation
+        )
+        return [
+            GraspCandidate(
+                graspable=self,
+                grasp_pose=Pose3Dimensional(
+                    orientation=(
+                        RotationMatrix.from_rpy(yaw=yaw).to_coordinate_change()
+                        @ lean.to_coordinate_change()
+                        @ from_above_orientation.to_coordinate_change()
+                        @ swap.to_coordinate_change()
+                    ).rotation_matrix.quaternion,
+                    reference_frame=self.root,
+                ),
+            )
+            for yaw in np.linspace(
+                0, 2 * np.pi, self.grasp_candidate_count // 2, endpoint=False
+            )
+            for swap in (RotationMatrix(), side_swap)
+        ]
 
 
 @dataclass(eq=False, kw_only=True)
