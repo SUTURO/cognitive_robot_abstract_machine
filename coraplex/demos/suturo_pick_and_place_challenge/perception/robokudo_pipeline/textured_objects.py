@@ -8,9 +8,11 @@ from __future__ import annotations
 from enum import StrEnum
 from pathlib import Path
 
+import trimesh
+
 from robokudo.annotators.foundation_pose import ObjectClassMesh
 from robokudo.utils.file_loader import FileLoader
-from semantic_digital_twin.world_description.geometry import Mesh
+from semantic_digital_twin.world_description.geometry import Mesh, MeshFileFormat
 
 # %% textured objects
 
@@ -55,6 +57,20 @@ class TexturedObject(StrEnum):
             ros_pkg_name="iai_objects",
             relative_path=f"objects/{self.mesh_directory_name}/textured.obj",
         )
+
+    @property
+    def untextured_mesh_file(self) -> Path:
+        """
+        A temporary STL copy of :attr:`mesh_file` without its texture, for MuJoCo, which
+        reads no JPEG texture.
+
+        :raises OSError: If ``iai_objects`` or the mesh is not installed.
+        """
+        untextured_mesh = Mesh.from_trimesh(
+            mesh=trimesh.load(self.mesh_file, force="mesh"),
+            file_type=MeshFileFormat.STL,
+        )
+        return Path(untextured_mesh.filename)
 
     @property
     def class_mesh(self) -> ObjectClassMesh:

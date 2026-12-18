@@ -13,6 +13,8 @@ from dataclasses import dataclass, field
 from datetime import timedelta
 from enum import StrEnum
 
+import numpy as np
+
 from coraplex.demonstrations import RobotDemonstration
 from coraplex.perception import RoboKudoQuerying
 from coraplex.plans.context_extensions import RobotAccess
@@ -33,12 +35,13 @@ from semantic_digital_twin.collision_checking.collision_rules import (
 from semantic_digital_twin.datastructures.definitions import TorsoState
 from semantic_digital_twin.predefined_maps.kitchen_environment import KitchenEnvironment
 from semantic_digital_twin.robots.hsrb import HSRB
-from semantic_digital_twin.semantic_annotations.semantic_annotations import Floor
+from semantic_digital_twin.semantic_annotations.semantic_annotations import Door, Floor
 from semantic_digital_twin.specifications.robots import RobotSpecification
 from semantic_digital_twin.specifications.worlds import WorldSpecification
 from typing_extensions import TYPE_CHECKING
 
 from m1.manipulation import ArmManipulation, Manipulation, PlacementTarget
+from m1.viewer_captions import ViewerCaptions
 from m1.robot_perception import (
     CameraPerception,
     Perception,
@@ -46,7 +49,7 @@ from m1.robot_perception import (
     ShelfLayerContents,
     WorldModelPerception,
 )
-from m1.scene import ChallengeObject, HasKitchenScene, KitchenScene
+from m1.scene import ChallengeObject, HasKitchenScene, KitchenFurniture, KitchenScene
 from m1.stations import Station
 
 if TYPE_CHECKING:
@@ -75,6 +78,7 @@ class Announcement(StrEnum):
         "I will put the {object} on the {furniture}, next to the {neighbour}."
     )
     THROWING_AWAY = "I will throw the {object} into the {furniture}."
+    PLACING_INTO = "I will put the {object} into the {furniture}."
     ASKING_TO_OPEN = (
         "Please open the {furniture} completely and pull out the rack for me."
     )
@@ -134,8 +138,8 @@ class ObjectTransport:
 @dataclass(kw_only=True)
 class PickAndPlaceDemonstration(HasKitchenScene, RobotDemonstration):
     """
-    The HSR starts in the door, carries out :attr:`transports` one after the other, then
-    picks up the dishwasher tab and asks for the dishwasher to be opened.
+    The HSR starts at the dining table, carries out :attr:`transports` one after the
+    other, then picks up the dishwasher tab and asks for the dishwasher to be opened.
     """
 
     used_robot: type[AbstractRobot] = HSRB
@@ -165,10 +169,10 @@ class PickAndPlaceDemonstration(HasKitchenScene, RobotDemonstration):
     Where the HSR stands before the plan begins.
     """
 
-    obstacle_clearance: float = 0.4
+    obstacle_clearance: float = 0.3
     """
-    How much further than its base radius the HSR keeps away from furniture and walls, in
-    meters, along its whole drive, so that its parked arm passes them too.
+    How much further than its base radius the HSR keeps away from furniture and walls,
+    in meters, along its whole drive, so that its parked arm passes them too.
     """
 
     scene: KitchenScene = field(default_factory=KitchenScene.create_challenge_setup)
@@ -211,7 +215,7 @@ class PickAndPlaceDemonstration(HasKitchenScene, RobotDemonstration):
     What the robot does with the objects on the tables, in this order.
     """
 
-    dishwasher_tab_transport: ObjectTransport = field(
+    dishwasher_tab_transport: ObjectTransport | None = field(
         default_factory=lambda: ObjectTransport(
             transported_object=ChallengeObject.DISHWASHER_TAB,
             source=Station.SMALL_TABLE,
@@ -220,7 +224,7 @@ class PickAndPlaceDemonstration(HasKitchenScene, RobotDemonstration):
     )
     """
     The dishwasher tab the robot picks up and holds while it asks for the dishwasher to
-    be opened.
+    be opened; None leaves out the tab and the dishwasher.
     """
 
     dishwasher_opening_time: timedelta = timedelta(seconds=10)
@@ -240,6 +244,12 @@ class PickAndPlaceDemonstration(HasKitchenScene, RobotDemonstration):
     count as arrived.
     """
 
+    captions: ViewerCaptions | None = field(default=None, init=False)
+    """
+    The object labels and the caption of what the HSR says in the viewer of a simulated
+    run, or None without a viewer.
+    """
+
     # %% the world
 
     def scene_specification(self) -> WorldSpecification:
@@ -253,8 +263,9 @@ class PickAndPlaceDemonstration(HasKitchenScene, RobotDemonstration):
 
     def acquire_world(self) -> World:
         """
-        Obtain the world as :meth:`~coraplex.demonstrations.RobotDemonstration.acquire_world`
-        does, in which the whole HSR may touch the kitchen's floors.
+        Obtain the world as
+        :meth:`~coraplex.demonstrations.RobotDemonstration.acquire_world` does, in which
+        the whole HSR may touch the kitchen's floors.
         """
         world = super().acquire_world()
         [robot] = world.get_semantic_annotations_by_type(self.used_robot)
@@ -317,13 +328,34 @@ class PickAndPlaceDemonstration(HasKitchenScene, RobotDemonstration):
         )
 
     @called_positionally
+    def replace_joints_with_fixed_connections(self, world: World) -> None:
+        """
+        Like :meth:`~coraplex.demonstrations.RobotDemonstration.replace_joints_with_fixe
+        d_connections`, but keeps the hinge of the dishwasher door, which the plan
+        opens.
+        """
+        [door] = world.get_semantic_annotation_by_name(
+            KitchenFurniture.DISHWASHER
+        ).doors
+        hinge = door.root.parent_connection
+        super().replace_joints_with_fixed_connections(world)
+        with world.modify_world():
+            world.remove_connection(door.root.parent_connection)
+            world.add_degree_of_freedom(hinge.raw_dof)
+            world.add_connection(hinge)
+
+    @called_positionally
     def perform_plan(self, world: World) -> None:
         """
         Does what :meth:`~coraplex.demonstrations.RobotDemonstration.perform_plan` does,
-        then carries out :attr:`transports` and :attr:`dishwasher_tab_transport` and
-        asks for the dishwasher to be opened.
+        shows :attr:`captions` in the viewer, then carries out :attr:`transports` and,
+        unless it is None, :attr:`dishwasher_tab_transport` and asks for the dishwasher
+        to be opened.
         """
         super().perform_plan(world)
+        if self.simulation is not None and not self.headless:
+            self.captions = ViewerCaptions(viewer=self.simulation.simulator.renderer)
+            self.captions.start()
         run = PlanRun(
             demonstration=self,
             world=world,
@@ -332,8 +364,19 @@ class PickAndPlaceDemonstration(HasKitchenScene, RobotDemonstration):
         )
         for transport in self.transports:
             run.transport_object(transport=transport)
+        if self.dishwasher_tab_transport is None:
+            return
         run.transport_object(transport=self.dishwasher_tab_transport)
         run.ask_to_open_dishwasher()
+        run.open_dishwasher_door()
+        run.place_object(
+            transport=self.dishwasher_tab_transport,
+            support=run.find_dishwasher_door(),
+            sentence=Announcement.PLACING_INTO.format(
+                object=self.dishwasher_tab_transport.transported_object.spoken_name,
+                furniture=KitchenFurniture.DISHWASHER.spoken_name,
+            ),
+        )
 
     @staticmethod
     def build_sequence_statechart(
@@ -578,6 +621,23 @@ class PlanRun:
         )
         time.sleep(self.demonstration.dishwasher_opening_time.total_seconds())
 
+    def find_dishwasher_door(self) -> Door:
+        """
+        :return: The door of the dishwasher.
+        """
+        [door] = self.world.get_semantic_annotation_by_name(
+            KitchenFurniture.DISHWASHER
+        ).doors
+        return door
+
+    def open_dishwasher_door(self) -> None:
+        """
+        Opens the dishwasher door as far as its hinge allows, standing in for the person
+        asked to open it.
+        """
+        hinge = self.find_dishwasher_door().root.parent_connection
+        hinge.position = hinge.raw_dof.limits.upper.position
+
     def drive_to_station(self, *, station: Station) -> None:
         """
         Says where the robot drives and drives there around the furniture, its torso
@@ -637,10 +697,15 @@ class PlanRun:
 
     def run_steps(self, *, steps: list[StatechartNode | Match]) -> None:
         """
-        Runs ``steps`` one after the other as one statechart.
+        Runs ``steps`` one after the other as one statechart, showing what the robot
+        says in :attr:`PickAndPlaceDemonstration.captions`.
 
         :param steps: The steps to run, at least one.
         """
+        if self.demonstration.captions is not None:
+            for step in steps:
+                if isinstance(step, TalkAction):
+                    self.demonstration.captions.show_sentence(sentence=step.sentence)
         self.demonstration.execute_statechart(
             self.world,
             lambda context: self.demonstration.build_sequence_statechart(
@@ -671,4 +736,5 @@ def main(
         executor_type=executor_type,
         collision_avoidance=collision_avoidance,
         headless=headless,
+        scene_joints_movable=False,
     ).run()
