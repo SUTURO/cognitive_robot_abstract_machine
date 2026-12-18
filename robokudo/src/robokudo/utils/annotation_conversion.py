@@ -12,10 +12,12 @@ from __future__ import annotations
 import logging
 from abc import ABC, abstractmethod
 
+import rclpy.time
 from builtin_interfaces.msg import Time
 from geometry_msgs.msg import Vector3, PoseStamped
 from typing_extensions import TYPE_CHECKING, TypeVar, Generic
 
+from krrood.patterns.called_positionally import called_positionally
 from robokudo_msgs.msg import ShapeSize
 from robokudo.utils.annotator_helper import transform_pose_from_camera_to_world
 from robokudo.defs import PACKAGE_NAME
@@ -34,6 +36,7 @@ from robokudo.types.annotation import (
 )
 from robokudo.types.cv import BoundingBox3D
 from robokudo.types.core import Annotation
+from robokudo.types.tshirt_keypoints import TShirtKeypointAnnotation
 
 if TYPE_CHECKING:
     from robokudo_msgs.msg import ObjectDesignator
@@ -565,3 +568,40 @@ class Location2ODConverter(Annotation2ODConverter[LocationAnnotation]):
             object_designator.location = str(annotation.region.name)
             return
         object_designator.location = annotation.name
+
+
+class TShirtKeypoints2ODConverter(Annotation2ODConverter[TShirtKeypointAnnotation]):
+    """
+    Converts the keypoints found on a T-shirt to `ObjectDesignator` data: each keypoint
+    becomes a pose without rotation, its source names the keypoint, and an attribute
+    states how sure the detector is of it.
+    """
+
+    @called_positionally
+    def can_convert(self, annotation: Annotation) -> bool:
+        return isinstance(annotation, TShirtKeypointAnnotation)
+
+    @called_positionally
+    def convert(
+        self,
+        annotation: TShirtKeypointAnnotation,
+        cas: CAS,
+        object_designator: ObjectDesignator,
+    ) -> None:
+        timestamp = rclpy.time.Time(
+            nanoseconds=cas.require_camera_observation().timestamp_nanoseconds
+        ).to_msg()
+        for detected in annotation.keypoints:
+            x, y, z = detected.position.point.to_np()[:3]
+            pose = PoseStamped()
+            pose.header.frame_id = str(detected.position.point.reference_frame.name)
+            pose.header.stamp = timestamp
+            pose.pose.position.x = float(x)
+            pose.pose.position.y = float(y)
+            pose.pose.position.z = float(z)
+            object_designator.pose.append(pose)
+            object_designator.pose_source.append(detected.position.keypoint.value)
+            object_designator.attribute.append(
+                f"{detected.position.keypoint.value} confidence "
+                f"{detected.position.confidence:.3f}"
+            )

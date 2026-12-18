@@ -1,3 +1,10 @@
+"""
+Matching object hypotheses against queries, and the blackboard interface through which a
+pipeline answers the query action server.
+"""
+
+from __future__ import annotations
+
 from collections.abc import Callable
 from dataclasses import dataclass
 from queue import Queue

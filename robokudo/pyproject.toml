@@ -70,3 +70,7 @@ dev = [
     "torch",
     "ultralytics",
 ]
+# rendering the synthetic T-shirt keypoint dataset, see robokudo.datasets.tshirt_keypoints
+dataset-generation = [
+    "mujoco==3.11.0",
+]
