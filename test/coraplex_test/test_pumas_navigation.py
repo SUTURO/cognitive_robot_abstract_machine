@@ -19,13 +19,19 @@ from std_msgs.msg import Empty
 from coraplex.exceptions import NavigationGoalNotHeard, NavigationTimedOut
 from coraplex.pumas_navigation import (
     NavigateWithPumas,
+    PlanPathsWithPumas,
     PumasNavigateAction,
     PumasNavigation,
     PumasPlanExecutor,
     PumasTopic,
 )
 from coraplex.robot_plans.actions.base import SequentialAction
-from coraplex.robot_plans.actions.core.navigation import NavigateAction
+from coraplex.robot_plans.actions.composite.facing import NavigateAndLookAtAction
+from coraplex.robot_plans.actions.core.navigation import (
+    LookAtWhileDrivingAction,
+    NavigateAction,
+    PathPlanningNavigateAction,
+)
 from cramph.composites import Sequence
 from cramph.context import StatechartContext
 from cramph.data_types import LifeCycleValue
@@ -588,6 +594,64 @@ def test_the_navigations_an_action_creates_are_driven_by_pumas(hsr_apartment_con
     assert executor.statechart.get_nodes_by_type(node_type=NavigateAction) == []
 
 
+def test_a_path_planned_drive_is_driven_by_pumas_to_its_target(
+    hsr_apartment_context,
+):
+    """
+    The Pumas executor puts one Pumas action to the target of a path-planned drive in
+    its place, so the drive plans no path of its own.
+    """
+    world, robot, extensions = hsr_apartment_context
+    planar_goal_pose = Pose2D.from_xy_yaw(
+        x=1.0, y=0.5, yaw=0.3, reference_frame=world.root
+    )
+    plan = Sequence(
+        nodes=[PathPlanningNavigateAction(planar_goal_pose=planar_goal_pose)]
+    )
+    executor = PumasPlanExecutor(
+        context=StatechartContext.with_extensions(world=world, extensions=extensions)
+    )
+
+    executor.prepare(statechart_of(executor, plan))
+
+    [pumas_navigation] = plan.nodes
+    assert isinstance(pumas_navigation, PumasNavigateAction)
+    assert pumas_navigation.planar_goal_pose is planar_goal_pose
+    assert (
+        executor.statechart.get_nodes_by_type(node_type=PathPlanningNavigateAction)
+        == []
+    )
+
+
+def test_the_camera_keeps_looking_while_pumas_drives(hsr_apartment_context):
+    """
+    In a drive that looks at a target meanwhile, Pumas drives in the place of the path-
+    planned drive, and the look stays beside it.
+    """
+    world, robot, extensions = hsr_apartment_context
+    planar_goal_pose = Pose2D.from_xy_yaw(
+        x=1.0, y=0.5, yaw=0.3, reference_frame=world.root
+    )
+    look = LookAtWhileDrivingAction(
+        look_target=Pose.from_xyz_rpy(x=2.0, z=1.0, reference_frame=world.root)
+    )
+    action = NavigateAndLookAtAction(
+        navigate=PathPlanningNavigateAction(planar_goal_pose=planar_goal_pose),
+        look_at=look,
+    )
+    executor = PumasPlanExecutor(
+        context=StatechartContext.with_extensions(world=world, extensions=extensions)
+    )
+
+    executor.prepare(statechart_of(executor, action))
+
+    assert [type(step) for step in action.nodes] == [
+        PumasNavigateAction,
+        LookAtWhileDrivingAction,
+    ]
+    assert action.nodes[1] is look
+
+
 def test_the_pumas_executor_rewrites_its_plans_with_pumas(hsr_apartment_context):
     """
     The Pumas executor rewrites its plans with the Pumas transformation.
@@ -600,5 +664,9 @@ def test_the_pumas_executor_rewrites_its_plans_with_pumas(hsr_apartment_context)
 
     assert any(
         isinstance(transformation, NavigateWithPumas)
+        for transformation in executor.plan_adaptations
+    )
+    assert any(
+        isinstance(transformation, PlanPathsWithPumas)
         for transformation in executor.plan_adaptations
     )
