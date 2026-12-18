@@ -1,5 +1,6 @@
 """
-The HSR drives from its start to a goal pose in the kitchen environment, in MuJoCo.
+The HSR drives to the kitchen and then to the sofa of the kitchen environment, in
+MuJoCo.
 
 Run it from this folder::
 
@@ -30,14 +31,20 @@ from cramph.composites import Parallel, Sequence
 from cramph.statechart import Statechart
 from giskardpy.motion_statechart.tasks.drive_tasks import StraightLineBaseGoal
 from giskardpy.motion_statechart.tasks.joint_tasks import JointPositionList
-from krrood_spatial_math.spatial_types import HomogeneousTransformationMatrix, Pose2D
+from krrood_spatial_math.spatial_types import HomogeneousTransformationMatrix
 from semantic_digital_twin.collision_checking.collision_rules import (
     AllowCollisionBetweenGroups,
 )
 from semantic_digital_twin.datastructures.joint_state import JointState
 from semantic_digital_twin.predefined_maps.kitchen_environment import KitchenEnvironment
 from semantic_digital_twin.robots.hsrb import HSRB, HSRBJoint
-from semantic_digital_twin.semantic_annotations.semantic_annotations import Floor
+from semantic_digital_twin.reasoning.queries import drive_to_free_space
+from semantic_digital_twin.semantic_annotations.semantic_annotations import (
+    Floor,
+    Kitchen,
+    Sofa,
+    LivingRoom,
+)
 from semantic_digital_twin.specifications.robots import RobotSpecification
 from semantic_digital_twin.specifications.worlds import WorldSpecification
 
@@ -46,13 +53,15 @@ if TYPE_CHECKING:
     from cramph.context import ContextExtension, StatechartContext
     from semantic_digital_twin.robots.robot_parts import AbstractRobot
     from semantic_digital_twin.world import World
+    from semantic_digital_twin.world_description.world_entity import SemanticAnnotation
 
 
 @dataclass(kw_only=True)
 class KitchenNavigationDemonstration(RobotDemonstration):
     """
     The HSR parks its arm, turns its head to the front of its base and drives from
-    :attr:`robot_start` to the goal, facing the way it drives.
+    :attr:`robot_start` to the free floor nearest :attr:`first_goal_type`, then to the
+    free floor nearest :attr:`second_goal_type`, each time facing the goal.
     """
 
     used_robot: type[AbstractRobot] = HSRB
@@ -93,31 +102,14 @@ class KitchenNavigationDemonstration(RobotDemonstration):
     Where the HSR stands before the plan begins.
     """
 
-    goal_x: float = 3.75189
+    first_goal_type: type[SemanticAnnotation] = LivingRoom
     """
-    Where the HSR drives to along the world's x axis, in meters.
-    """
-
-    goal_y: float = 4.66774
-    """
-    Where the HSR drives to along the world's y axis, in meters.
+    The type of the annotation the HSR drives to first.
     """
 
-    goal_yaw: float = 0.0
+    second_goal_type: type[SemanticAnnotation] = Kitchen
     """
-    Which way the HSR faces at the goal, in radians around the world's z axis.
-    """
-
-    second_goal_x: float = 0.973906
-    """
-    Where the HSR drives to after the goal, in the bedroom, along the world's x axis, in
-    meters.
-    """
-
-    second_goal_y: float = 4.48839
-    """
-    Where the HSR drives to after the goal, in the bedroom, along the world's y axis, in
-    meters.
+    The type of the annotation the HSR drives to after the first goal.
     """
 
     obstacle_clearance: float = 0.1
@@ -166,11 +158,15 @@ class KitchenNavigationDemonstration(RobotDemonstration):
 
     def build_statechart(self, context: StatechartContext) -> Statechart:
         robot = context.require_extension(extension_type=RobotAccess).robot
-        goal = Pose2D.from_xy_yaw(
-            x=self.goal_x,
-            y=self.goal_y,
-            yaw=self.goal_yaw,
-            reference_frame=context.world.root,
+        [first_goal_annotation] = context.world.get_semantic_annotations_by_type(
+            self.first_goal_type
+        )
+        [second_goal_annotation] = context.world.get_semantic_annotations_by_type(
+            self.second_goal_type
+        )
+        first_goal = drive_to_free_space(robot=robot, goal=first_goal_annotation)
+        second_goal = drive_to_free_space(
+            robot=robot, goal=second_goal_annotation, start=first_goal.position
         )
         head_forward = JointState(
             connections=[context.world.get_connection_by_name(HSRBJoint.HEAD_PAN)],
@@ -187,18 +183,13 @@ class KitchenNavigationDemonstration(RobotDemonstration):
                         ]
                     ),
                     PathPlanningNavigateAction(
-                        planar_goal_pose=goal,
+                        planar_goal_pose=first_goal,
                         obstacle_clearance=self.obstacle_clearance,
                     ),
                     PathPlanningNavigateAction(
-                        start=goal,
+                        start=first_goal,
                         obstacle_clearance=self.obstacle_clearance,
-                        planar_goal_pose=Pose2D.from_xy_yaw(
-                            x=self.second_goal_x,
-                            y=self.second_goal_y,
-                            yaw=self.goal_yaw,
-                            reference_frame=context.world.root,
-                        ),
+                        planar_goal_pose=second_goal,
                     ),
                 ]
             )
