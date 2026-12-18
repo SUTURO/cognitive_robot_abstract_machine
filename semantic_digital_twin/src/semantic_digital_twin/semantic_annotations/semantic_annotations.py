@@ -55,6 +55,7 @@ from semantic_digital_twin.semantic_annotations.mixins import (
     HasRim,
     HasDrawnGraspsByDefault,
     HasGraspFromAboveByDefault,
+    HasDiagonalGraspByDefault,
     HasSeatPlaces,
 )
 from semantic_digital_twin.grasping.grasp_candidates import GraspCandidate
@@ -1493,7 +1494,7 @@ class Pen(IsGraspable):
 
 
 @dataclass(eq=False, kw_only=True)
-class DishwasherTab(HasGraspFromAboveByDefault):
+class DishwasherTab(HasDiagonalGraspByDefault):
     """
     A tablet of dishwasher detergent, which lies flat.
     """

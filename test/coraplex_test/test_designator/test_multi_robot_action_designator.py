@@ -70,6 +70,7 @@ from coraplex.robot_plans.actions.core.robot_body import (
 )
 from coraplex.robot_plans.plan_transformations import (
     GetReadyToDriveToPickUp,
+    LetContactCarryTheBodies,
     LiftHandAboveSupportBeforePickUp,
     OpenDrawerBeforeMoveAndPickUp,
     ParkArmsBeforeFirstAction,
@@ -122,6 +123,7 @@ from semantic_digital_twin.adapters.world_entity_kwargs_tracker import (
 )
 from semantic_digital_twin.callbacks.callback import ModelChangeCallback
 from semantic_digital_twin.collision_checking.collision_rules import (
+    AllowCollisionBetweenRobotAndCarriedBody,
     AllowCollisionForEndEffector,
 )
 from semantic_digital_twin.datastructures.definitions import (
@@ -3910,3 +3912,75 @@ def test_a_gripper_may_touch_its_surroundings_while_its_release_is_reattached(
     )
 
     assert allowances == [True]
+
+
+# %% the gripper carrying its object by contact alone
+
+
+def carried_body_allowances(
+    world: World,
+) -> list[AllowCollisionBetweenRobotAndCarriedBody]:
+    """
+    :return: The allowances for a robot to touch what it carries by contact alone that
+        are in force in `world`.
+    """
+    return [
+        rule
+        for rule in world.collision_manager.temporary_rules
+        if isinstance(rule, AllowCollisionBetweenRobotAndCarriedBody)
+    ]
+
+
+def test_a_gripper_may_go_on_touching_an_object_it_carries_by_contact_alone(
+    cup_for_each_arm: CupForEachArm,
+) -> None:
+    """
+    An object only contact carries stays touchable by the robot after the pick-up ended,
+    since it moves with the hand without the robot's joints steering it.
+    """
+    pick_up = cup_for_each_arm.pick_ups[0]
+
+    run_plan(
+        pick_up,
+        cup_for_each_arm.extensions_parking_first(),
+        plan_adaptations=[LetContactCarryTheBodies()],
+    )
+
+    [allowance] = carried_body_allowances(cup_for_each_arm.world)
+    assert (allowance.robot, allowance.carried_body) == (
+        pick_up.robot,
+        pick_up.grasp_candidate.graspable.root,
+    )
+
+
+def test_a_reattached_object_needs_no_allowance_to_be_carried(
+    cup_for_each_arm: CupForEachArm,
+) -> None:
+    """
+    An object put under the gripper is touchable as a held body already.
+    """
+    run_plan(cup_for_each_arm.pick_ups[0], cup_for_each_arm.extensions_parking_first())
+
+    assert carried_body_allowances(cup_for_each_arm.world) == []
+
+
+def test_a_place_ends_the_allowance_of_the_object_it_sets_down(
+    cup_for_each_arm: CupForEachArm,
+) -> None:
+    """
+    Once a place set down an object contact carried, the gripper no longer carries it.
+    """
+    carrying_by_contact = [LetContactCarryTheBodies()]
+    run_plan(
+        cup_for_each_arm.pick_ups[0],
+        cup_for_each_arm.extensions_parking_first(),
+        plan_adaptations=carrying_by_contact,
+    )
+
+    run_plan(
+        cup_for_each_arm.places()[0],
+        cup_for_each_arm.context_extensions,
+        plan_adaptations=carrying_by_contact,
+    )
+
+    assert carried_body_allowances(cup_for_each_arm.world) == []

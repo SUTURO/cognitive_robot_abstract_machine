@@ -508,16 +508,19 @@ def test_cutlery_without_a_shape_offers_no_grasp():
 # %% dishwasher tab grasp poses
 
 
-def test_a_dishwasher_tab_is_grasped_from_above_across_its_narrower_side():
+def a_dishwasher_tab() -> DishwasherTab:
     """
-    A tab lies flat, so the fingers come down onto it and close across the narrower of
-    its two horizontal sides.
+    :return: A tab lying flat, longer along x than along y, in a world of its own.
     """
-    extents = Scale(0.035, 0.026, 0.019)
     body = Body(
         name=PrefixedName("dishwasher_tab", prefix="grasp_candidates"),
         collision=ShapeCollection(
-            [Box(origin=HomogeneousTransformationMatrix(), scale=extents)]
+            [
+                Box(
+                    origin=HomogeneousTransformationMatrix(),
+                    scale=Scale(0.035, 0.026, 0.019),
+                )
+            ]
         ),
     )
     tab = DishwasherTab(root=body)
@@ -525,12 +528,54 @@ def test_a_dishwasher_tab_is_grasped_from_above_across_its_narrower_side():
     with world.modify_world():
         world.add_kinematic_structure_entity(body)
         world.add_semantic_annotation(tab)
+    return tab
 
-    [grasp] = tab.grasp_candidates()
-    axes = axes_of(grasp.grasp_pose)
 
-    np.testing.assert_allclose(axes[:, 0], [0, 0, -1], atol=1e-9)
-    np.testing.assert_allclose(np.abs(axes[:, 1]), [0, 1, 0], atol=1e-9)
+def test_a_dishwasher_tab_is_grasped_diagonally_in_every_direction_and_side():
+    """
+    The tab is approached leaning over by its tilt angle, from evenly spaced yaws, each
+    with both sides of the fingers.
+    """
+    tab = a_dishwasher_tab()
+    grasps = tab.grasp_candidates()
+
+    assert len(grasps) == tab.grasp_candidate_count
+    yaws = np.linspace(0, 2 * np.pi, tab.grasp_candidate_count // 2, endpoint=False)
+    for index, grasp in enumerate(grasps):
+        yaw = yaws[index // 2]
+        approach = axes_of(grasp.grasp_pose)[:, 0]
+        expected = [
+            np.sin(tab.approach_tilt_angle) * np.cos(yaw),
+            np.sin(tab.approach_tilt_angle) * np.sin(yaw),
+            -np.cos(tab.approach_tilt_angle),
+        ]
+        np.testing.assert_allclose(approach, expected, atol=1e-9)
+
+
+def test_the_diagonal_grasp_of_a_tab_closes_across_its_narrower_side():
+    """
+    Whatever the yaw, the fingers close horizontally, since the lean is about the axis
+    they close along.
+    """
+    tab = a_dishwasher_tab()
+
+    for grasp in tab.grasp_candidates():
+        finger_axis = axes_of(grasp.grasp_pose)[:, 1]
+        assert finger_axis[2] == pytest.approx(0, abs=1e-9)
+
+
+def test_the_two_sides_of_a_diagonal_grasp_close_in_opposite_directions():
+    """
+    The side-swapped counterpart approaches the same way with the fingers reversed.
+    """
+    tab = a_dishwasher_tab()
+    grasps = tab.grasp_candidates()
+
+    for plain, swapped in zip(grasps[::2], grasps[1::2]):
+        plain_axes = axes_of(plain.grasp_pose)
+        swapped_axes = axes_of(swapped.grasp_pose)
+        np.testing.assert_allclose(plain_axes[:, 0], swapped_axes[:, 0], atol=1e-9)
+        np.testing.assert_allclose(plain_axes[:, 1], -swapped_axes[:, 1], atol=1e-9)
 
 
 # %% grasping at a handle

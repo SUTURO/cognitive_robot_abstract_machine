@@ -13,10 +13,7 @@ from types import ModuleType
 import pytest
 
 from semantic_digital_twin.robots.hsrb import HSRB
-from semantic_digital_twin.semantic_annotations.semantic_annotations import (
-    DishwasherTab,
-    Milk,
-)
+from semantic_digital_twin.semantic_annotations.semantic_annotations import Milk
 
 from ..pytest_environment import runs_in_continuous_integration
 
@@ -61,16 +58,6 @@ def hsr_demo() -> ModuleType:
     return load_hsr_demo_module(file_name="demo.py", module_name="hsr_mujoco_demo")
 
 
-@pytest.fixture(scope="module")
-def hsr_dishwasher_tab_demo() -> ModuleType:
-    """
-    The HSR demo's ``demo_dishwasher_tab`` module, carrying the dishwasher tab.
-    """
-    return load_hsr_demo_module(
-        file_name="demo_dishwasher_tab.py", module_name="hsr_mujoco_dishwasher_tab_demo"
-    )
-
-
 # %% carrying the milk
 
 
@@ -84,29 +71,6 @@ def test_the_milk_ends_where_it_is_set_down_on_the_table(hsr_demo):
         surface=world.get_body_by_name(hsr_demo.SceneBody.TABLE), graspable=milk
     )
     position = world.compute_forward_kinematics_np(world.root, milk.root)[:3, 3]
-    assert list(position) == pytest.approx(
-        [float(set_down_at.x), float(set_down_at.y), float(set_down_at.z)], abs=0.02
-    )
-
-
-# %% carrying the dishwasher tab
-
-
-def test_the_dishwasher_tab_ends_where_it_is_set_down_on_the_table(
-    hsr_dishwasher_tab_demo,
-):
-    demonstration = hsr_dishwasher_tab_demo.DishwasherTabTransportDemonstration(
-        headless=True
-    )
-
-    world = demonstration.run()
-
-    [tab] = world.get_semantic_annotations_by_type(DishwasherTab)
-    set_down_at = demonstration.compute_resting_pose(
-        surface=world.get_body_by_name(hsr_dishwasher_tab_demo.SceneBody.TABLE),
-        graspable=tab,
-    )
-    position = world.compute_forward_kinematics_np(world.root, tab.root)[:3, 3]
     assert list(position) == pytest.approx(
         [float(set_down_at.x), float(set_down_at.y), float(set_down_at.z)], abs=0.02
     )

@@ -23,6 +23,7 @@ from semantic_digital_twin.collision_checking.collision_matrix import (
 )
 from semantic_digital_twin.collision_checking.collision_rules import (
     AllowAllCollisions,
+    AllowCollisionBetweenRobotAndCarriedBody,
     AllowCollisionBetweenEndEffectorsAndHeldBodies,
     AllowCollisionForBodies,
     AllowCollisionForEndEffector,
@@ -339,6 +340,31 @@ class TestCollisionRules:
             CollisionCheck.create_and_validate(held_body, body)
             for body in end_effector.bodies_with_collision
             if body != held_body
+        }
+
+    def test_a_carried_body_may_touch_the_robot_carrying_it(self, pr2_world_copy):
+        """
+        A body carried by contact alone, so not attached below the tool frame, is freed
+        against every body of the robot carrying it.
+        """
+        pr2 = pr2_world_copy.get_semantic_annotations_by_type(PR2)[0]
+        with pr2_world_copy.modify_world():
+            carried_body = Body(
+                name=PrefixedName("carried"),
+                collision=ShapeCollection(shapes=[Sphere(radius=0.05)]),
+            )
+            pr2_world_copy.add_connection(
+                FixedConnection(parent=pr2_world_copy.root, child=carried_body)
+            )
+
+        rule = AllowCollisionBetweenRobotAndCarriedBody(
+            robot=pr2, carried_body=carried_body
+        )
+        rule.update(pr2_world_copy)
+
+        assert rule.allowed_collision_pairs == {
+            CollisionCheck.create_and_validate(carried_body, body)
+            for body in pr2.bodies_with_collision
         }
 
     def test_the_fingers_of_a_gripper_may_touch_each_other(self, pr2_world_copy):

@@ -29,6 +29,7 @@ from krrood.patterns.mixin import ParameterMixin
 from giskardpy.motion_statechart.cruise_velocities import DefaultCruiseVelocity
 from giskardpy.motion_statechart.tasks.cartesian_tasks import CartesianPose
 from semantic_digital_twin.collision_checking.collision_rules import (
+    AllowCollisionBetweenRobotAndCarriedBody,
     AllowCollisionForBody,
     AllowCollisionForEndEffector,
     AllowCollisionRule,
@@ -689,6 +690,46 @@ class ReattachesBranches(Action, ABC):
         if not self.reattaches_in_world_model:
             return []
         return [MoveBranch(branch_root=branch_root, new_parent=new_parent)]
+
+    def start_carrying_by_contact(
+        self, *, robot: AbstractRobot, carried_body: Body
+    ) -> None:
+        """
+        Lets `robot` touch `carried_body` until
+        :meth:`stop_carrying_by_contact`, beyond the end of this action, unless this
+        action :attr:`reattaches_in_world_model`, which makes the body a held body
+        instead.
+
+        :param robot: The robot whose gripper is closed around `carried_body`.
+        :param carried_body: The body contact carries.
+        """
+        if self.reattaches_in_world_model:
+            return
+        self.stop_carrying_by_contact(carried_body=carried_body)
+        self.context.world.collision_manager.put_temporary_rules_in_force(
+            [
+                AllowCollisionBetweenRobotAndCarriedBody(
+                    robot=robot, carried_body=carried_body
+                )
+            ]
+        )
+
+    def stop_carrying_by_contact(self, *, carried_body: Body) -> None:
+        """
+        Takes every allowance :meth:`start_carrying_by_contact` put in force for
+        `carried_body` out of force.
+
+        :param carried_body: The body no longer carried.
+        """
+        collision_manager = self.context.world.collision_manager
+        collision_manager.take_temporary_rules_out_of_force(
+            [
+                rule
+                for rule in collision_manager.temporary_rules
+                if isinstance(rule, AllowCollisionBetweenRobotAndCarriedBody)
+                and rule.carried_body is carried_body
+            ]
+        )
 
 
 @dataclass(eq=False, repr=False, kw_only=True)

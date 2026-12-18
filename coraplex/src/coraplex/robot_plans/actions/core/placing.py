@@ -135,6 +135,16 @@ class PlaceAction(
     def variable_poses(self) -> list[Pose]:
         return self._tool_goals.poses
 
+    def on_end(self) -> None:
+        """
+        Differs from :meth:`~coraplex.robot_plans.actions.base.Action.on_end` in also
+        ending what
+        :meth:`~coraplex.robot_plans.mixins.ReattachesBranches.start_carrying_by_contact`
+        allowed for :attr:`graspable`.
+        """
+        super().on_end()
+        self.stop_carrying_by_contact(carried_body=self.graspable.root)
+
     def on_start(self) -> None:
         """
         Differs from :meth:`~coraplex.robot_plans.actions.base.Action.on_start` in also
