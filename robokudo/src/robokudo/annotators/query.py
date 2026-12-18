@@ -21,6 +21,7 @@ The module is used for:
 import logging
 import queue
 import time
+from enum import StrEnum
 from threading import Event
 
 import rclpy
@@ -34,6 +35,7 @@ from robokudo_msgs.action import Query
 from robokudo_msgs.msg import ObjectDesignator
 from typing_extensions import Any
 
+from robokudo.annotators.exceptions import QueryServerMissing
 from robokudo.annotators.core import BaseAnnotator
 from robokudo.cas import CASViews
 from robokudo.defs import LOGGING_IDENTIFIER_QUERY, PACKAGE_NAME
@@ -133,12 +135,12 @@ class QueryAnnotator(BaseAnnotator):
         feedback about query status.
 
         :return: SUCCESS if query processed, RUNNING if waiting
+        :raises QueryServerMissing: If the annotator was not set up yet.
         """
         self.rk_logger.debug(f"{self.__class__.__name__}.update()")
 
-        assert (
-            self.action_server is not None
-        ), "Action server should be initialized by now."
+        if self.action_server is None:
+            raise QueryServerMissing(annotator_name=self.name)
         query = self.action_server.new_query
         self.rk_logger.debug(f"self.action_server.new_query: {query}")
 
@@ -411,6 +413,22 @@ class GenerateQueryResult(BaseAnnotator):
         return Status.SUCCESS
 
 
+class QueryResultText(StrEnum):
+    """
+    The text result of a goal the pipeline did not answer.
+    """
+
+    CANCELED = "Canceled"
+    """
+    The client canceled the goal and the pipeline acknowledged it.
+    """
+
+    ABORTED = "Aborted"
+    """
+    The pipeline raised an error while processing the goal.
+    """
+
+
 class QueryActionServer(Node):
     """
     ROS action server for handling perception queries.
@@ -422,10 +440,16 @@ class QueryActionServer(Node):
     def __init__(
         self,
         name: str,
-        feedback_instance: Query.Feedback = Query.Feedback(),
-        result_instance: Query.Result = Query.Result(),
+        feedback_instance: Query.Feedback | None = None,
+        result_instance: Query.Result | None = None,
         action_type: type = Query,
     ) -> None:
+        """
+        :param name: The name of the action, served in the ``robokudo`` namespace.
+        :param feedback_instance: The feedback message to fill, a new one if ``None``.
+        :param result_instance: The result message to fill, a new one if ``None``.
+        :param action_type: The action the server serves.
+        """
         super().__init__(name, namespace="robokudo")
         self._action_name = name
         """
@@ -510,24 +534,17 @@ class QueryActionServer(Node):
         """
         Action server execution callback.
 
-        Handles:
-        * Query reception and validation
-        * Processing status monitoring
-        * Preemption requests
-        * Error handling
-        * Result generation and sending
+        Makes the goal's query the current one, and ends the goal once the pipeline
+        answers, cancels or aborts it.
 
         :param goal_handle: Query goal from client
+        :return: The result the goal ends with.
         """
         self.logger.info(f"Received query: {goal_handle.request}")
         self.new_query = goal_handle.request
         self.query = goal_handle.request
 
-        self.logger.info("Begin waiting for new_query")
-        self.logger.info("Processing query...")
-
         feedback_queue = Blackboard().get(BBIdentifier.QUERY_FEEDBACK)
-        self.logger.info("Start watching")
 
         while rclpy.ok():
             time.sleep(1.0 / 50.0)
@@ -538,33 +555,25 @@ class QueryActionServer(Node):
             if goal_handle.is_cancel_requested and preempt_acknowledge:
                 self.logger.info("Goal cancel acknowledged by PPT.")
                 goal_handle.canceled()
-                cancel_result = Query.Result()
-                cancel_result.text_result = "Canceled"
                 self.reset_bookkeeping_vars()
-                return cancel_result
+                return Query.Result(text_result=QueryResultText.CANCELED)
 
             if has_blackboard_exception():
                 exception_text = str(get_blackboard_exception())
                 self.logger.error(f"Aborting due to error: {exception_text}")
                 clear_blackboard_exception()
                 goal_handle.abort()
-                abort_result = Query.Result()
-                abort_result.text_result = "Aborted"
                 self.reset_bookkeeping_vars()
-                return abort_result
+                return Query.Result(text_result=QueryResultText.ABORTED)
 
-            try:
+            if not feedback_queue.empty():
                 feedback_msg = feedback_queue.get_nowait()
                 if isinstance(feedback_msg, Query.Feedback):
-                    self.feedback_instance.feedback = (
-                        feedback_msg.feedback
-                    )  # Adjust based on actual field
+                    self.feedback_instance.feedback = feedback_msg.feedback
                     goal_handle.publish_feedback(self.feedback_instance)
                     self.logger.info(
                         f"Published feedback: {self.feedback_instance.feedback}"
                     )
-            except queue.Empty:
-                pass
 
             answer = Blackboard().get(BBIdentifier.QUERY_ANSWER)
             if answer is not None:

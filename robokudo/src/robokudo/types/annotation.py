@@ -10,6 +10,7 @@ from __future__ import annotations
 from dataclasses import dataclass, field
 
 import cv2
+import numpy as np
 import open3d as o3d
 from semantic_digital_twin.world_description.geometry import (
     Box as SemDTBox,
@@ -36,7 +37,6 @@ from robokudo.types.tf import (
 )
 
 if TYPE_CHECKING:
-    import numpy as np
     import numpy.typing as npt
     from semantic_digital_twin.world_description.world_entity import Region
 
@@ -124,6 +124,34 @@ class Plane(Annotation):
     """
     List of pointcloud indices that belong to this plane
     """
+
+    def heights(self, *, points: npt.NDArray[np.float64]) -> npt.NDArray[np.float64]:
+        """
+        :param points: Points in the frame of the plane's equation, one (x, y, z) per
+            row.
+        :return: The distance of each point from the plane, positive on the side the
+            frame's origin lies on.
+        """
+        normal = np.asarray(self.model[:3], dtype=np.float64)
+        offset = self.model[3]
+        return (points @ normal + offset) / np.linalg.norm(normal) * np.sign(offset)
+
+    def point_on_ray(
+        self, *, direction: npt.NDArray[np.float64], height: float
+    ) -> npt.NDArray[np.float64] | None:
+        """
+        :param direction: The direction of a ray from the origin of the plane's frame.
+        :param height: A height above the plane, on the side the origin lies on.
+        :return: The point of the ray at that height, or ``None`` if the ray never comes
+            down to it.
+        """
+        origin_height, direction_height = self.heights(
+            points=np.vstack([np.zeros(3), direction])
+        )
+        descent = origin_height - direction_height
+        if descent <= 0.0 or height >= origin_height:
+            return None
+        return direction * (origin_height - height) / descent
 
 
 @dataclass

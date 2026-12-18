@@ -165,3 +165,24 @@ class RobotVoiceMessagesUnavailable(RoboKudoError, ImportError):
 
     def suggest_correction(self) -> str:
         return "source the robot's ROS workspace, e.g. ~/hsr_core/install/setup.bash."
+
+
+# %% queries
+
+
+@dataclass(kw_only=True)
+class QueryServerMissing(RoboKudoError):
+    """
+    A query annotator was updated before its setup started the query action server.
+    """
+
+    annotator_name: str
+    """
+    Name of the annotator that has no server to read queries from.
+    """
+
+    def error_message(self) -> str:
+        return f"{self.annotator_name} has no query action server to read queries from."
+
+    def suggest_correction(self) -> str:
+        return "set the annotator up, which starts the server, before updating it."

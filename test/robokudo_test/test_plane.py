@@ -106,3 +106,55 @@ def test_a_seeded_annotator_finds_the_same_plane_every_time() -> None:
 
 def test_the_seed_is_off_by_default() -> None:
     assert PlaneAnnotator.Descriptor().parameters.random_seed is None
+
+
+# %% heights above a plane
+
+
+def test_points_on_the_side_of_the_origin_lie_above_the_plane() -> None:
+    """
+    Heights are measured from the plane, positive towards its frame's origin.
+    """
+    floor = Plane(model=[0.0, 0.0, 1.0, -1.0])
+
+    heights = floor.heights(
+        points=np.array([[0.0, 0.0, 0.7], [0.3, -0.2, 1.0], [0.0, 0.0, 1.2]])
+    )
+
+    assert np.allclose(heights, [0.3, 0.0, -0.2])
+
+
+def test_heights_do_not_depend_on_the_scale_of_the_plane_equation() -> None:
+    """
+    Every multiple of a plane's equation describes the same plane.
+    """
+    floor = Plane(model=[0.0, 0.0, -2.0, 2.0])
+
+    heights = floor.heights(points=np.array([[0.0, 0.0, 0.7]]))
+
+    assert np.allclose(heights, [0.3])
+
+
+# %% where a ray meets a height above a plane
+
+
+def test_a_ray_towards_the_plane_reaches_a_height_above_it() -> None:
+    """
+    The point lies on the ray, at the requested height above the plane.
+    """
+    floor = Plane(model=[0.0, 0.0, 1.0, -1.0])
+    direction = np.array([0.5, 0.0, 1.0])
+
+    point = floor.point_on_ray(direction=direction, height=0.25)
+
+    assert np.allclose(point, direction * 0.75)
+    assert np.allclose(floor.heights(points=point[np.newaxis]), [0.25])
+
+
+def test_a_ray_away_from_the_plane_never_comes_down_to_it() -> None:
+    """
+    A ray pointing away from the plane only rises above it.
+    """
+    floor = Plane(model=[0.0, 0.0, 1.0, -1.0])
+
+    assert floor.point_on_ray(direction=np.array([0.0, 0.0, -1.0]), height=0.25) is None
