@@ -6,6 +6,7 @@ from __future__ import annotations
 
 from abc import ABC, abstractmethod
 from dataclasses import dataclass, field
+from datetime import timedelta
 
 import numpy as np
 from coraplex.datastructures.enums import GripperContact
@@ -18,6 +19,16 @@ from coraplex.robot_plans.actions.core.robot_body import (
     ParkArmsAction,
 )
 from cramph.composites import Parallel, Sequence
+from krrood.entity_query_language.factories import a, variable, variable_from
+from krrood.entity_query_language.predicate import RenderedFields, SymbolicFunction
+from krrood.entity_query_language.verbalization.fragments.base import (
+    VerbalizationFragment,
+)
+from krrood.entity_query_language.verbalization.vocabulary.parts_of_speech import (
+    FunctionVerbalizationTemplates,
+)
+from giskardpy.motion_statechart.monitors.monitors import LocalMinimumReached
+from giskardpy.motion_statechart.monitors.progress_monitors import Stalled
 from giskardpy.motion_statechart.tasks.collision_avoidance import (
     UpdateTemporaryCollisionRules,
 )
@@ -30,10 +41,13 @@ from semantic_digital_twin.collision_checking.collision_rules import (
     AllowCollisionBetweenGroups,
     AvoidCollisionBetweenGroups,
 )
-from semantic_digital_twin.datastructures.definitions import TorsoState
+from semantic_digital_twin.datastructures.definitions import GripperState, TorsoState
+from semantic_digital_twin.datastructures.joint_state import JointState
 from semantic_digital_twin.grasping.grasp_candidates import GraspCandidate
-from semantic_digital_twin.semantic_annotations.mixins import HasRootBody
+from semantic_digital_twin.semantic_annotations.mixins import HasRootBody, IsGraspable
 from semantic_digital_twin.semantic_annotations.semantic_annotations import (
+    DishwasherTab,
+    Door,
     ShelfLayer,
     TrashCan,
 )
@@ -46,9 +60,8 @@ if TYPE_CHECKING:
     from cramph.node import StatechartNode
     from krrood.entity_query_language.query.match import Match
     from semantic_digital_twin.robots.abstract_robot import AbstractRobot
-    from semantic_digital_twin.robots.robot_parts import Arm
+    from semantic_digital_twin.robots.robot_parts import Arm, EndEffector
     from semantic_digital_twin.collision_checking.collision_matrix import CollisionRule
-    from semantic_digital_twin.semantic_annotations.mixins import IsGraspable
     from semantic_digital_twin.world_description.world_entity import Body
 
 # %% where an object goes
@@ -157,6 +170,123 @@ class PlaceOntoSupportAction(PlaceAction):
                 body_group_b=[self.support.root],
             )
         ]
+
+
+# %% lifting an object as far as the robot can
+
+
+@dataclass(eq=False, repr=False, kw_only=True)
+class PickUpWithinReachAction(PickUpAction):
+    """
+    A :class:`PickUpAction` whose lift ends either at the retreat pose or, should a
+    joint limit stop the hand short of it, wherever the hand stopped rising.
+    """
+
+    lift_stall_timeout: timedelta = timedelta(seconds=LocalMinimumReached.minimum_time)
+    """
+    How long the hand has to stop approaching the retreat pose for the lift to count as
+    done; shorter than the executor's stall detection, which would fail the plan.
+    """
+
+    taken_grasps: dict[IsGraspable, GraspCandidate]
+    """
+    Where the grasp of every object this action picked up is recorded, once it ended.
+    """
+
+    def on_end(self) -> None:
+        """
+        Like :meth:`PickUpAction.on_end`, also recording the grasp taken in
+        :attr:`taken_grasps`.
+        """
+        super().on_end()
+        self.taken_grasps[self.grasp_candidate.graspable] = self.grasp_candidate
+
+    def create_steps(self) -> list[StatechartNode]:
+        """
+        Like :meth:`PickUpAction.create_steps`, with the lift also done once it stalls.
+        """
+        *grasp_steps, lift = super().create_steps()
+        return [
+            *grasp_steps,
+            Parallel(
+                nodes=[
+                    lift,
+                    Stalled(monitored_node=lift, timeout=self.lift_stall_timeout),
+                ],
+                minimum_success=1,
+            ),
+        ]
+
+
+# %% the grasps of an object standing on a table
+
+
+@dataclass(eq=False)
+class TableGraspsByCloseness(SymbolicFunction):
+    """
+    The upright grasps of :class:`~coraplex.querying.grasp_closeness.GraspsByCloseness`,
+    whose hand keeps its top up, each moved to the middle of the object and raised until
+    the closed gripper stays clear of the table, the closest first.
+    """
+
+    graspable: IsGraspable
+    """
+    The object standing on the table.
+    """
+
+    standing_position: Pose2D
+    """
+    Where the robot stands while taking one of the grasps.
+    """
+
+    arm: Arm
+    """
+    The arm that takes the grasp.
+    """
+
+    table_clearance: float
+    """
+    How far above the bottom of the object the lowest point of the closed gripper
+    stays, in meters.
+    """
+
+    number_of_grasps: int
+    """
+    How many of the closest grasps are offered.
+    """
+
+    def __call__(self) -> list[GraspCandidate]:
+        world = self.graspable.root._world
+        upright_grasps = [
+            grasp
+            for grasp in GraspsByCloseness(
+                graspable=self.graspable,
+                standing_position=self.standing_position,
+                number_of_grasps=None,
+            )()
+            if world.transform(grasp.grasp_pose, world.root).to_np()[2, 2] >= 0.0
+        ]
+        return [
+            ArmManipulation.raise_grasp_clear_of_table(
+                grasp=ArmManipulation.move_grasp_to_middle(grasp=grasp),
+                arm=self.arm,
+                table_clearance=self.table_clearance,
+            )
+            for grasp in upright_grasps[: self.number_of_grasps]
+        ]
+
+    @classmethod
+    def _verbalization_fragment_(
+        cls, *, fields: RenderedFields
+    ) -> VerbalizationFragment:
+        """
+        :param fields: The rendered fragment for each field.
+        :return: The noun phrase *"the table grasps by closeness of <graspable> and
+            <standing position>"*.
+        """
+        return FunctionVerbalizationTemplates.possessive(
+            fields["graspable"], fields["standing_position"], function_class=cls
+        )
 
 
 # %% where on a surface an object is set down
@@ -392,6 +522,12 @@ class ArmManipulation(Manipulation):
     The grasp each object the robot picked up and holds is held by.
     """
 
+    number_of_grasps: int = 3
+    """
+    How many of the grasps closest to the robot a pick-up tries, one after the other,
+    until one succeeds; a dishwasher tab is only ever taken by the closest one.
+    """
+
     def create_picking_up_steps(
         self, *, picked_object: IsGraspable, support: HasRootBody, arm: Arm
     ) -> list[StatechartNode | Match]:
@@ -413,21 +549,12 @@ class ArmManipulation(Manipulation):
         taking_pose = self.compute_reaching_pose(
             target_pose=approach, distance=self.standing_distance
         )
-        [closest_grasp] = GraspsByCloseness(
-            graspable=picked_object, standing_position=taking_pose, number_of_grasps=1
-        )()
         box = picked_object.root.collision.as_bounding_box_collection_in_frame(
             picked_object.root
         ).bounding_box()
         table_clearance = self.gripper_clearance_share_of_height * (
             box.max_z - box.min_z
         )
-        grasp = self.raise_grasp_clear_of_table(
-            grasp=self.move_grasp_to_middle(grasp=closest_grasp),
-            arm=arm,
-            table_clearance=table_clearance,
-        )
-        self.held_grasps[picked_object] = grasp
         return [
             MoveTorsoAction(torso_state=TorsoState.LOW),
             ParkArmsAction(arms=[arm]),
@@ -443,11 +570,26 @@ class ArmManipulation(Manipulation):
                 ),
                 steps=[
                     MoveTorsoAction(torso_state=TorsoState.HIGH),
-                    PickUpAction(
-                        grasp_candidate=grasp,
+                    a(PickUpWithinReachAction)(
+                        grasp_candidate=variable_from(
+                            TableGraspsByCloseness(
+                                graspable=picked_object,
+                                standing_position=variable(
+                                    Pose2D, domain=[taking_pose]
+                                ),
+                                arm=arm,
+                                table_clearance=table_clearance,
+                                number_of_grasps=(
+                                    1
+                                    if isinstance(picked_object, DishwasherTab)
+                                    else self.number_of_grasps
+                                ),
+                            )
+                        ),
                         gripper_contact=GripperContact.GRASPED_OBJECT_ONLY,
                         arm=arm,
                         position_threshold=self.grasp_position_threshold,
+                        taken_grasps=self.held_grasps,
                     ),
                     ParkArmsAction(arms=[arm]),
                     NavigateAction(
@@ -471,6 +613,10 @@ class ArmManipulation(Manipulation):
         if isinstance(target.support, TrashCan):
             return self.create_dropping_steps(
                 held_object=held_object, trash_can=target.support, grasp=grasp, arm=arm
+            )
+        if isinstance(target.support, Door):
+            return self.create_door_placing_steps(
+                held_object=held_object, door=target.support, grasp=grasp, arm=arm
             )
         if isinstance(target.support, ShelfLayer):
             return self.create_shelving_steps(
@@ -504,6 +650,79 @@ class ArmManipulation(Manipulation):
                 )
             ),
             MoveTorsoAction(torso_state=TorsoState.LOW),
+        ]
+
+    def create_door_placing_steps(
+        self,
+        *,
+        held_object: IsGraspable,
+        door: Door,
+        grasp: GraspCandidate,
+        arm: Arm,
+    ) -> list[StatechartNode | Match]:
+        """
+        :param held_object: The object ``arm`` holds.
+        :param door: The door, opened down so its inner side faces up.
+        :param grasp: The grasp the object is held by.
+        :param arm: The arm that holds the object, parked.
+        :return: The steps setting the object down on the inner side of ``door``,
+            :attr:`table_edge_inset` in from its edge nearest to the robot, and backing
+            away.
+        """
+        world = door.root._world
+        box = door.root.collision.as_bounding_box_collection_in_frame(
+            world.root
+        ).bounding_box()
+        robot_position = self.robot.root.global_pose.position.to_np()[:2]
+        position = np.clip(
+            robot_position,
+            [box.min_x + self.table_edge_inset, box.min_y + self.table_edge_inset],
+            [box.max_x - self.table_edge_inset, box.max_y - self.table_edge_inset],
+        )
+        approach = position - robot_position
+        approach = approach / np.linalg.norm(approach)
+        approach_yaw = float(np.arctan2(approach[1], approach[0]))
+        hand_x, hand_y = grasp.grasp_pose.to_np()[:2, 0]
+        held_box = held_object.root.collision.as_bounding_box_collection_in_frame(
+            held_object.root
+        ).bounding_box()
+        resting_pose = Pose.from_xyz_rpy(
+            x=float(position[0]),
+            y=float(position[1]),
+            z=box.max_z - held_box.min_z + self.release_height,
+            yaw=approach_yaw - float(np.arctan2(hand_y, hand_x)),
+            reference_frame=world.root,
+        )
+
+        def standing_pose(distance: float) -> Pose2D:
+            x, y = position - distance * approach
+            return Pose2D.from_pose(
+                Pose.from_xyz_rpy(
+                    x=float(x), y=float(y), yaw=approach_yaw, reference_frame=world.root
+                )
+            )
+
+        return [
+            self.allow_touching(
+                handled_object=held_object,
+                steps=[
+                    NavigateAction(
+                        planar_goal_pose=standing_pose(self.standing_distance)
+                    ),
+                    PlaceOntoSupportAction(
+                        arm=arm,
+                        graspable=held_object,
+                        goal_pose=resting_pose,
+                        support=door,
+                    ),
+                ],
+            ),
+            ParkArmsAction(arms=[arm]),
+            NavigateAction(
+                planar_goal_pose=standing_pose(
+                    self.standing_distance + self.backing_away_distance
+                )
+            ),
         ]
 
     def create_shelving_steps(
@@ -707,9 +926,9 @@ class ArmManipulation(Manipulation):
         :param grasp: A grasp of an object standing upright, in the object's frame.
         :param arm: The arm that takes the grasp.
         :param table_clearance: How far above the bottom of the object the lowest point
-            of the closed gripper stays, in meters.
-        :return: The grasp moved up, without turning, as far as needed for the closed
-            gripper to keep ``table_clearance``.
+            of the gripper stays while it closes, in meters.
+        :return: The grasp moved up, without turning, as far as needed for the gripper
+            to keep ``table_clearance`` from open until its fingers touch the object.
         """
         body = grasp.graspable.root
         bottom_height = (
@@ -718,7 +937,9 @@ class ArmManipulation(Manipulation):
             .min_z
         )
         gripper_gap = (
-            arm.end_effector.lowest_height_when_closed(grasp_pose=grasp.grasp_pose)
+            ArmManipulation.compute_lowest_height_while_closing(
+                end_effector=arm.end_effector, grasp=grasp
+            )
             - bottom_height
         )
         return GraspCandidate(
@@ -731,6 +952,70 @@ class ArmManipulation(Manipulation):
                 @ grasp.grasp_pose.homogeneous_matrix
             ).pose,
         )
+
+    @staticmethod
+    def compute_lowest_height_while_closing(
+        *,
+        end_effector: EndEffector,
+        grasp: GraspCandidate,
+        search_steps: int = 20,
+        sweep_steps: int = 15,
+    ) -> float:
+        """
+        :param end_effector: The gripper.
+        :param grasp: A grasp, in the frame of the object it takes.
+        :param search_steps: How many halvings find the opening at which the fingers
+            first touch the object.
+        :param sweep_steps: How many openings between open and that touch are checked.
+        :return: How low the gripper's lowest point comes at the grasp while its fingers
+            close from open until they touch the object, along the z-axis of the
+            object's frame, in meters.
+        """
+        world = end_effector._world
+        opened = end_effector.get_joint_state_by_type(GripperState.OPEN)
+        closed = end_effector.get_joint_state_by_type(GripperState.CLOSE)
+        object_T_tool = end_effector.tool_frame_goal_for_grasp(grasp.grasp_pose).to_np()
+        closing_direction = (
+            object_T_tool[:3, :3] @ end_effector.closing_axis.to_np()[:3]
+        )
+        object_width = float(
+            np.ptp(
+                grasp.graspable.root.collision.combined_mesh.vertices
+                @ closing_direction
+            )
+        )
+
+        def opening(fraction: float) -> JointState:
+            return JointState(
+                connections=opened.connections,
+                target_values=[
+                    open_value
+                    + fraction * (closed.target_value(connection) - open_value)
+                    for connection, open_value in opened.items()
+                ],
+            )
+
+        lowest_heights = []
+        with world.reset_state_context():
+            low, high = 0.0, 1.0
+            for _ in range(search_steps):
+                middle = (low + high) / 2
+                if end_effector.separation_at(opening(middle)) > object_width:
+                    low = middle
+                else:
+                    high = middle
+            for fraction in np.linspace(0.0, low, sweep_steps):
+                opening(fraction).apply_to(world)
+                for body in end_effector.bodies_with_collision:
+                    mesh = body.collision.combined_mesh.copy()
+                    mesh.apply_transform(
+                        object_T_tool
+                        @ world.compute_forward_kinematics_np(
+                            end_effector.tool_frame, body
+                        )
+                    )
+                    lowest_heights.append(float(mesh.bounds[0][2]))
+        return min(lowest_heights)
 
     @staticmethod
     def move_grasp_to_middle(*, grasp: GraspCandidate) -> GraspCandidate:
