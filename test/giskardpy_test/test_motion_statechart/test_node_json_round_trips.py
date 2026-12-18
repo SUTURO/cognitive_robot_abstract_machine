@@ -19,8 +19,10 @@ from giskardpy.motion_statechart.tasks.drive_tasks import (
     BaseOrientation,
     BasePosition,
     BaseStraightLinePosition,
+    BaseTranslationLock,
     BaseTurnTowardsGoalPosition,
     DrivenBaseTask,
+    TurnInPlaceBaseGoal,
     StraightLineBaseGoal,
 )
 from giskardpy.motion_statechart.tasks.cartesian_tasks import (
@@ -82,6 +84,7 @@ from giskardpy.motion_statechart.monitors.feature_monitors import (
     HeightMonitor,
     PerpendicularMonitor,
 )
+from giskardpy.motion_statechart.monitors.drive_monitors import DriveStandstill
 from giskardpy.motion_statechart.monitors.joint_monitors import JointPositionReached
 from giskardpy.motion_statechart.monitors.monitors import LocalMinimumReached
 from giskardpy.motion_statechart.monitors.overwrite_state_monitors import (
@@ -136,6 +139,7 @@ from semantic_digital_twin.world import World
 from semantic_digital_twin.world_description.connections import (
     ActiveConnection1DOF,
     DifferentialDrive,
+    OmniDrive,
 )
 from semantic_digital_twin.world_description.world_entity import Body
 
@@ -369,6 +373,26 @@ def _cartesian_cases() -> list[NodeRoundTripCase]:
             ],
             WorldFixture.CYLINDER_BOT_DIFF_WORLD,
         ),
+        NodeRoundTripCase(
+            TurnInPlaceBaseGoal,
+            lambda world: [
+                TurnInPlaceBaseGoal(
+                    mobile_base=world.get_semantic_annotations_by_type(MobileBase)[0],
+                    goal_pose=_pose(world),
+                )
+            ],
+            WorldFixture.CYLINDER_BOT_WORLD,
+        ),
+        *[
+            NodeRoundTripCase(
+                node_type,
+                lambda world, node_type=node_type: [
+                    node_type(drive=world.get_connections_by_type(OmniDrive)[0])
+                ],
+                WorldFixture.CYLINDER_BOT_WORLD,
+            )
+            for node_type in [BaseTranslationLock, DriveStandstill]
+        ],
         NodeRoundTripCase(
             StraightLineBaseGoal,
             lambda world: [

@@ -470,24 +470,81 @@ class NoRoomVisitOrderFound(DataclassException):
 # %% driving with Pumas
 
 
-@dataclass
+@dataclass(kw_only=True)
 class NavigationGoalNotHeard(DataclassException):
     """
-    Nothing listens for navigation goals, so the Pumas navigation is not running.
+    Nothing takes navigation goals, so the Pumas navigation is not running.
     """
 
-    topic: str
+    action_name: str
     """
-    The topic the goal would have been published on.
+    The action the goal would have been sent to.
     """
 
     def error_message(self) -> str:
-        return f"Nothing subscribes to {self.topic}."
+        return f"No action server answers on {self.action_name}."
 
     def suggest_correction(self) -> str:
         return (
             "Start the Pumas navigation (~/start_pumas_live.sh) and run the demo in the "
             "environment of ~/ros_clean_env.sh, so both use the same RMW."
+        )
+
+
+@dataclass(kw_only=True)
+class NavigationGoalRejected(DataclassException):
+    """
+    The Pumas navigation refused to drive to the goal it was sent.
+    """
+
+    goal_position: Point3
+    """
+    Where the base was sent to, in the map frame.
+    """
+
+    def error_message(self) -> str:
+        return (
+            f"Pumas rejected the goal ({float(self.goal_position.x):.2f}, "
+            f"{float(self.goal_position.y):.2f})."
+        )
+
+    def suggest_correction(self) -> str:
+        return "Read the log of mvn_pln for why it rejected the goal."
+
+
+@dataclass(kw_only=True)
+class NavigationFailed(DataclassException):
+    """
+    The Pumas navigation ended its drive without the base at the goal it was sent to.
+    """
+
+    goal_position: Point3
+    """
+    Where the base was sent to, in the map frame.
+    """
+
+    outcome: int
+    """
+    How Pumas says the drive ended, one of the ``OUTCOME_`` constants of the result of
+    ``pumas_interfaces/action/PumasNav``.
+    """
+
+    explanation: str
+    """
+    The message Pumas gave with :attr:`outcome`.
+    """
+
+    def error_message(self) -> str:
+        return (
+            f"Pumas did not drive the base to ({float(self.goal_position.x):.2f}, "
+            f"{float(self.goal_position.y):.2f}): outcome {self.outcome}, "
+            f"{self.explanation}"
+        )
+
+    def suggest_correction(self) -> str:
+        return (
+            "Look the outcome up in pumas_interfaces/action/PumasNav.action, and check "
+            "that the goal lies on free floor of the laser map and the path is free."
         )
 
 

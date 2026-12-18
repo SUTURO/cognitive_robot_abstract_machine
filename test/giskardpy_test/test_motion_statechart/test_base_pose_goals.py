@@ -19,8 +19,10 @@ from giskardpy.motion_statechart.tasks.drive_tasks import (
     DifferentialDriveBaseGoal,
     HolonomicBaseGoal,
     StraightLineBaseGoal,
+    TurnInPlaceBaseGoal,
     BaseOrientation,
     BasePosition,
+    BaseTranslationLock,
     DrivenBaseRotation,
 )
 from giskardpy.motion_statechart.exceptions import RobotWithoutMobileBaseError
@@ -33,6 +35,7 @@ from semantic_digital_twin.robots.stretch import Stretch
 from krrood_spatial_math.spatial_types import HomogeneousTransformationMatrix, Pose
 from semantic_digital_twin.world_description.derivatives import Derivatives
 from semantic_digital_twin.world import World
+from semantic_digital_twin.world_description.connections import OmniDrive
 
 # %% building a goal for a robot
 
@@ -75,7 +78,13 @@ def test_a_differential_drive_goal_drives_the_drive_of_the_robot(
 
 
 @pytest.mark.parametrize(
-    "goal_type", [HolonomicBaseGoal, DifferentialDriveBaseGoal, StraightLineBaseGoal]
+    "goal_type",
+    [
+        HolonomicBaseGoal,
+        DifferentialDriveBaseGoal,
+        StraightLineBaseGoal,
+        TurnInPlaceBaseGoal,
+    ],
 )
 def test_a_drive_goal_cannot_move_a_robot_without_a_mobile_base(
     self_collision_bot_world: World, goal_type: type[MobileBasePoseGoal]
@@ -381,4 +390,92 @@ def test_a_straight_line_base_goal_returns_to_the_line_after_being_pushed_off_it
     assert poses_past_the_push
     np.testing.assert_allclose(
         [float(pose.y) for pose in poses_past_the_push], 0, atol=0.01
+    )
+
+
+# %% turning on the spot
+
+
+def test_a_turn_in_place_base_goal_turns_without_driving(
+    cylinder_bot_world: World,
+) -> None:
+    """
+    A turn-in-place base goal ends with the base turned to the target's orientation,
+    still where it started.
+    """
+    robot = cylinder_bot_world.get_semantic_annotations_by_type(MinimalRobot)[0]
+    target = _target(cylinder_bot_world)
+    start_pose = robot.root.global_pose
+    goal = TurnInPlaceBaseGoal.moving_base_of(
+        robot=robot, goal_pose=target, threshold=0.01
+    )
+    executor = _compiled(cylinder_bot_world, goal)
+
+    executor.tick_until_end()
+
+    base_pose = robot.root.global_pose
+    np.testing.assert_allclose(
+        [float(base_pose.x), float(base_pose.y)],
+        [float(start_pose.x), float(start_pose.y)],
+        atol=1e-3,
+    )
+    assert float(base_pose.yaw) == pytest.approx(float(target.yaw), abs=goal.threshold)
+
+
+def test_a_locked_base_is_not_driven_back_after_it_was_pushed(
+    cylinder_bot_world: World,
+) -> None:
+    """
+    A base pushed along the floor while it turns stays where it was pushed to.
+    """
+    robot = cylinder_bot_world.get_semantic_annotations_by_type(MinimalRobot)[0]
+    target = Pose.from_xyz_rpy(yaw=1.5, reference_frame=cylinder_bot_world.root)
+    goal = TurnInPlaceBaseGoal.moving_base_of(
+        robot=robot, goal_pose=target, threshold=0.01
+    )
+    executor = _compiled(cylinder_bot_world, goal)
+    for _ in range(1_000):
+        executor.tick()
+        if float(robot.root.global_pose.yaw) >= 0.5:
+            break
+    drive = robot.root.parent_connection
+    drive.origin = HomogeneousTransformationMatrix.from_xyz_rpy(
+        0.1, 0.2, 0, yaw=float(robot.root.global_pose.yaw), reference_frame=drive.parent
+    )
+
+    executor.tick_until_end()
+
+    base_pose = robot.root.global_pose
+    np.testing.assert_allclose(
+        [float(base_pose.x), float(base_pose.y)], [0.1, 0.2], atol=1e-3
+    )
+    assert float(base_pose.yaw) == pytest.approx(float(target.yaw), abs=goal.threshold)
+
+
+def test_a_locked_base_is_not_driven_by_another_task(
+    cylinder_bot_world: World,
+) -> None:
+    """
+    A task that asks the base to drive does not move it while its translation is locked.
+    """
+    [drive] = cylinder_bot_world.get_connections_by_type(OmniDrive)
+    robot = cylinder_bot_world.get_semantic_annotations_by_type(MinimalRobot)[0]
+    goal = HolonomicBaseGoal.moving_base_of(
+        robot=robot, goal_pose=_target(cylinder_bot_world), threshold=0.01
+    )
+    executor = StatechartExecutor(
+        context=StatechartContext(world=cylinder_bot_world),
+        extensions=[MotionControl()],
+    )
+    statechart = Statechart(context=executor.context)
+    statechart.add_node(node=goal)
+    statechart.add_node(node=BaseTranslationLock(drive=drive))
+    executor.compile(statechart=statechart)
+
+    for _ in range(100):
+        executor.tick()
+
+    base_pose = robot.root.global_pose
+    np.testing.assert_allclose(
+        [float(base_pose.x), float(base_pose.y)], [0, 0], atol=1e-2
     )

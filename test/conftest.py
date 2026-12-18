@@ -1201,6 +1201,9 @@ def rclpy_node():
 
         # Remove the node from the executor and destroy it
         # (executor.shutdown() takes care of spinning; add_node is safe to keep as-is)
+        # destroy_node leaves action servers and clients alive, discoverable by the next test.
+        for waitable in list(node.waitables):
+            waitable.destroy()
         node.destroy_node()
 
         # Shut down the ROS client library

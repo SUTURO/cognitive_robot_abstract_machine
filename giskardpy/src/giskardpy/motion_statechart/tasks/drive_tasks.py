@@ -28,6 +28,7 @@ from giskardpy.motion_statechart.graph_node import (
     BindsGoalReferenceFrame,
     ConvergingTask,
     MotionNodeArtifacts,
+    Task,
 )
 from giskardpy.motion_statechart.mixins import (
     HasCruiseAngularVelocityParameter,
@@ -36,7 +37,7 @@ from giskardpy.motion_statechart.mixins import (
     HasThresholdParameter,
     HasWeightParameter,
 )
-from giskardpy.motion_statechart.weights import VelocityScale
+from giskardpy.motion_statechart.weights import DefaultWeights, VelocityScale
 from krrood.symbolic_math.symbolic_math import Scalar, trinary_if_cases
 from krrood_spatial_math.spatial_types import (
     HomogeneousTransformationMatrix,
@@ -48,7 +49,10 @@ from krrood_spatial_math.spatial_types import (
 from semantic_digital_twin.datastructures.prefixed_name import PrefixedName
 from semantic_digital_twin.robots.robot_part_mixins import HasMobileBase
 from semantic_digital_twin.robots.robot_parts import AbstractRobot, MobileBase
-from semantic_digital_twin.world_description.connections import DifferentialDrive
+from semantic_digital_twin.world_description.connections import (
+    DifferentialDrive,
+    WheeledDrive,
+)
 from semantic_digital_twin.world_description.world_entity import (
     KinematicStructureEntity,
 )
@@ -327,6 +331,51 @@ class BaseStraightLinePosition(DrivenBaseTaskFromStart, BasePosition):
         return artifacts
 
 
+# %% keeping a base from driving
+
+
+@dataclass(eq=False, repr=False, kw_only=True)
+class BaseTranslationLock(Task):
+    """
+    Keeps the body :attr:`drive` carries from moving along the floor, leaving it free to
+    turn.
+
+    It keeps no position: a base something else moved is not driven back to where it
+    was. It holds an invariant, so it observes nothing and is always true.
+    """
+
+    drive: WheeledDrive
+    """
+    The drive whose translation is locked.
+    """
+
+    weight: float = DefaultWeights.WEIGHT_ABOVE_COLLISION_AVOIDANCE
+    """
+    Above collision avoidance by default, so that the base does not drive to buy
+    clearance either.
+    """
+
+    def build_artifacts(self) -> MotionNodeArtifacts:
+        """
+        :return: The artifacts of this task, which keep the velocity of the base along
+            the floor at zero.
+        """
+        artifacts = MotionNodeArtifacts()
+        parent_P_base = self.context.world.compose_forward_kinematics_expression(
+            self.drive.parent, self.drive.child
+        ).position
+        for name, coordinate in [("x", parent_P_base.x), ("y", parent_P_base.y)]:
+            artifacts.constraints.add_velocity_eq_constraint(
+                velocity_goal=0,
+                quadratic_weight=self.weight,
+                task_expression=coordinate,
+                velocity_scale=VelocityScale.TRANSLATION,
+                name=name,
+            )
+        artifacts.observation = Scalar.const_true()
+        return artifacts
+
+
 # %% putting the base of a robot at a pose
 
 
@@ -519,6 +568,36 @@ class HolonomicBaseGoal(DrivenBaseGoal):
             nodes=[
                 BasePosition(name=f"{self.name}/position", **task_parameters),
                 BaseOrientation(name=f"{self.name}/orientation", **task_parameters),
+            ],
+        )
+
+
+@dataclass(eq=False, repr=False, kw_only=True)
+class TurnInPlaceBaseGoal(DrivenBaseGoal):
+    """
+    Turns the base on the spot to the orientation of the goal pose.
+
+    The base is not driven, so it keeps whatever distance to the goal position it
+    started with.
+    """
+
+    parallel: Parallel = expanded_child_field()
+    """
+    The parallel running the turn and the lock of the drive's translation.
+    """
+
+    @property
+    def motion(self) -> StatechartNode:
+        return self.parallel
+
+    def _create_motion(self, *, task_parameters: dict[str, Any]) -> None:
+        self.parallel = Parallel(
+            name=f"{self.name}/parallel",
+            nodes=[
+                BaseOrientation(name=f"{self.name}/orientation", **task_parameters),
+                BaseTranslationLock(
+                    name=f"{self.name}/translation lock", drive=self.mobile_base.drive
+                ),
             ],
         )
 
