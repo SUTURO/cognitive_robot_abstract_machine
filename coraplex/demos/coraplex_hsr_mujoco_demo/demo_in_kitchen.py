@@ -38,7 +38,7 @@ from semantic_digital_twin.collision_checking.collision_rules import (
 from semantic_digital_twin.datastructures.joint_state import JointState
 from semantic_digital_twin.predefined_maps.kitchen_environment import KitchenEnvironment
 from semantic_digital_twin.robots.hsrb import HSRB, HSRBJoint
-from semantic_digital_twin.reasoning.queries import drive_to_free_space
+from semantic_digital_twin.reasoning.queries import drive_to_free_spaces
 from semantic_digital_twin.semantic_annotations.semantic_annotations import (
     Floor,
     Kitchen,
@@ -164,9 +164,8 @@ class KitchenNavigationDemonstration(RobotDemonstration):
         [second_goal_annotation] = context.world.get_semantic_annotations_by_type(
             self.second_goal_type
         )
-        first_goal = drive_to_free_space(robot=robot, goal=first_goal_annotation)
-        second_goal = drive_to_free_space(
-            robot=robot, goal=second_goal_annotation, start=first_goal.position
+        first_goal, second_goal = drive_to_free_spaces(
+            robot=robot, goals=[first_goal_annotation, second_goal_annotation]
         )
         head_forward = JointState(
             connections=[context.world.get_connection_by_name(HSRBJoint.HEAD_PAN)],

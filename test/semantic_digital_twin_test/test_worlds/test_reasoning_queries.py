@@ -24,6 +24,7 @@ from semantic_digital_twin.reasoning.queries import (
     find_objects_in_room,
     find_the_room_of_an_object, closest_object_in_a_room,
     drive_to_free_space,
+    drive_to_free_spaces,
 )
 from semantic_digital_twin.reasoning.reasoner import CaseReasoner
 from semantic_digital_twin.reasoning.world_reasoner import WorldReasoner
@@ -36,7 +37,10 @@ from semantic_digital_twin.world_description.connections import (
     PrismaticConnection,
     RevoluteConnection,
 )
-from semantic_digital_twin.world_description.geometry import Color
+from semantic_digital_twin.world_description.geometry import (
+    Color,
+    VolumetricBoundingBox,
+)
 
 
 def test_load_environment_returns_world():
@@ -479,3 +483,108 @@ def test_drive_to_free_space_finds_no_place_for_a_goal_outside_every_room(
         )
 
     assert drive_to_free_space(robot=hsr_in_the_living_room, goal=outside) is None
+
+
+# %% driving to the free spaces next to several goals in turn
+
+
+@pytest.fixture
+def hsr_east_of_the_sofa(
+    kitchen_environment_with_rooms: World, hsr_world_copy: World
+) -> HSRB:
+    """
+    The HSR in the world of :func:`kitchen_environment_with_rooms`, standing east of
+    the living room, level with the sofa in its middle.
+    """
+    world = kitchen_environment_with_rooms
+    world.merge_world(hsr_world_copy)
+    [robot] = world.get_semantic_annotations_by_type(HSRB)
+    robot.root.parent_connection.origin = HomogeneousTransformationMatrix.from_xyz_rpy(
+        12.0, float(sofa_box(world).center.y), 0, reference_frame=world.root
+    )
+    return robot
+
+
+def sofa_box(world: World) -> VolumetricBoundingBox:
+    """
+    :return: The bounding box of the sofa in the middle of the living room.
+    """
+    [sofa] = world.get_semantic_annotations_by_type(Sofa)
+    return sofa.as_bounding_box_collection_in_frame(world.root).bounding_box()
+
+
+def test_drive_to_free_spaces_drives_to_a_goal_from_the_goal_before(
+    hsr_east_of_the_sofa: HSRB,
+) -> None:
+    """
+    The robot parks at the living room as it does coming from its pose in the kitchen,
+    which is not east of the sofa, though its base stands east of it.
+    """
+    robot = hsr_east_of_the_sofa
+    world = robot._world
+    [kitchen] = world.get_semantic_annotations_by_type(Kitchen)
+    [living_room] = world.get_semantic_annotations_by_type(LivingRoom)
+
+    at_kitchen, at_living_room = drive_to_free_spaces(
+        robot=robot, goals=[kitchen, living_room], margin=0.1
+    )
+
+    expected = drive_to_free_space(
+        robot=robot, goal=living_room, start=at_kitchen.position, margin=0.1
+    )
+    assert np.allclose(at_living_room.to_np(), expected.to_np())
+    assert float(at_living_room.x) < sofa_box(world).max_x
+
+
+def test_drive_to_free_spaces_drives_to_the_first_goal_from_the_start(
+    hsr_east_of_the_sofa: HSRB,
+) -> None:
+    """
+    Given a start west of the living room, the robot parks west of the sofa, though its
+    base stands east of it.
+    """
+    robot = hsr_east_of_the_sofa
+    world = robot._world
+    [living_room] = world.get_semantic_annotations_by_type(LivingRoom)
+    sofa = sofa_box(world)
+
+    [at_living_room] = drive_to_free_spaces(
+        robot=robot,
+        goals=[living_room],
+        start=Point2(8.0, float(sofa.center.y), reference_frame=world.root),
+        margin=0.1,
+    )
+
+    assert float(at_living_room.x) < sofa.min_x
+
+
+def test_drive_to_free_spaces_skips_a_goal_outside_every_room(
+    hsr_east_of_the_sofa: HSRB,
+) -> None:
+    """
+    A goal over no room's floor gets no pose, and the goal after it is driven to from
+    the goal before it.
+    """
+    robot = hsr_east_of_the_sofa
+    world = robot._world
+    [kitchen] = world.get_semantic_annotations_by_type(Kitchen)
+    [living_room] = world.get_semantic_annotations_by_type(LivingRoom)
+    with world.modify_world():
+        outside = Milk.create_with_new_body_in_world(
+            name="outside",
+            world=world,
+            scale=Scale(0.1, 0.1, 0.2),
+            world_root_T_self=HomogeneousTransformationMatrix.from_xyz_rpy(
+                x=-10.0, y=-10.0
+            ),
+        )
+
+    at_kitchen, at_outside, at_living_room = drive_to_free_spaces(
+        robot=robot, goals=[kitchen, outside, living_room], margin=0.1
+    )
+
+    expected = drive_to_free_space(
+        robot=robot, goal=living_room, start=at_kitchen.position, margin=0.1
+    )
+    assert at_outside is None
+    assert np.allclose(at_living_room.to_np(), expected.to_np())

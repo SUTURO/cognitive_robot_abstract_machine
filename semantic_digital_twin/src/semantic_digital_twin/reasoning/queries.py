@@ -375,3 +375,36 @@ def drive_to_free_space(
         position,
         yaw=math.atan2(float(middle.y - position.y), float(middle.x - position.x)),
     )
+
+
+def drive_to_free_spaces(
+    *,
+    robot: AbstractRobot,
+    goals: list[SemanticAnnotation],
+    start: Point2 | None = None,
+    margin: float = 0.2,
+    tolerance: float = 0.2,
+) -> list[Pose2D | None]:
+    """
+    Finds where the robot's base can stand at each goal of a route, as
+    :func:`drive_to_free_space` does, coming to each goal from the pose at the goal
+    before it that has one.
+
+    :param robot: A robot with a mobile base, whose size decides where it fits.
+    :param goals: The annotations to drive to, in the order the robot visits them.
+    :param start: Where the robot comes from to the first goal; ``None`` for where its
+        base stands now.
+    :param margin: How far, beyond its radius, the base is to keep from obstacles.
+    :param tolerance: See :func:`drive_to_free_space`.
+    :return: For each goal, its pose, or None if it lies over no room's floor.
+    :raises MissingMobileBaseError: If the robot has no mobile base.
+    """
+    poses: list[Pose2D | None] = []
+    for goal in goals:
+        pose = drive_to_free_space(
+            robot=robot, goal=goal, start=start, margin=margin, tolerance=tolerance
+        )
+        poses.append(pose)
+        if pose is not None:
+            start = pose.position
+    return poses
