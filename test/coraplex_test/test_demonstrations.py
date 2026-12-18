@@ -54,6 +54,7 @@ from coraplex.plans.executors import (
     RealRobotPlanExecutor,
 )
 from coraplex.plans.failures import MotionExceededSimulationTimeLimit
+from cramph.executor import NoPacing, SimulationPacer, SteppedSimulationPacer
 from cramph.statechart import Statechart
 from ..pytest_environment import runs_in_continuous_integration
 
@@ -614,6 +615,43 @@ def test_a_simulated_plan_is_given_up_on_at_the_time_limit_of_its_demonstration(
     assert error.value.time_limit == demonstration.simulation_time_per_action
 
 
+# %% pacing
+
+
+def test_a_kinematic_simulation_runs_at_the_real_time_factor_of_its_demonstration(
+    cylinder_bot_world: World,
+) -> None:
+    """
+    A demonstration given a real time factor lets its kinematic simulation run that much
+    faster than real time.
+    """
+    demonstration = RecordingDemonstration(
+        world=cylinder_bot_world, used_robot=MinimalRobot, real_time_factor=1000.0
+    )
+
+    demonstration.run()
+
+    pacer = demonstration.observed_executor.pacer
+    assert type(pacer) is SimulationPacer
+    assert pacer.real_time_factor == demonstration.real_time_factor
+
+
+def test_a_kinematic_simulation_runs_as_fast_as_possible_by_default(
+    cylinder_bot_world: World,
+) -> None:
+    """
+    A demonstration given no real time factor lets its kinematic simulation run as fast
+    as the computer allows.
+    """
+    demonstration = RecordingDemonstration(
+        world=cylinder_bot_world, used_robot=MinimalRobot
+    )
+
+    demonstration.run()
+
+    assert type(demonstration.observed_executor.pacer) is NoPacing
+
+
 # %% physical simulation
 
 
@@ -653,6 +691,29 @@ def test_the_physics_of_a_run_stops_when_its_plan_fails(cylinder_bot_world) -> N
         demonstration.run()
 
     assert demonstration.simulation is None
+
+
+@pytest.mark.skipif(
+    not runs_in_continuous_integration(), reason="MuJoCo tests only run in CI"
+)
+def test_a_physically_simulated_run_keeps_its_pace_despite_a_real_time_factor(
+    cylinder_bot_world,
+) -> None:
+    """
+    A real time factor only paces a kinematic simulation; a physically simulated run
+    keeps stepping its physics.
+    """
+    demonstration = RecordingDemonstration(
+        world=cylinder_bot_world,
+        used_robot=MinimalRobot,
+        executor_type=PhysicallySimulatedPlanExecutor,
+        headless=True,
+        real_time_factor=1000.0,
+    )
+
+    demonstration.run()
+
+    assert type(demonstration.observed_executor.pacer) is SteppedSimulationPacer
 
 
 # %% performing the plan in parts

@@ -32,6 +32,7 @@ from coraplex.plans.executors import (
 )
 from cramph.visualization import RvizVisualization, WorldVisualization
 from cramph.context import ContextExtension, StatechartContext
+from cramph.executor import SimulationPacer
 from cramph.statechart import Statechart
 from krrood_spatial_math.spatial_types import HomogeneousTransformationMatrix
 from semantic_digital_twin.adapters.multi_sim import MujocoSim, SimulatedPerception
@@ -180,6 +181,13 @@ class RobotDemonstration(ABC):
     collision_avoidance: bool = False
     """
     Whether collision avoidance is added to every motion state chart of this run.
+    """
+
+    real_time_factor: float | None = None
+    """
+    How much faster than real time a kinematically simulated run is ticked; ``None``
+    ticks it as fast as the computer allows. Any other run keeps the pace of its
+    executor.
     """
 
     event_segmentation: bool = True
@@ -474,10 +482,18 @@ class RobotDemonstration(ABC):
         :param world: The world the plan is performed in.
         :return: An executor of :attr:`executor_type`, set up the way this demonstration
             performs its plan in :attr:`simulation`, if there is one, showing its runs
-            with :attr:`visualization`, and whose plan captures the frames of
+            with :attr:`visualization`, paced by :attr:`real_time_factor` if it
+            simulates kinematically, and whose plan captures the frames of
             :attr:`simulated_perception`.
         """
         executor_type = self.executor_type
+        if self.real_time_factor is not None and issubclass(
+            self.executor_type, KinematicallySimulatedPlanExecutor
+        ):
+            executor_type = partial(
+                executor_type,
+                pacer=SimulationPacer(real_time_factor=self.real_time_factor),
+            )
         if self.simulation is not None:
             executor_type = partial(executor_type, simulation=self.simulation)
         executor = executor_type(

@@ -58,9 +58,10 @@ from semantic_digital_twin.world_description.kinematic_chain import KinematicCha
 
 
 @dataclass(eq=False, repr=False, kw_only=True)
-class MoveTorsoAction(SequentialAction, HasTorsoStateParameter):
+class MoveTorsoAction(SequentialAction, HasTorsoStateParameter, HasThresholdParameter):
     """
-    Move the torso of the robot up and down.
+    Move the torso of the robot up and down, until each of its joints is within
+    :attr:`threshold` of the torso state.
     """
 
     @classmethod
@@ -90,7 +91,7 @@ class MoveTorsoAction(SequentialAction, HasTorsoStateParameter):
 
     def create_steps(self) -> list[StatechartNode]:
         joint_state = self.robot.get_torso().get_joint_state_by_type(self.torso_state)
-        return [JointPositionList(goal_state=joint_state)]
+        return [JointPositionList(goal_state=joint_state, threshold=self.threshold)]
 
 
 @dataclass(eq=False, repr=False, kw_only=True)

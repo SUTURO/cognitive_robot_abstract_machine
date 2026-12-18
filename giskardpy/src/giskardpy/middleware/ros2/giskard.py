@@ -62,6 +62,7 @@ from semantic_digital_twin.world import World
 from semantic_digital_twin.world_description.connections import ActiveConnection
 from semantic_digital_twin.world_source import WorldSource
 from giskardpy.motion_control import MotionControl, WorldStateTrajectoryRecording
+from giskardpy.motion_statechart.context import ExternalDriveControl
 from giskardpy.motion_statechart.ros_context import RosNodeAccess
 from cramph.composites import ChildChooserAccess
 from cramph.context import StatechartContext
@@ -212,7 +213,9 @@ class Giskard:
         with self.world.modify_world():
             clear_memoization_cache(self.world)
             self.executor = StatechartExecutor(
-                context=StatechartContext(world=self.world),
+                context=StatechartContext.with_extensions(
+                    world=self.world, extensions=[ExternalDriveControl()]
+                ),
                 pacer=self.robot_interface_config.create_pacer(),
                 extensions=[
                     RosNodeAccess(ros_node=background_node.get_node()),
