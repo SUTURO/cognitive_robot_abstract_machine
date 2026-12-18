@@ -296,20 +296,43 @@ class GraphOfBoundingBoxes(
             space's reference frame: ``point`` itself where it is free.
         :raises NoFreeSpaceError: If this graph holds no free space.
         """
+        return self.nearly_nearest_free_points(point=point, tolerance=0.0)[0]
+
+    def nearly_nearest_free_points(
+        self, *, point: PointT, tolerance: float
+    ) -> list[PointT]:
+        """
+        Finds free-space points that are nearly as close as the closest available free-space projection.
+
+        :param point: The point to start from, in any reference frame.
+        :param tolerance: How much farther from ``point`` than the nearest free point a
+            returned point may be, in meters.
+        :return: For every box of free space, its point nearest ``point``, if that is at
+            most ``tolerance`` farther from ``point`` than :meth:`nearest_free_point`;
+            nearest first, in the search space's reference frame.
+        :raises NoFreeSpaceError: If this graph holds no free space.
+        """
         if self.graph.num_nodes() == 0:
             raise NoFreeSpaceError(point=point)
         reference_frame = self.search_space.reference_frame
         coordinates = self.world.transform(point, reference_frame).to_np()[
             : self.dimensionality
         ]
-        nearest = min(
+        nearest_in_each_box = sorted(
             (
                 np.clip(coordinates, bounds.lower, bounds.upper)
                 for bounds in (node.to_array_bounds() for node in self.graph.nodes())
             ),
             key=lambda clamped: np.linalg.norm(clamped - coordinates),
         )
-        return type(point)(*nearest, reference_frame=reference_frame)
+        farthest_distance = (
+            np.linalg.norm(nearest_in_each_box[0] - coordinates) + tolerance
+        )
+        return [
+            type(point)(*clamped, reference_frame=reference_frame)
+            for clamped in nearest_in_each_box
+            if np.linalg.norm(clamped - coordinates) <= farthest_distance
+        ]
 
     def path_from_to(self, start: PointT, goal: PointT) -> list[PointT] | None:
         """

@@ -1058,6 +1058,20 @@ class KitchenEnvironment(WorldSource):
             for shape in middle_trash_can.root.visual.shapes:
                 shape.color = Color.GRAY()
 
+            trash_can_living_room = TrashCan.get_annotation_specification(
+                "trash_can_living_room",
+                TrashCan.get_default_root_kinematic_structure_entity_specification(
+                    scale=Scale(x=0.30, y=0.30, z=0.40), wall_thickness=0.02
+                ),
+            ).spawn(
+                world,
+                parent_T_self=HomogeneousTransformationMatrix.from_xyz_rpy(
+                    x=2.317, y=2.2245, z=0.2
+                ),
+            )
+            for shape in trash_can_living_room.root.visual.shapes:
+                shape.color = Color.GRAY()
+
             # %% Refrigerator
             fridge_length, fridge_width = self.measurements.refrigerator_depth, 0.60
             fridge_front_width = 0.595
