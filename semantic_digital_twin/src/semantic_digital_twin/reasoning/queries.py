@@ -276,8 +276,8 @@ def find_the_room_of_an_object(semantic_annotation: SemanticAnnotation) -> Room 
 
 def closest_object_in_a_room(
     main_body: Body,
-    object_type: HasRootBody,
-    ignore_dimension: Vector3=Vector3.Z(),
+    object_type: type[HasRootBody] | tuple[type[HasRootBody], ...],
+    ignore_dimension: Vector3 = Vector3.Z(),
     *,
     room_type: type[Room] | None = None,
 ) -> Entity[SemanticAnnotation]:
@@ -285,7 +285,8 @@ def closest_object_in_a_room(
     Queries the annotations of a type, nearest to the main body first in a room.
 
     :param main_body: The body the distance is measured to.
-    :param object_type: The type of the annotations to order.
+    :param object_type: The type of the annotations to order; annotations of any of
+        several types are ordered together.
     :param ignore_dimension: The dimension left out of the distance.
     :param room_type: The type of the room whose floor plan the annotations have to
         stand over, or None to consider the whole world.
@@ -293,7 +294,13 @@ def closest_object_in_a_room(
         body.
     """
     world = main_body._world
-    objects = variable_from(world.get_semantic_annotations_by_type(object_type))
+    objects = variable_from(
+        [
+            annotation
+            for annotation in world.semantic_annotations
+            if isinstance(annotation, object_type)
+        ]
+    )
 
     query = entity(objects)
     if room_type is not None:

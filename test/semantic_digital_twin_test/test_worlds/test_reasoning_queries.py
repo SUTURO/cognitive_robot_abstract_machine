@@ -347,7 +347,8 @@ def test_find_the_room_of_an_object():
 
 def test_closest_object_in_a_room():
     """
-    Tests the `closest_object_in_a_room` function by verifying that it correctly identifies.
+    Tests the `closest_object_in_a_room` function by verifying that it correctly
+    identifies.
     """
     world = KitchenEnvironment().create_world()
     toya = world.get_body_by_name("trash_can")
@@ -356,13 +357,30 @@ def test_closest_object_in_a_room():
     desk = world.get_semantic_annotation_by_name("desk")
     coffee_table = world.get_semantic_annotation_by_name("coffee_table")
 
+    expected_names = [
+        "desk",
+        "sideboard",
+        "counter_top",
+        "coffee_table",
+        "cooking_table",
+        "dining_table",
+    ]
+    ordered = closest_object_in_a_room(desk.root, (Table, CounterTop)).tolist()
+
+    # print(closest_object_in_a_room(toya, Table, room_type=LivingRoom).tolist())
     assert closest_object_in_a_room(toya, Table, room_type=LivingRoom).tolist() == [
         desk,
         coffee_table,
     ]
-    assert closest_object_in_a_room(
-        toya, Table
-    ).tolist() == [cooking_table, dining_table, desk, coffee_table]
+    assert closest_object_in_a_room(toya, Table).tolist() == [
+        cooking_table,
+        dining_table,
+        desk,
+        coffee_table,
+    ]
+    assert ordered == [
+        world.get_semantic_annotation_by_name(name) for name in expected_names
+    ]
 
 
 # %% driving to the free space next to a goal
