@@ -100,6 +100,10 @@ class SaySentence(SucceedsOnObservingTrue, StatechartNode):
 
     @classproperty
     def required_context_extensions(cls) -> tuple[type[ContextExtension], ...]:
+        """
+        Adds :class:`RosContextExtension`, which reaches the speech engine, to
+        :attr:`StatechartNode.required_context_extensions`.
+        """
         return super().required_context_extensions + (RosContextExtension,)
 
     def set_up(self) -> None:
