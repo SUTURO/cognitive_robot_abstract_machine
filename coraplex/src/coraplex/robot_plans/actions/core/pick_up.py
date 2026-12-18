@@ -214,6 +214,16 @@ class PickUpAction(
             )
         ]
 
+    def on_end(self) -> None:
+        """
+        Differs from :meth:`~coraplex.robot_plans.actions.base.Action.on_end` in also
+        letting the robot go on touching the object, see :meth:`~corapl
+        ex.robot_plans.mixins.ReattachesBranches.start_carrying_by_contact`.
+        """
+        super().on_end()
+        self.start_carrying_by_contact(
+            robot=self.robot, carried_body=self.grasp_candidate.graspable.root
+        )
 
     def create_steps(self) -> list[StatechartNode]:
         return [
