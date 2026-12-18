@@ -1,7 +1,13 @@
+"""
+Additional properties a simulator reads off world entities, and the mixin of entities
+that carry them.
+"""
+
 from __future__ import annotations
 
+from copy import deepcopy
 from dataclasses import dataclass, field, fields
-from typing_extensions import Any, TypeVar
+from typing_extensions import Any, Self, TypeVar
 
 from krrood.patterns.field_metadata import FieldMetadata
 
@@ -49,6 +55,13 @@ class SimulatorAdditionalProperty:
         renamed = SimulatorAttributeName.of_field(clazz=cls, field_name=field_name)
         return field_name if renamed is None else renamed.attribute_name
 
+    def copy_for_entity(self, *, entity: HasSimulatorProperties) -> Self:
+        """
+        :param entity: The copy of the entity holding this property.
+        :return: A copy of this property for `entity` to hold.
+        """
+        return deepcopy(self)
+
 
 @dataclass
 class UniqueSimulatorProperty(SimulatorAdditionalProperty):
@@ -70,6 +83,12 @@ TUniqueSimulatorProperty = TypeVar(
 """
 The concrete kind of property a lookup asks for, so that the lookup returns that kind
 rather than the base class.
+"""
+
+TSimulatorProperty = TypeVar("TSimulatorProperty", bound=SimulatorAdditionalProperty)
+"""
+The concrete kind of property a lookup of several asks for, so that the lookup returns
+that kind rather than the base class.
 """
 
 
@@ -128,10 +147,20 @@ class HasSimulatorProperties:
         :return: The property, or ``None`` if none of that type is attached.
         """
         return next(
-            (
-                simulator_property
-                for simulator_property in self.simulator_additional_properties
-                if isinstance(simulator_property, property_type)
-            ),
+            iter(self.get_simulator_properties_of_type(property_type=property_type)),
             None,
         )
+
+    def get_simulator_properties_of_type(
+        self, *, property_type: type[TSimulatorProperty]
+    ) -> list[TSimulatorProperty]:
+        """
+        :param property_type: The type of properties to look up.
+        :return: The properties of ``property_type`` this entity carries, in the order
+            they were attached.
+        """
+        return [
+            simulator_property
+            for simulator_property in self.simulator_additional_properties
+            if isinstance(simulator_property, property_type)
+        ]

@@ -426,6 +426,16 @@ class HasRootBody(HasRootKinematicStructureEntity[Body], Mixin):
         ]
 
 
+@dataclass(eq=False, kw_only=True)
+class IsNonRigid(HasRootBody, Mixin):
+    """
+    A mixin class for semantic annotations whose shape changes when forces act on them.
+
+    The root body locates the object; its geometry does not describe the object's
+    current shape.
+    """
+
+
 @dataclass(eq=False)
 class IsGraspable(HasRootBody, Mixin):
     """

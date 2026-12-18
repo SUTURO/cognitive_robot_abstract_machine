@@ -1,3 +1,8 @@
+"""
+The entities a world is made of: bodies, regions, connections and the semantic
+annotations over them.
+"""
+
 from __future__ import annotations
 
 import hashlib
@@ -27,6 +32,7 @@ from krrood.adapters.json_serializer import (
 )
 from krrood.class_diagrams.attribute_introspector import DataclassOnlyIntrospector
 from krrood.entity_query_language.predicate import Symbol
+from krrood.patterns.called_positionally import called_positionally
 from krrood.patterns.caching import memoize
 from krrood.symbolic_math.symbolic_math import Matrix
 from krrood.utils import get_full_class_name
@@ -383,6 +389,20 @@ class WorldEntityWithSimulatorProperties(WorldEntityWithID, HasSimulatorProperti
     """
     A WorldEntity that has properties relevant for simulation.
     """
+
+    @called_positionally
+    def copy_for_world(self, world: World) -> Self:
+        """
+        :meth:`WorldEntityWithID.copy_for_world`, where the copy holds the copies its
+        simulator properties make for it, see
+        :meth:`~semantic_digital_twin.mixin.SimulatorAdditionalProperty.copy_for_entity`.
+        """
+        copied = super().copy_for_world(world)
+        copied.simulator_additional_properties = [
+            simulator_property.copy_for_entity(entity=copied)
+            for simulator_property in self.simulator_additional_properties
+        ]
+        return copied
 
 
 @dataclass(eq=False)
