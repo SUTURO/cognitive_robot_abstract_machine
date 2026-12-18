@@ -8,6 +8,7 @@ from __future__ import annotations
 
 from abc import ABC, abstractmethod
 from dataclasses import dataclass, field
+from datetime import timedelta
 from enum import StrEnum
 from pathlib import Path
 
@@ -23,7 +24,9 @@ from krrood_spatial_math.spatial_types import (
 )
 from semantic_digital_twin.adapters.multi_sim import MujocoSim
 from semantic_digital_twin.datastructures.definitions import TorsoState
+from semantic_digital_twin.robots.robot_parts import AbstractRobot
 from semantic_digital_twin.semantic_annotations.semantic_annotations import (
+    DishwasherTab,
     ShelfLayer,
     TrashCan,
 )
@@ -407,7 +410,7 @@ class KitchenScene:
     def populate(self, *, world: World) -> None:
         """
         Moves the trash can to :attr:`trash_can_spot`, stands :attr:`table_objects` on
-        their tables and opens the cupboard with its layers at
+        their tables, and opens the cupboard with its layers at
         :attr:`shelf_layer_views`, holding :attr:`shelf_objects`.
 
         :param world: The kitchen, which holds no robot yet.
@@ -554,10 +557,27 @@ class HasKitchenScene(ABC):
     default pyramid only approximates it and lets a held box creep between the fingers.
     """
 
-    impedance_ratio: float = 2.0
+    impedance_ratio: float = 10.0
     """
     How much harder sliding is than pressing in: MuJoCo's own guidance for grasping with
     an elliptic cone.
+    """
+
+    no_slip_iterations: int = 10
+    """
+    Passes spent removing the slip soft contacts leave, so a held object stays where the
+    fingers hold it instead of creeping out between them.
+    """
+
+    grip_contact_time_constant: timedelta = timedelta(milliseconds=4)
+    """
+    How long a contact of a dishwasher tab or a fingertip takes to resolve a penetration
+    in simulation; shorter keeps the fingers further out of the thin tab.
+    """
+
+    fingertip_friction: float = 1.0
+    """
+    The sliding friction coefficient of the simulated fingertips.
     """
 
     @property
@@ -606,11 +626,28 @@ class HasKitchenScene(ABC):
         """
         Build the physics of
         :meth:`~coraplex.demonstrations.RobotDemonstration.build_simulation` with the
-        contacts of :attr:`friction_cone` and :attr:`impedance_ratio`.
+        contacts of :attr:`friction_cone`, :attr:`impedance_ratio` and
+        :attr:`no_slip_iterations`, and with the dishwasher tabs and the fingertips
+        given the stiff contacts of :attr:`grip_contact_time_constant`.
         """
+        stiff_contacts = ContactParameters.create_for_grasped_object(
+            resolution_time_constant=self.grip_contact_time_constant
+        )
+        for tab in world.get_semantic_annotations_by_type(DishwasherTab):
+            stiff_contacts.apply_to(tab.bodies_with_collision)
+        fingertip_contacts = ContactParameters.create_for_grasped_object(
+            sliding_friction=self.fingertip_friction,
+            resolution_time_constant=self.grip_contact_time_constant,
+        )
+        for robot in world.get_semantic_annotations_by_type(AbstractRobot):
+            for arm in robot.all_arms:
+                fingertip_contacts.apply_to(
+                    [finger.tip for finger in arm.end_effector.fingers]
+                )
         return MujocoSim(
             world=world,
             headless=self.headless,
             cone=self.friction_cone,
             impratio=self.impedance_ratio,
+            noslip_iterations=self.no_slip_iterations,
         )
