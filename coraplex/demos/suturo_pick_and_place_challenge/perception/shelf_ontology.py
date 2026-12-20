@@ -9,7 +9,6 @@ from __future__ import annotations
 from dataclasses import dataclass
 from enum import Enum, StrEnum
 
-import semantic_digital_twin
 from semantic_digital_twin.semantic_annotations.mixins import IsGraspable
 from semantic_digital_twin.semantic_annotations.semantic_annotations import (
     Apple,
@@ -85,8 +84,8 @@ class TomatoSoupCan(TomatoSoup, PantryFood):
 @dataclass(eq=False, kw_only=True)
 class Condiment(PantryFood):
     """
-    Something to season food with, such as mayonnaise, ketchup, mustard, sauce, salt
-    or spices.
+    Something to season food with, such as mayonnaise, ketchup, mustard, sauce, salt or
+    spices.
     """
 
 
@@ -401,22 +400,6 @@ class DetectedObjectCategory(Enum):
                 if class_name.startswith(member.value.class_name_prefixes)
             ),
             IsGraspable,
-        )
-
-    @classmethod
-    def categorize_in_semantic_digital_twin(
-        cls, *, class_name: str
-    ) -> type[IsGraspable]:
-        """
-        :param class_name: A class the YOLO model detects.
-        :return: The most specific class of :meth:`categorize` that
-            :mod:`semantic_digital_twin` defines, so that every process sharing the
-            world, such as Giskard, knows it.
-        """
-        return next(
-            category
-            for category in cls.categorize(class_name=class_name).__mro__
-            if category.__module__.startswith(semantic_digital_twin.__name__)
         )
 
 
