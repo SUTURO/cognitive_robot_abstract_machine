@@ -1,20 +1,12 @@
 """
-The surfaces objects stand on, such as a table or the shelf layers of the cupboard, how
-the robot looks at them, and how it says what stands on them.
+Where on a surface, such as a table or a shelf layer, a detected object stands, and how
+the robot says it.
 """
 
 from __future__ import annotations
 
 from dataclasses import dataclass
-from enum import Enum, StrEnum
-
-from coraplex.robot_plans.actions.core.navigation import LookAtAction
-from coraplex.robot_plans.actions.core.robot_body import MoveTorsoAction
-from cramph.composites import Sequence
-from krrood_spatial_math.spatial_types import Pose
-from semantic_digital_twin.datastructures.definitions import TorsoState
-
-from perception.shelf_ontology import ShelfPhrase
+from enum import StrEnum
 
 # %% where an object stands
 
@@ -41,20 +33,6 @@ class HorizontalRegion(StrEnum):
         """
         regions = list(cls)
         return regions[min(int(horizontal_fraction * len(regions)), len(regions) - 1)]
-
-    @classmethod
-    def from_leftward_offset(
-        cls, *, leftward_offset: float, width: float
-    ) -> HorizontalRegion:
-        """
-        :param leftward_offset: How far left of the robot's base a point lies, in meters.
-        :param width: How wide the surface is, in meters; the robot stands centered
-            before it.
-        :return: The region the point lies in.
-        """
-        return cls.from_horizontal_fraction(
-            horizontal_fraction=0.5 - leftward_offset / width
-        )
 
 
 @dataclass(kw_only=True)
@@ -112,87 +90,3 @@ class LocatedObject:
         if len(phrases) == 1:
             return phrases[0]
         return f"{', '.join(phrases[:-1])} and {phrases[-1]}"
-
-
-# %% looking at a surface
-
-
-@dataclass(kw_only=True, frozen=True)
-class SurfaceView:
-    """
-    A surface objects stand on, such as a table or a shelf layer, and how the robot
-    raises its torso to look at it.
-    """
-
-    height: float
-    """
-    How high above the floor the top of the surface lies, in meters.
-    """
-
-    torso_state: TorsoState
-    """
-    How far the robot raises its torso while it looks at the surface.
-    """
-
-    def create_look_action(self, *, look_target: Pose) -> Sequence:
-        """
-        :param look_target: Where on the surface the robot looks.
-        :return: The node moving the torso to :attr:`torso_state`, then looking at
-            ``look_target``.
-        """
-        return Sequence(
-            nodes=[
-                MoveTorsoAction(torso_state=self.torso_state),
-                LookAtAction(look_target=look_target),
-            ]
-        )
-
-
-class CupboardShelfLayer(Enum):
-    """
-    The shelf layers of the IKEA cupboard of the RoboCup lab, from the top down.
-    """
-
-    TOP = SurfaceView(height=1.47, torso_state=TorsoState.HIGH)
-    UPPER_MIDDLE = SurfaceView(height=1.06, torso_state=TorsoState.MID)
-    LOWER_MIDDLE = SurfaceView(height=0.54, torso_state=TorsoState.LOW)
-    BOTTOM = SurfaceView(height=0.10, torso_state=TorsoState.LOW)
-
-
-# %% saying what stands on a shelf layer
-
-
-@dataclass(kw_only=True)
-class ShelfContents:
-    """
-    The objects the robot sees on one shelf layer.
-    """
-
-    shelf_number: int
-    """
-    Which shelf layer it is, counted from 1 at the top.
-    """
-
-    objects: list[LocatedObject]
-    """
-    The objects on the shelf layer, from left to right.
-    """
-
-    def describe(self, *, objects_said: int = 3) -> str:
-        """
-        :param objects_said: How many objects the sentence names at most; the others
-            it only counts.
-        :return: A sentence naming the objects on the shelf layer from left to right and
-            where they stand, such as "Shelf 1 has a milk ja pack on the left and 2 more
-            objects."
-        """
-        shelf = ShelfPhrase.SHELF_LAYER.format(
-            shelf_number=self.shelf_number
-        ).capitalize()
-        if not self.objects:
-            return f"{shelf} is empty."
-        enumeration = LocatedObject.join_descriptions(
-            located_objects=self.objects[:objects_said],
-            unnamed_object_count=max(len(self.objects) - objects_said, 0),
-        )
-        return f"{shelf} has {enumeration}."
