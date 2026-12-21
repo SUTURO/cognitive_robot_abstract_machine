@@ -27,6 +27,11 @@ classifiers = [
 keywords = ["robotics", "speech recognition", "whisper", "pycram"]
 requires-python = ">=3.11"
 
+[project.optional-dependencies]
+# Reading a CRAM world into the world graph a plan is made on.
+world = [
+    "semantic_digital_twin",
+]
 
 [tool.setuptools.packages.find]
 where = ["src"]
