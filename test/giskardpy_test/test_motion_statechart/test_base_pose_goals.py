@@ -23,6 +23,7 @@ from giskardpy.motion_statechart.tasks.drive_tasks import (
     StraightLineBaseGoal,
     BaseOrientation,
     BasePosition,
+    DrivenBaseGoal,
     DrivenBaseRotation,
 )
 from giskardpy.motion_statechart.exceptions import RobotWithoutMobileBaseError
@@ -67,12 +68,16 @@ def test_a_holonomic_base_goal_moves_the_root_of_the_robot(
     target = _target(pr2_world_copy)
 
     goal = HolonomicBaseGoal.moving_base_of(
-        robot=robot, goal_pose=target, threshold=0.05
+        robot=robot,
+        goal_pose=target,
+        position_threshold=0.05,
+        orientation_threshold=0.1,
     )
 
     assert goal.mobile_base is robot.mobile_base
     assert goal.goal_pose is target
-    assert goal.threshold == 0.05
+    assert goal.position_threshold == 0.05
+    assert goal.orientation_threshold == 0.1
 
 
 def test_a_differential_drive_goal_drives_the_drive_of_the_robot(
@@ -84,12 +89,16 @@ def test_a_differential_drive_goal_drives_the_drive_of_the_robot(
     target = _target(stretch_world_copy)
 
     goal = DifferentialDriveBaseGoal.moving_base_of(
-        robot=robot, goal_pose=target, threshold=0.05
+        robot=robot,
+        goal_pose=target,
+        position_threshold=0.05,
+        orientation_threshold=0.1,
     )
 
     assert goal.mobile_base is robot.mobile_base
     assert goal.goal_pose is target
-    assert goal.threshold == 0.05
+    assert goal.position_threshold == 0.05
+    assert goal.orientation_threshold == 0.1
 
 
 @pytest.mark.parametrize(
@@ -107,7 +116,10 @@ def test_a_drive_goal_cannot_move_a_robot_without_a_mobile_base(
 
     with pytest.raises(RobotWithoutMobileBaseError) as raised:
         goal_type.moving_base_of(
-            robot=robot, goal_pose=_target(self_collision_bot_world), threshold=0.05
+            robot=robot,
+            goal_pose=_target(self_collision_bot_world),
+            position_threshold=0.05,
+            orientation_threshold=0.05,
         )
 
     assert raised.value.robot is robot
@@ -121,7 +133,12 @@ def test_setting_the_odometry_writes_the_connection_above_the_robot(
     )[0]
     target = _target(pr2_world_copy)
 
-    goal = SetOdometry.moving_base_of(robot=robot, goal_pose=target, threshold=0.05)
+    goal = SetOdometry.moving_base_of(
+        robot=robot,
+        goal_pose=target,
+        position_threshold=0.05,
+        orientation_threshold=0.05,
+    )
 
     assert goal.odom_connection is robot.root.parent_connection
     np.testing.assert_allclose(goal.base_pose.to_np(), target.to_np())
@@ -163,7 +180,10 @@ def test_a_holonomic_base_goal_constrains_only_x_y_and_yaw(
         semantic_annotation_type=MinimalRobot
     )[0]
     goal = HolonomicBaseGoal.moving_base_of(
-        robot=robot, goal_pose=_target(cylinder_bot_world), threshold=0.01
+        robot=robot,
+        goal_pose=_target(cylinder_bot_world),
+        position_threshold=0.01,
+        orientation_threshold=0.01,
     )
 
     _compiled(cylinder_bot_world, goal)
@@ -183,32 +203,48 @@ def test_a_differential_drive_goal_constrains_only_x_y_and_yaw(
 
     _compiled(cylinder_bot_diff_world, goal)
 
-    assert _equality_constraint_counts(goal) == [2, 2, 1, 1, 1]
+    assert _equality_constraint_counts(goal) == [2, 1, 1, 1]
 
 
-def test_a_holonomic_base_goal_reaches_the_pose_on_the_floor_below_its_target(
-    cylinder_bot_world: World,
+@pytest.mark.parametrize(
+    "goal_type, world_fixture",
+    [
+        (HolonomicBaseGoal, "cylinder_bot_world"),
+        (DifferentialDriveBaseGoal, "cylinder_bot_diff_world"),
+    ],
+)
+@pytest.mark.parametrize("height", [0.3, -4.0])
+def test_a_base_goal_reaches_the_pose_on_the_floor_below_or_above_its_target(
+    request: pytest.FixtureRequest,
+    goal_type: type[DrivenBaseGoal],
+    world_fixture: str,
+    height: float,
 ) -> None:
     """
-    A target above the floor or tilted is reached once the base stands below it facing
-    its way, which the base can do without lifting or tilting.
+    A target above or below the floor or tilted, such as one on another level of the
+    building, is reached once the base stands below or above it facing its way, which
+    the base can do without lifting or tilting.
     """
-    robot = cylinder_bot_world.get_semantic_annotations_by_type(
+    world: World = request.getfixturevalue(world_fixture)
+    robot = world.get_semantic_annotations_by_type(
         semantic_annotation_type=MinimalRobot
     )[0]
     target = Pose3Dimensional.from_xyz_rpy(
         x=1,
         y=-0.5,
-        z=0.3,
+        z=height,
         roll=0.2,
         pitch=-0.1,
         yaw=2.0,
-        reference_frame=cylinder_bot_world.root,
+        reference_frame=world.root,
     )
-    goal = HolonomicBaseGoal.moving_base_of(
-        robot=robot, goal_pose=target, threshold=0.01
+    goal = goal_type.moving_base_of(
+        robot=robot,
+        goal_pose=target,
+        position_threshold=0.01,
+        orientation_threshold=0.01,
     )
-    executor = _compiled(cylinder_bot_world, goal)
+    executor = _compiled(world, goal)
 
     executor.tick_until_end()
 
@@ -333,11 +369,11 @@ def test_a_base_driven_a_little_past_the_position_it_heads_for_keeps_its_heading
     cylinder_bot_diff_world: World,
 ) -> None:
     """
-    A base within the position threshold of the position it heads for, as after driving
-    a little past it, keeps facing the way it does instead of turning round.
+    A base within the orientation threshold of the position it heads for, as after
+    driving a little past it, keeps facing the way it does instead of turning round.
     """
     base_pose = _base_pose_after_heading_for(
-        cylinder_bot_diff_world, x=-BaseHeading.position_threshold / 2, y=0
+        cylinder_bot_diff_world, x=-BaseHeading.orientation_threshold / 2, y=0
     )
 
     assert float(base_pose.yaw) == pytest.approx(0, abs=BaseHeading.threshold)
@@ -382,7 +418,10 @@ def test_a_differential_drive_turning_a_held_cup_upright_keeps_approaching_its_g
         )
     )
     drive = DifferentialDriveBaseGoal.moving_base_of(
-        robot=robot, goal_pose=target, threshold=DifferentialDriveBaseGoal.threshold
+        robot=robot,
+        goal_pose=target,
+        position_threshold=DifferentialDriveBaseGoal.position_threshold,
+        orientation_threshold=DifferentialDriveBaseGoal.orientation_threshold,
     )
     carry = Parallel(
         nodes=[
@@ -408,7 +447,7 @@ def test_a_differential_drive_turning_a_held_cup_upright_keeps_approaching_its_g
 
     assert (
         float((target.position - robot.root.global_pose.position).norm())
-        <= drive.threshold
+        <= drive.position_threshold
     )
 
 
@@ -448,7 +487,10 @@ def test_a_straight_line_base_goal_reaches_its_target(
     )[0]
     target = _target(cylinder_bot_world)
     goal = StraightLineBaseGoal.moving_base_of(
-        robot=robot, goal_pose=target, threshold=0.01
+        robot=robot,
+        goal_pose=target,
+        position_threshold=0.01,
+        orientation_threshold=0.01,
     )
     executor = _compiled(cylinder_bot_world, goal)
 
@@ -474,7 +516,10 @@ def test_a_straight_line_base_goal_faces_the_way_the_base_moves(
     )[0]
     target = _target(cylinder_bot_world)
     goal = StraightLineBaseGoal.moving_base_of(
-        robot=robot, goal_pose=target, threshold=0.01
+        robot=robot,
+        goal_pose=target,
+        position_threshold=0.01,
+        orientation_threshold=0.01,
     )
     executor = _compiled(cylinder_bot_world, goal)
     start = robot.root.global_pose
@@ -505,7 +550,10 @@ def test_a_straight_line_base_goal_stays_on_the_line_to_its_target(
     )[0]
     target = _target(cylinder_bot_world)
     goal = StraightLineBaseGoal.moving_base_of(
-        robot=robot, goal_pose=target, threshold=0.01
+        robot=robot,
+        goal_pose=target,
+        position_threshold=0.01,
+        orientation_threshold=0.01,
     )
     executor = _compiled(cylinder_bot_world, goal)
     start = robot.root.global_pose
@@ -535,7 +583,10 @@ def test_a_straight_line_base_goal_returns_to_the_line_after_being_pushed_off_it
         x=2, y=0, z=0, reference_frame=cylinder_bot_world.root
     )
     goal = StraightLineBaseGoal.moving_base_of(
-        robot=robot, goal_pose=target, threshold=0.01
+        robot=robot,
+        goal_pose=target,
+        position_threshold=0.01,
+        orientation_threshold=0.01,
     )
     executor = _compiled(cylinder_bot_world, goal)
     for _ in range(1_000):

@@ -38,9 +38,11 @@ def test_the_hsr_drives_to_where_its_arm_reaches_the_dining_table():
 
     [robot] = world.get_semantic_annotations_by_type(semantic_annotation_type=HSRB)
     [arm] = robot.all_arms
-    [dining_table] = world.get_semantic_annotations_by_type(semantic_annotation_type=DiningTable)
+    [dining_table] = world.get_semantic_annotations_by_type(
+        semantic_annotation_type=DiningTable
+    )
     base_position = robot.root.global_pose.position.to_np()[:2]
     table_position = dining_table.root.global_pose.position.to_np()[:2]
     assert np.linalg.norm(base_position - table_position) <= (
-        arm.approximate_length() + DifferentialDriveBaseGoal.threshold
+        arm.approximate_length() + DifferentialDriveBaseGoal.position_threshold
     )

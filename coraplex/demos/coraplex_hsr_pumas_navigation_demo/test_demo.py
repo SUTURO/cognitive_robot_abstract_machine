@@ -28,14 +28,20 @@ def main() -> None:
             executor_type=demo.KinematicallySimulatedPlanExecutor
         )
         world = demonstration.run()
-        [island] = world.get_semantic_annotations_by_type(semantic_annotation_type=KitchenIsland)
-        outline = island.bounding_box_collection_in_frame(reference_frame=world.root).bounding_box()
-        base_pose = world.get_semantic_annotations_by_type(semantic_annotation_type=HSRB)[0].root.global_pose
+        [island] = world.get_semantic_annotations_by_type(
+            semantic_annotation_type=KitchenIsland
+        )
+        outline = island.bounding_box_collection_in_frame(
+            reference_frame=world.root
+        ).bounding_box()
+        base_pose = world.get_semantic_annotations_by_type(
+            semantic_annotation_type=HSRB
+        )[0].root.global_pose
         distance = np.hypot(
             float(base_pose.x) - (outline.min_x - demonstration.island_clearance),
             float(base_pose.y) - (outline.max_y + demonstration.island_clearance),
         )
-        if distance > DrivesBase.threshold:
+        if distance > DrivesBase.position_threshold:
             raise AssertionError(
                 f"The base ended {distance:.3f} m away from the goal north of the island"
             )

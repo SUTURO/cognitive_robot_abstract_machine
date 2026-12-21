@@ -73,5 +73,5 @@ def test_the_hsr_drives_from_the_kitchen_through_the_office_into_the_bedroom(
             float(base_pose.x) - demonstration.second_goal_x,
             float(base_pose.y) - demonstration.second_goal_y,
         )
-        <= DifferentialDriveBaseGoal.threshold
+        <= DifferentialDriveBaseGoal.position_threshold
     )
