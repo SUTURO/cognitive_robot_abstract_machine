@@ -122,6 +122,9 @@ Every executor offers each node of a plan to its
   underspecified action writes the odometry for a differentially driven robot too
   ({class}`~coraplex.robot_plans.plan_transformations.WriteTheOdometryInsteadOfDriving`), see
   {attr}`~coraplex.plans.underspecified.ActionTrial.plan_adaptations`.
+- {class}`~coraplex.plans.executors.DrivingKinematicallySimulatedPlanExecutor` adapts a plan like
+  {class}`~coraplex.plans.executors.KinematicallySimulatedPlanExecutor`, but drives the base to its goal instead of
+  writing the odometry.
 - {class}`~coraplex.plans.executors.PhysicallySimulatedPlanExecutor` closes a grasp to the object's width
   ({class}`~coraplex.robot_plans.plan_transformations.CloseFingersToObjectWidth`) and lets contact carry a picked
   object ({class}`~coraplex.robot_plans.plan_transformations.LetContactCarryTheBodies`).
