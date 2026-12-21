@@ -23,6 +23,7 @@ from cramph.context import StatechartContext
 from cramph.executor import StatechartExecutor
 from cramph.node import StatechartNode
 from giskardpy.motion_control import MotionControl
+from giskardpy.motion_statechart.context import ExternalDriveControl
 from giskardpy.motion_statechart import ros2_nodes
 from giskardpy.motion_statechart.ros2_nodes.force_torque_monitor import (
     ForceImpactMonitor,
@@ -53,13 +54,16 @@ from giskardpy.motion_statechart.ros2_nodes.topics import (
     TopicSubscriberNode,
     WaitForMessage,
 )
+from giskardpy.motion_statechart.ros2_nodes.pumas_navigation import PumasNavigation
 from giskardpy.motion_statechart.ros_context import RosNodeAccess
-from krrood_spatial_math.spatial_types import Pose3Dimensional
+from krrood_spatial_math.spatial_types import Point3Dimensional, Pose3Dimensional
+from semantic_digital_twin.world_description.connections import OmniDrive
 
 from ..motion_control_context import create_context_with_motion_control
 from ...statechart_json_round_trip import (
     NodeRoundTripCase,
     NodeRoundTripTests,
+    WorldFixture,
     concrete_node_types,
 )
 
@@ -176,6 +180,18 @@ def _cases() -> list[NodeRoundTripCase]:
                 )
             ],
         ),
+        NodeRoundTripCase(
+            node_type=PumasNavigation,
+            build_nodes=lambda world: [
+                PumasNavigation(
+                    goal_position=Point3Dimensional(
+                        x=1.0, y=0.5, reference_frame=world.root
+                    ),
+                    drive=world.get_connections_by_type(connection_type=OmniDrive)[0],
+                )
+            ],
+            world_fixture=WorldFixture.PR2_WORLD,
+        ),
     ]
 
 
@@ -264,6 +280,7 @@ def sending_context(
         request.getfixturevalue(case.world_fixture)
     )
     RosNodeAccess(ros_node=rclpy_node).extend_context(context=context)
+    context.add_extension(extension=ExternalDriveControl())
     return context
 
 
@@ -272,7 +289,10 @@ def receiving_executor(
     case: NodeRoundTripCase, request: pytest.FixtureRequest, rclpy_node: Node
 ) -> StatechartExecutor:
     return StatechartExecutor(
-        context=StatechartContext(world=request.getfixturevalue(case.world_fixture)),
+        context=StatechartContext.with_extensions(
+            world=request.getfixturevalue(case.world_fixture),
+            extensions=[ExternalDriveControl()],
+        ),
         extensions=[RosNodeAccess(ros_node=rclpy_node), MotionControl()],
     )
 

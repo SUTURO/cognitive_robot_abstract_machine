@@ -11,7 +11,7 @@ import mujoco
 
 from coraplex.demonstrations import RobotDemonstration
 from coraplex.plans.context_extensions import RobotAccess
-from coraplex.pumas_navigation import PumasNavigation
+from giskardpy.motion_statechart.ros2_nodes.pumas_navigation import PumasNavigation
 from coraplex.robot_plans.actions.core.navigation import (
     PathPlanningNavigateAction,
 )
@@ -83,7 +83,9 @@ class SofaDemonstration(RobotDemonstration, ABC):
     """
 
     robot_start: HomogeneousTransformationMatrix3Dimensional = field(
-        default_factory=lambda: HomogeneousTransformationMatrix3Dimensional.from_xyz_rpy(x=0.4)
+        default_factory=lambda: (
+            HomogeneousTransformationMatrix3Dimensional.from_xyz_rpy(x=0.4)
+        )
     )
     """
     Where the robot starts in a simulated run: just inside the door in the south wall of
@@ -111,14 +113,18 @@ class SofaDemonstration(RobotDemonstration, ABC):
         floors, which its base is always closer to than collision avoidance allows.
         """
         world = super().acquire_world()
-        [robot] = world.get_semantic_annotations_by_type(semantic_annotation_type=self.used_robot)
+        [robot] = world.get_semantic_annotations_by_type(
+            semantic_annotation_type=self.used_robot
+        )
         with world.modify_world():
             world.collision_manager.add_ignore_collision_rule(
                 rule=AllowCollisionBetweenGroups(
                     body_group_a=robot.bodies_with_collision,
                     body_group_b=[
                         floor.root
-                        for floor in world.get_semantic_annotations_by_type(semantic_annotation_type=Floor)
+                        for floor in world.get_semantic_annotations_by_type(
+                            semantic_annotation_type=Floor
+                        )
                     ],
                 )
             )
@@ -135,7 +141,9 @@ class SofaDemonstration(RobotDemonstration, ABC):
     def build_context_extensions(self, *, world: World) -> list[ContextExtension]:
         return [
             RobotAccess(
-                robot=world.get_semantic_annotations_by_type(semantic_annotation_type=self.used_robot)[0]
+                robot=world.get_semantic_annotations_by_type(
+                    semantic_annotation_type=self.used_robot
+                )[0]
             ),
         ]
 
@@ -147,7 +155,9 @@ class SofaDemonstration(RobotDemonstration, ABC):
         """
         [sofa] = world.get_semantic_annotations_by_type(semantic_annotation_type=Sofa)
         sofa_front = (
-            sofa.root.collision.bounding_box_collection_in_frame(reference_frame=sofa.root)
+            sofa.root.collision.bounding_box_collection_in_frame(
+                reference_frame=sofa.root
+            )
             .bounding_box()
             .min_x
         )
@@ -170,7 +180,9 @@ class SofaDemonstration(RobotDemonstration, ABC):
         :return: The drive to :meth:`scanning_pose` around the furniture.
         """
         return PathPlanningNavigateAction(
-            planar_goal_pose=Pose2Dimensional.from_pose(pose=self.scanning_pose(world=world)),
+            planar_goal_pose=Pose2Dimensional.from_pose(
+                pose=self.scanning_pose(world=world)
+            ),
             obstacle_clearance=self.clearance,
         )
 
@@ -262,7 +274,9 @@ class SofaScanningDemonstration(SofaDemonstration, ABC):
         )
         PumasNavigation(
             node=self.ros_node,
-            robot=world.get_semantic_annotations_by_type(semantic_annotation_type=self.used_robot)[0],
+            robot=world.get_semantic_annotations_by_type(
+                semantic_annotation_type=self.used_robot
+            )[0],
         ).drive_to(goal=self.scanning_pose(world=world))
         self.execute_statechart(
             world=world,

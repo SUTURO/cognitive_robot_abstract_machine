@@ -16,12 +16,17 @@ import pytest
 from geometry_msgs.msg import PoseStamped
 from std_msgs.msg import Empty
 
-from coraplex.exceptions import NavigationGoalNotHeard, NavigationTimedOut
 from coraplex.pumas_navigation import (
     NavigateWithPumas,
     PumasNavigateAction,
-    PumasNavigation,
     PumasPlanExecutor,
+)
+from giskardpy.motion_statechart.ros2_nodes.exceptions import (
+    NavigationGoalNotHeard,
+    NavigationTimedOut,
+)
+from giskardpy.motion_statechart.ros2_nodes.pumas_navigation import (
+    PumasNavigation,
     PumasTopic,
 )
 from coraplex.robot_plans.actions.base import SequentialAction
@@ -569,8 +574,12 @@ def test_the_navigations_an_action_creates_are_driven_by_pumas(hsr_apartment_con
     action creates when it expands.
     """
     world, robot, extensions = hsr_apartment_context
-    first_pose = Pose2Dimensional.from_xy_yaw(x=1.0, y=0.5, yaw=0.3, reference_frame=world.root)
-    second_pose = Pose2Dimensional.from_xy_yaw(x=1.5, y=0.0, yaw=0.0, reference_frame=world.root)
+    first_pose = Pose2Dimensional.from_xy_yaw(
+        x=1.0, y=0.5, yaw=0.3, reference_frame=world.root
+    )
+    second_pose = Pose2Dimensional.from_xy_yaw(
+        x=1.5, y=0.0, yaw=0.0, reference_frame=world.root
+    )
     action = NavigatesToTwoPoses(first_pose=first_pose, second_pose=second_pose)
     executor = PumasPlanExecutor(
         context=StatechartContext.with_extensions(world=world, extensions=extensions)
