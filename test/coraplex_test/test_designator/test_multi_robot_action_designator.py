@@ -1043,7 +1043,8 @@ def test_gcs_navigation_plans_from_the_given_start(multiple_robot_apartment_cont
     start = Pose2Dimensional.from_xy_yaw(x=5, y=1, reference_frame=world.root)
 
     action = PathPlanningNavigateAction(
-        start=start, planar_goal_pose=Pose2Dimensional.from_pose(pose=robot.root.global_pose)
+        start=start,
+        planar_goal_pose=Pose2Dimensional.from_pose(pose=robot.root.global_pose),
     )
     attach_to_statechart(action, extensions)
 
@@ -1712,7 +1713,9 @@ def target_above_the_middle(*, surface: HasSupportingSurface) -> Pose3Dimensiona
     )
 
 
-def standing_pose_around(*, target: Pose3Dimensional, distance: float, angle: float) -> Pose2Dimensional:
+def standing_pose_around(
+    *, target: Pose3Dimensional, distance: float, angle: float
+) -> Pose2Dimensional:
     """
     :return: A pose `distance` from `target` along the floor, in the direction `angle`
         from the x-axis of the world, facing `target`.
@@ -1725,7 +1728,9 @@ def standing_pose_around(*, target: Pose3Dimensional, distance: float, angle: fl
     )
 
 
-def spawn_box(*, world: World, name: str, scale: Scale, center: Point3Dimensional) -> Body:
+def spawn_box(
+    *, world: World, name: str, scale: Scale, center: Point3Dimensional
+) -> Body:
     """
     :return: A new box of the scale, fixed with its middle at `center`.
     """
@@ -1758,11 +1763,13 @@ def place_on(
             connection_specification=Connection6DoFSpecification(),
         ),
     ).spawn(world=world)
-    placed.root.parent_connection.origin = HomogeneousTransformationMatrix3Dimensional.from_xyz_rpy(
-        x=float(top.center.x),
-        y=float(top.center.y),
-        z=top.max_z + height / 2,
-        reference_frame=world.root,
+    placed.root.parent_connection.origin = (
+        HomogeneousTransformationMatrix3Dimensional.from_xyz_rpy(
+            x=float(top.center.x),
+            y=float(top.center.y),
+            z=top.max_z + height / 2,
+            reference_frame=world.root,
+        )
     )
     return placed
 
@@ -1884,7 +1891,9 @@ def view_of_the_coffee_table(hsr_in_the_living_room: HSRB) -> ViewOfTheCoffeeTab
         target=target,
         west=standing_pose_around(target=target, distance=1.0, angle=np.pi),
         region=VolumetricBoundingBox(
-            origin=HomogeneousTransformationMatrix3Dimensional(reference_frame=world.root),
+            origin=HomogeneousTransformationMatrix3Dimensional(
+                reference_frame=world.root
+            ),
             min_x=box.min_x,
             min_y=box.min_y,
             min_z=box.min_z,
@@ -1989,7 +1998,9 @@ def test_a_clear_view_location_looks_from_the_joint_state_it_is_given(
                 location=GivenPoses(poses=[view.west]),
                 context=context_of(robot_extensions(view.robot)),
                 camera=view.robot.get_default_camera(),
-                joint_state=view.robot.get_torso().get_joint_state_by_type(state_type=torso_state),
+                joint_state=view.robot.get_torso().get_joint_state_by_type(
+                    state_type=torso_state
+                ),
                 targets=[a_meter_up],
                 viewed_region=view.region,
             )
@@ -2000,7 +2011,9 @@ def test_a_clear_view_location_looks_from_the_joint_state_it_is_given(
     assert offered == {TorsoState.LOW: [], TorsoState.HIGH: [view.west]}
 
 
-def search_looking_from(*, standing_pose: Pose2Dimensional, target: Pose3Dimensional) -> SearchAction:
+def search_looking_from(
+    *, standing_pose: Pose2Dimensional, target: Pose3Dimensional
+) -> SearchAction:
     """
     :return: A search for milk, driving straight to `standing_pose` and looking at
         `target`.
@@ -2245,7 +2258,9 @@ def test_a_room_search_looks_through_the_camera_it_is_given(
     """
     robot = hsr_in_the_living_room
     world = robot._world
-    [xtion] = world.get_semantic_annotations_by_type(semantic_annotation_type=HSRBHeadRGBDCamera)
+    [xtion] = world.get_semantic_annotations_by_type(
+        semantic_annotation_type=HSRBHeadRGBDCamera
+    )
     search = SearchRoomAction(
         object_type=Milk,
         room=world.get_semantic_annotation_by_name(name="living_room"),
@@ -2300,7 +2315,9 @@ def test_a_surface_search_uses_its_camera_for_detection(
     """
     robot = hsr_in_the_living_room
     world = robot._world
-    [camera] = world.get_semantic_annotations_by_type(semantic_annotation_type=HSRBHeadRGBDCamera)
+    [camera] = world.get_semantic_annotations_by_type(
+        semantic_annotation_type=HSRBHeadRGBDCamera
+    )
     search = SearchSurfaceAction(
         object_type=Milk,
         surface=world.get_semantic_annotation_by_name(name="coffee_table"),
@@ -2359,11 +2376,13 @@ def test_a_surface_search_finds_an_object_on_the_sofa_seat(
     height_above_surface = (
         float(milk.root.global_pose.z) - surface_box(surface=sofa).max_z
     )
-    milk.root.parent_connection.origin = HomogeneousTransformationMatrix3Dimensional.from_xyz_rpy(
-        x=float(seat.center.x),
-        y=float(seat.center.y),
-        z=seat.max_z + height_above_surface,
-        reference_frame=world.root,
+    milk.root.parent_connection.origin = (
+        HomogeneousTransformationMatrix3Dimensional.from_xyz_rpy(
+            x=float(seat.center.x),
+            y=float(seat.center.y),
+            z=seat.max_z + height_above_surface,
+            reference_frame=world.root,
+        )
     )
     search = SearchSurfaceAction(
         object_type=Milk,
@@ -2385,7 +2404,9 @@ def test_looking_through_the_xtion_the_hsr_searches_every_top_with_its_torso_dow
     """
     robot = hsr_in_the_living_room
     world = robot._world
-    [xtion] = world.get_semantic_annotations_by_type(semantic_annotation_type=HSRBHeadRGBDCamera)
+    [xtion] = world.get_semantic_annotations_by_type(
+        semantic_annotation_type=HSRBHeadRGBDCamera
+    )
     torso_states = {}
     for room_name in ("kitchen", "living_room"):
         search = SearchRoomAction(
@@ -2523,7 +2544,9 @@ def test_a_pick_up_only_gets_ready_to_drive_before_it_drives(
         ]
     )
 
-    executor.prepare(statechart=statechart_of(executor, Sequence(nodes=[move_and_pick_up])))
+    executor.prepare(
+        statechart=statechart_of(executor, Sequence(nodes=[move_and_pick_up]))
+    )
 
     assert [type(step) for step in move_and_pick_up.nodes] == [
         GetReadyToDriveAction,
@@ -2563,7 +2586,9 @@ def lifted_pick_up_from(*, robot: HSRB, surface_name: str) -> MoveAndPickUpActio
             ),
         ]
     )
-    executor.prepare(statechart=statechart_of(executor, Sequence(nodes=[move_and_pick_up])))
+    executor.prepare(
+        statechart=statechart_of(executor, Sequence(nodes=[move_and_pick_up]))
+    )
     return move_and_pick_up
 
 
@@ -2637,7 +2662,9 @@ def test_a_pick_up_raises_the_torso_only_as_far_as_the_hand_needs(
             )
     graspable = move_and_pick_up.pick_up.grasp_candidate.graspable
     object_bottom = (
-        graspable.root.collision.bounding_box_collection_in_frame(reference_frame=world.root)
+        graspable.root.collision.bounding_box_collection_in_frame(
+            reference_frame=world.root
+        )
         .bounding_box()
         .min_z
     )
@@ -2935,6 +2962,22 @@ def test_move_torso_runs_the_joint_goal_of_the_requested_state(
     assert joint_goal.goal_state == robot.get_torso().get_joint_state_by_type(
         state_type=TorsoState.HIGH
     )
+
+
+def test_move_torso_reaches_its_state_within_its_threshold(
+    multiple_robot_apartment_context,
+):
+    """
+    The torso counts as having reached its state within the threshold the action was
+    given.
+    """
+    _, robot, extensions = multiple_robot_apartment_context
+    action = MoveTorsoAction(torso_state=TorsoState.HIGH, threshold=0.001)
+
+    expand(action, extensions)
+
+    [joint_goal] = nodes_of_type(action, JointPositionList)
+    assert joint_goal.threshold == action.threshold
 
 
 def test_set_gripper_drives_the_gripper_it_names(multiple_robot_apartment_context):

@@ -12,6 +12,7 @@ from semantic_digital_twin.world_description.connections import ScrewAxisConnect
 from dataclasses import dataclass, replace
 
 import pytest
+import rclpy
 from typing_extensions import Callable
 
 from coraplex import perception
@@ -80,6 +81,11 @@ from coraplex.robot_plans.actions.core.robot_body import (
     MoveFingersToWidthAction,
 )
 from coraplex.plans.executors import PlanExecutor
+from coraplex.robot_plans.actions.core.speech import (
+    LogSentence,
+    SaySentence,
+    TalkAction,
+)
 from cramph.context import ContextExtension, StatechartContext
 from cramph.executor import StatechartExecutor
 from cramph.node import StatechartNode
@@ -122,6 +128,7 @@ from semantic_digital_twin.world_description.world_entity import Body, Region
 
 from ..test_designator.test_multi_robot_action_designator import _handle_annotation
 from ..test_tool_based_actions import _add_box_body, _attach_box_to_gripper
+from ..test_actions.test_talk_action import SpeechEngineCountingLetters
 from ..conftest import physically_simulated_executor
 from ...plan_running import robot_extensions, simulated_executor
 from ...statechart_json_round_trip import (
@@ -130,6 +137,24 @@ from ...statechart_json_round_trip import (
     WorldFixture,
     concrete_node_types,
 )
+
+# %% talking without the robot's speech engine
+
+
+def simulated_executor_with_ros_node(
+    extensions: list[ContextExtension],
+) -> PlanExecutor:
+    """
+    :param extensions: The context extensions of the plan.
+    :return: A simulated executor whose nodes reach ROS through a node of their own, as
+        a node sending sentences to a speech engine needs.
+    """
+    if not rclpy.ok():
+        rclpy.init()
+    return simulated_executor(
+        extensions, ros_node=rclpy.create_node("round_trip_sentences")
+    )
+
 
 # %% the executor a case is performed by
 
@@ -214,7 +239,9 @@ def _seat_region(world: World) -> Region:
     return RegionSpecification.box(
         name="seat_region",
         scale=Scale(x=0.6, y=0.6, z=0.9),
-        parent_T_self=HomogeneousTransformationMatrix3Dimensional.from_xyz_rpy(x=1.5, y=2.0, z=0.9),
+        parent_T_self=HomogeneousTransformationMatrix3Dimensional.from_xyz_rpy(
+            x=1.5, y=2.0, z=0.9
+        ),
     ).spawn(world=world)
 
 
@@ -476,7 +503,9 @@ def _navigation_and_perception_cases() -> list[ActionRoundTripCase]:
             build_nodes=lambda world: [
                 DetectSeatsAction(
                     look_targets=[
-                        Pose3Dimensional.from_xyz_rpy(reference_frame=_seat_region(world))
+                        Pose3Dimensional.from_xyz_rpy(
+                            reference_frame=_seat_region(world)
+                        )
                     ]
                 )
             ],
@@ -488,6 +517,25 @@ def _navigation_and_perception_cases() -> list[ActionRoundTripCase]:
                     robot=_robot(world), answered_by=PerceptionSource.WORLD_MODEL
                 )
             ],
+        ),
+        ActionRoundTripCase(
+            node_type=TalkAction,
+            build_nodes=lambda world: [TalkAction(sentence="Hello.")],
+        ),
+        ActionRoundTripCase(
+            node_type=LogSentence,
+            build_nodes=lambda world: [LogSentence(sentence="Hello.")],
+        ),
+        ActionRoundTripCase(
+            node_type=SaySentence,
+            build_nodes=lambda world: [
+                SaySentence(
+                    sentence="Hello.",
+                    speech_engine=SpeechEngineCountingLetters,
+                    server_timeout=0.1,
+                )
+            ],
+            executor_for=simulated_executor_with_ros_node,
         ),
         ActionRoundTripCase(
             node_type=perception.RoboKudoQueryTask,

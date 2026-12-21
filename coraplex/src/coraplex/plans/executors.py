@@ -41,6 +41,7 @@ from coraplex.robot_plans.plan_transformations import (
     CloseFingersToObjectWidth,
     DetectWithRoboKudo,
     LetContactCarryTheBodies,
+    TalkThroughTheSpeechEngine,
     WatchThatTheGraspHoldsItsObject,
     WriteTheOdometryInsteadOfCommandingAPose,
 )
@@ -585,6 +586,28 @@ class KinematicallySimulatedPlanExecutor(SimulatedPlanExecutor):
 
 
 @dataclass(kw_only=True)
+class DrivingKinematicallySimulatedPlanExecutor(KinematicallySimulatedPlanExecutor):
+    """
+    Performs plans kinematically with a base that drives to every pose it navigates to:
+    :attr:`plan_adaptations` is stripped of
+    :class:`~coraplex.robot_plans.plan_transformations.WriteTheOdometryInsteadOfCommandingAPose`.
+    """
+
+    def __post_init__(self) -> None:
+        """
+        Remove every
+        :class:`~coraplex.robot_plans.plan_transformations.WriteTheOdometryInsteadOfCommandingAPose`
+        from :attr:`plan_adaptations` before the executor is set up.
+        """
+        self.plan_adaptations = [
+            plan_adaptation
+            for plan_adaptation in self.plan_adaptations
+            if not isinstance(plan_adaptation, WriteTheOdometryInsteadOfCommandingAPose)
+        ]
+        super().__post_init__()
+
+
+@dataclass(kw_only=True)
 class PhysicallySimulatedPlanExecutor(SimulatedPlanExecutor):
     """
     Ticks the plan's statechart against a physically simulated world, whose servos take
@@ -674,14 +697,15 @@ class RealRobotPlanExecutor(PlanExecutor):
             CloseFingersToObjectWidth(),
             DetectWithRoboKudo(),
             WatchThatTheGraspHoldsItsObject(),
+            TalkThroughTheSpeechEngine(),
         ],
         kw_only=True,
     )
     """
     The plan transformations adapting every plan to the real robot's drivers: grippers
     driven through their action servers, fingers closed to the width of the object they
-    grasp, objects perceived by RoboKudo, and grasps watched for whether they hold their
-    object.
+    grasp, objects perceived by RoboKudo, grasps watched for whether they hold their
+    object, and sentences said by the robot's speech engine.
     """
 
     def compile(self, *, statechart: Statechart) -> None:
