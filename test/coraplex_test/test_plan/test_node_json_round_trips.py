@@ -128,7 +128,7 @@ from semantic_digital_twin.world_description.world_entity import Body, Region
 
 from ..test_designator.test_multi_robot_action_designator import _handle_annotation
 from ..test_tool_based_actions import _add_box_body, _attach_box_to_gripper
-from ..test_actions.test_talk_action import SpeechEngineCountingLetters
+from ..test_actions.test_talk_action import SpeechEngineSendingText
 from ..conftest import physically_simulated_executor
 from ...plan_running import robot_extensions, simulated_executor
 from ...statechart_json_round_trip import (
@@ -531,7 +531,7 @@ def _navigation_and_perception_cases() -> list[ActionRoundTripCase]:
             build_nodes=lambda world: [
                 SaySentence(
                     sentence="Hello.",
-                    speech_engine=SpeechEngineCountingLetters,
+                    speech_engine=SpeechEngineSendingText,
                     server_timeout=0.1,
                 )
             ],
