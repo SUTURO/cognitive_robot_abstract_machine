@@ -70,7 +70,10 @@ from coraplex.robot_plans.actions.core.pick_up import (
     PickUpAction,
     ReachAction,
 )
-from coraplex.robot_plans.actions.core.placing import PlaceAction
+from coraplex.robot_plans.actions.core.placing import (
+    ForwardReachingPlaceAction,
+    PlaceAction,
+)
 from coraplex.robot_plans.actions.core.robot_body import (
     FollowToolCenterPointPathAction,
     MoveManipulatorAction,
@@ -532,6 +535,15 @@ def _manipulation_cases() -> list[ActionRoundTripCase]:
             ],
         ),
         ActionRoundTripCase(PickUpAction, lambda world: [_pick_up(world)]),
+        ActionRoundTripCase(
+            ForwardReachingPlaceAction,
+            lambda world: [
+                _pick_up(world),
+                ForwardReachingPlaceAction(
+                    arm=_arm(world), graspable=_milk(world), goal_pose=_pose(world)
+                ),
+            ],
+        ),
         ActionRoundTripCase(
             PlaceAction, lambda world: [_pick_up(world), _place(world)]
         ),

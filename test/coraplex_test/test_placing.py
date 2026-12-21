@@ -4,21 +4,40 @@ Tests of putting down what an arm holds.
 
 from __future__ import annotations
 
+from copy import deepcopy
+
 import numpy as np
 import pytest
 
 from krrood.entity_query_language.factories import a
 from coraplex.robot_plans.actions.core.pick_up import PickUpAction
-from coraplex.robot_plans.actions.core.placing import PlaceAction
+from coraplex.robot_plans.actions.core.placing import (
+    ForwardReachingPlaceAction,
+    PlaceAction,
+)
 from cramph.composites import Sequence
 from giskardpy.motion_statechart.tasks.cartesian_tasks import CartesianPose
 from semantic_digital_twin.grasping.grasp_candidates import GraspCandidate
+from semantic_digital_twin.datastructures.prefixed_name import PrefixedName
+from semantic_digital_twin.robots.exceptions import MissingMobileBaseError
+from semantic_digital_twin.robots.pr2 import PR2
 from semantic_digital_twin.robots.robot_parts import Arm
+from semantic_digital_twin.robots.tracy import Tracy
 from krrood_spatial_math.spatial_types import HomogeneousTransformationMatrix
 from semantic_digital_twin.semantic_annotations.semantic_annotations import Milk
 from krrood_spatial_math.spatial_types import Pose, Vector3
+from semantic_digital_twin.world_description.connections import FixedConnection
+from semantic_digital_twin.world_description.geometry import Box, Scale
+from semantic_digital_twin.world_description.shape_collection import ShapeCollection
+from semantic_digital_twin.world_description.world_entity import Body
 
-from ..plan_running import expand, run_plan, simulated_executor, statechart_of
+from ..plan_running import (
+    expand,
+    robot_extensions,
+    run_plan,
+    simulated_executor,
+    statechart_of,
+)
 
 # %% fixtures
 
@@ -74,6 +93,24 @@ def _start(place: PlaceAction, extensions) -> PlaceAction:
     return place
 
 
+def _root_T_placed_object(place: PlaceAction) -> np.ndarray:
+    """
+    :param place: A started place.
+    :return: Where the object is once the gripper is at the goal it releases it at.
+    """
+    tool_goal = _tool_goals_of(place)[1].goal_pose
+    root_T_tool = (
+        place.world.compute_forward_kinematics_np(
+            place.world.root, tool_goal.reference_frame
+        )
+        @ tool_goal.evaluate()
+    )
+    tool_T_object = place.world.transform(
+        place.graspable.root.global_transform, place.arm.end_effector.tool_frame
+    )
+    return root_T_tool @ tool_T_object.to_np()
+
+
 # %% releasing what is actually held
 
 
@@ -93,14 +130,129 @@ def test_a_place_puts_the_held_object_on_the_target_however_it_is_held(
         extensions,
     )
 
-    end_effector = robot.left_arm.end_effector
-    tool_T_milk = world.transform(milk.root.global_transform, end_effector.tool_frame)
-    descent = _tool_goals_of(place)[1]
-    placed_milk = descent.goal_pose.evaluate() @ tool_T_milk.to_np()
-
     np.testing.assert_allclose(
-        placed_milk, target.homogeneous_matrix.to_np(), atol=1e-9
+        _root_T_placed_object(place), target.homogeneous_matrix.to_np(), atol=1e-9
     )
+
+
+def _hold_upright(robot: PR2, milk: Milk) -> None:
+    """
+    Turn `milk` in the left gripper of `robot` so that it stands upright in the world,
+    turned by :data:`HELD_YAW`.
+    """
+    world = robot._world
+    tool_frame = robot.left_arm.end_effector.tool_frame
+    world_T_milk = HomogeneousTransformationMatrix.from_xyz_rpy(
+        *tool_frame.global_pose.position.to_np()[:3],
+        yaw=HELD_YAW,
+        reference_frame=world.root,
+    )
+    milk.root.parent_connection.origin = world.transform(world_T_milk, tool_frame)
+    world.notify_state_change()
+
+
+def test_a_forward_reaching_place_points_the_gripper_the_way_the_robot_faces(
+    pr2_holding_milk,
+):
+    """
+    The object ends at the position of the target and as upright as the target, reached
+    by a gripper that points the way the base faces, however the robot is turned and
+    whichever frame the target is given in.
+    """
+    world, robot, milk, extensions = pr2_holding_milk
+    heading = np.pi / 3
+    robot.root.parent_connection.origin = HomogeneousTransformationMatrix.from_xyz_rpy(
+        yaw=heading, reference_frame=world.root
+    )
+    world.get_connection_by_name("l_wrist_flex_joint").position = -0.5
+    world.notify_state_change()
+    _hold_upright(robot, milk)
+    target = Pose.from_xyz_rpy(
+        0.6, 0.1, 0.9, roll=0.1, yaw=2.0, reference_frame=robot.root
+    )
+    root_T_target = world.transform(target, world.root).to_np()
+    place = _start(
+        ForwardReachingPlaceAction(
+            arm=robot.left_arm, graspable=milk, goal_pose=target
+        ),
+        extensions,
+    )
+
+    root_T_milk = _root_T_placed_object(place)
+    milk_V_approach = world.transform(
+        robot.left_arm.end_effector.approach_axis, milk.root
+    ).to_np()
+    root_V_approach = root_T_milk @ milk_V_approach
+
+    np.testing.assert_allclose(root_T_milk[:3, 3], root_T_target[:3, 3], atol=1e-9)
+    assert root_T_milk[2, 2] == pytest.approx(root_T_target[2, 2])
+    assert np.arctan2(root_V_approach[1], root_V_approach[0]) == pytest.approx(heading)
+
+
+@pytest.mark.parametrize(
+    ("forearm_roll", "wrist_flex"),
+    [
+        pytest.param(0.0, -1.5, id="from below"),
+        pytest.param(np.pi, -1.5, id="from above"),
+        pytest.param(0.0, -1.0, id="from steeply below"),
+    ],
+)
+def test_a_forward_reaching_place_keeps_the_turn_of_an_object_held_steeply(
+    pr2_holding_milk, forearm_roll, wrist_flex
+):
+    """
+    A gripper that points up or down faces no side the robot could be aligned with, so
+    the object is put down turned the way it is held.
+    """
+    world, robot, milk, extensions = pr2_holding_milk
+    world.get_connection_by_name("l_forearm_roll_joint").position = forearm_roll
+    world.get_connection_by_name("l_wrist_flex_joint").position = wrist_flex
+    world.notify_state_change()
+    _hold_upright(robot, milk)
+    target = Pose.from_xyz_rpy(1.2, 0.4, 0.9, reference_frame=world.root)
+
+    place = _start(
+        ForwardReachingPlaceAction(
+            arm=robot.left_arm, graspable=milk, goal_pose=target
+        ),
+        extensions,
+    )
+
+    expected = Pose.from_xyz_rpy(
+        1.2, 0.4, 0.9, yaw=HELD_YAW, reference_frame=world.root
+    )
+    np.testing.assert_allclose(
+        _root_T_placed_object(place), expected.to_np(), atol=1e-9
+    )
+
+
+def test_a_forward_reaching_place_is_refused_for_a_robot_without_a_base(tracy_world):
+    """
+    A robot that cannot drive has no direction it faces.
+    """
+    world = deepcopy(tracy_world)
+    tracy = world.get_semantic_annotations_by_type(Tracy)[0]
+    milk = Milk(
+        root=Body(
+            name=PrefixedName("milk"),
+            collision=ShapeCollection([Box(scale=Scale(0.05, 0.05, 0.2))]),
+        )
+    )
+    with world.modify_world():
+        world.add_connection(
+            FixedConnection(
+                parent=tracy.left_arm.end_effector.tool_frame, child=milk.root
+            )
+        )
+        world.add_semantic_annotation(milk)
+    place = ForwardReachingPlaceAction(
+        arm=tracy.left_arm,
+        graspable=milk,
+        goal_pose=Pose(reference_frame=world.root),
+    )
+
+    with pytest.raises(MissingMobileBaseError):
+        _start(place, robot_extensions(tracy))
 
 
 def test_a_place_runs_the_grasp_backwards(pr2_holding_milk):
