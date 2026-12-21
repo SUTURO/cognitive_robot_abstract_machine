@@ -801,6 +801,31 @@ def test_a_keypoint_on_the_middle_line_is_its_own_mirror_image() -> None:
     assert GarmentKeypoint.NECK_MIDDLE.mirrored is GarmentKeypoint.NECK_MIDDLE
 
 
+def test_a_keypoint_on_a_side_is_the_point_on_that_side() -> None:
+    """
+    The left shoulder on the right side is the right shoulder, and on the left side
+    itself.
+    """
+    assert (
+        GarmentKeypoint.SHOULDER_LEFT.on_side(side=Side.RIGHT)
+        is GarmentKeypoint.SHOULDER_RIGHT
+    )
+    assert (
+        GarmentKeypoint.SHOULDER_LEFT.on_side(side=Side.LEFT)
+        is GarmentKeypoint.SHOULDER_LEFT
+    )
+
+
+def test_a_keypoint_on_the_middle_line_is_on_either_side() -> None:
+    """
+    The crotch of trousers lies on their middle line, so it is the same point on
+    either side.
+    """
+    assert {GarmentKeypoint.CROTCH.on_side(side=side) for side in Side} == {
+        GarmentKeypoint.CROTCH
+    }
+
+
 def test_a_hem_corner_of_trousers_belongs_to_the_trousers() -> None:
     """
     The outer corner of a trouser leg's hem names the sides of the trousers, not of the
