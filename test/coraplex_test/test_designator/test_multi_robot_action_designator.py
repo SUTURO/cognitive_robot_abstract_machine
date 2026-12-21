@@ -143,7 +143,11 @@ from semantic_digital_twin.predefined_maps.kitchen_environment import (
 )
 from semantic_digital_twin.reasoning.robot_predicates import get_visible_bodies
 from semantic_digital_twin.robots.garmi import Garmi
-from semantic_digital_twin.robots.hsrb import HSRB, HSRBHeadRGBDCamera
+from semantic_digital_twin.robots.hsrb import (
+    HSRB,
+    HSRBHeadCenterCamera,
+    HSRBHeadRGBDCamera,
+)
 from semantic_digital_twin.robots.pr2 import PR2
 from semantic_digital_twin.robots.robot_part_mixins import (
     HasMobileBase,
@@ -2218,18 +2222,23 @@ def test_a_surface_search_raises_the_torso_just_high_enough_to_overlook_the_top(
     hsr_in_the_living_room: HSRB,
 ) -> None:
     """
-    With its torso down, the head camera of the HSR is high enough to look down on the
-    coffee table, but lower than the other tops; halfway up, it is higher than all of
-    them.
+    With its torso down, the head center camera of the HSR is high enough to look down
+    on the coffee table, but lower than the other tops; halfway up, it is higher than
+    all of them.
 
     Raised further, its parked hand hides half of the camera image.
     """
     robot = hsr_in_the_living_room
     world = robot._world
+    [head_center_camera] = world.get_semantic_annotations_by_type(
+        semantic_annotation_type=HSRBHeadCenterCamera
+    )
     torso_states = {}
     for room_name in ("kitchen", "living_room"):
         search = SearchRoomAction(
-            object_type=Milk, room=world.get_semantic_annotation_by_name(name=room_name)
+            object_type=Milk,
+            room=world.get_semantic_annotation_by_name(name=room_name),
+            camera=head_center_camera,
         )
         expand(search, robot_extensions(robot))
         for surface, surface_search in search.search_of_surface.items():
