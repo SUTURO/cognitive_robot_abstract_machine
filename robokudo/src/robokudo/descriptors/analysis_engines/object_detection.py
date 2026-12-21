@@ -167,7 +167,9 @@ class AnalysisEngine(AnalysisEngineInterface):
                         annotation.classname = cas.query.obj.type
 
         labelling_descriptor = LambdaFunctionDescriptor()
-        labelling_descriptor.parameters.func = label_detections_with_the_queried_kind
+        labelling_descriptor.parameters.function = (
+            label_detections_with_the_queried_kind
+        )
 
         task_scheduling = Sequence(name="Task Scheduling", memory=True)
         task_scheduling.add_child(

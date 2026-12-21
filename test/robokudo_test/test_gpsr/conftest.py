@@ -5,7 +5,9 @@ Fixtures shared by the tests of the GPSR perception.
 from __future__ import annotations
 
 # %% Imports
-from robokudo.annotators.gpsr.human_activity_annotator import HumanActivityAnnotatorParameters
+from robokudo.annotators.gpsr.human_activity_annotator import (
+    HumanActivityAnnotatorParameters,
+)
 import inspect
 import json
 import shutil
@@ -100,7 +102,7 @@ def semantic_type_mapping(
     monkeypatch.setattr(
         FileLoader,
         "get_path_to_file_in_ros_package",
-        lambda ros_pkg_name, relative_path: package_share / relative_path,
+        lambda *, ros_package_name, relative_path: package_share / relative_path,
     )
     return json.loads(GpsrDataFile.SEMANTIC_TYPE_MAPPING.read_text())
 

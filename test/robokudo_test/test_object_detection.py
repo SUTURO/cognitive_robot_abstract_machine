@@ -5,7 +5,9 @@ Tests for the analysis engine that finds the objects of the kind a query names.
 from __future__ import annotations
 
 # %% imports
-from robokudo.annotators.open_vocabulary_object_detection_annotator import OpenVocabularyObjectDetectionDescriptor
+from robokudo.annotators.open_vocabulary_object_detection_annotator import (
+    OpenVocabularyObjectDetectionDescriptor,
+)
 from unittest.mock import MagicMock
 
 import pytest
@@ -13,6 +15,7 @@ from typing_extensions import TYPE_CHECKING
 
 from robokudo.annotators import open_vocabulary_object_detection_annotator
 from robokudo.annotators.cluster_position import ClusterPositionAnnotator
+from robokudo.annotators.lambda_function import LambdaFunctionAnnotator
 from robokudo.annotators.mask_point_cloud import MaskPointCloudAnnotator
 from robokudo.annotators.open_vocabulary_object_detection_annotator import (
     OpenVocabularyObjectDetectionAnnotator,
@@ -20,6 +23,7 @@ from robokudo.annotators.open_vocabulary_object_detection_annotator import (
     Owlv2Processor,
 )
 from robokudo.annotators.query import GenerateQueryResult
+from robokudo.types.annotation import Classification
 from robokudo.defs import PACKAGE_NAME
 from robokudo.descriptors.analysis_engines.object_detection import (
     AnalysisEngine,
@@ -29,11 +33,13 @@ from robokudo.descriptors.analysis_engines.object_detection import (
 from robokudo.utils.module_loader import ModuleLoader
 
 from .test_gpsr._gpsr_routing import gpsr_query, scheduler_of
+from .test_gpsr._gpsr_scene import GpsrScene
 
 if TYPE_CHECKING:
     from rclpy.node import Node
 
     from robokudo.pipeline import Pipeline
+    from robokudo.annotators.outputs import AnnotatorOutputPerPipelineMap
 
 
 # %% the pipeline, without loading the models
@@ -142,3 +148,32 @@ def test_the_masks_come_from_the_segmentation_model_of_robokudo(
         / "models"
         / default_parameters.segment_anything_model_path
     )
+
+
+# %% what the answer calls what was found
+
+
+def test_what_is_found_is_labelled_with_the_queried_kind(
+    pipeline_without_models: Pipeline,
+    annotator_output_buffer: AnnotatorOutputPerPipelineMap,
+) -> None:
+    """
+    An object found by one of the words of the queried kind is answered as that kind.
+    """
+    [labeller] = [
+        behaviour
+        for behaviour in pipeline_without_models.iterate()
+        if isinstance(behaviour, LambdaFunctionAnnotator)
+    ]
+    scene = GpsrScene(query=gpsr_query("milk"))
+    annotator = LambdaFunctionAnnotator(descriptor=labeller.descriptor)
+    scene.place_in_pipeline(annotator)
+    classification = Classification(
+        classname=f"milk {PackageWord.BOX}",
+        source=OpenVocabularyObjectDetectionAnnotator.__name__,
+    )
+    scene.add_object(classification)
+
+    annotator.update()
+
+    assert classification.classname == scene.query.obj.type

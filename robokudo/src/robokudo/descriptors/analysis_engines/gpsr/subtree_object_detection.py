@@ -5,7 +5,9 @@ The object detection shared by the GPSR object subtrees.
 from __future__ import annotations
 
 # %% Imports
-from robokudo.annotators.outlier_removal_objecthypothesis import OutlierRemovalOnObjectHypothesisDescriptor
+from robokudo.annotators.outlier_removal_objecthypothesis import (
+    OutlierRemovalOnObjectHypothesisDescriptor,
+)
 from robokudo.annotators.yolo_annotator import YoloDescriptor
 import py_trees.composites
 import py_trees.decorators
@@ -90,13 +92,13 @@ class Subtree(robokudo.analysis_engine.SubtreeInterface):
         )
         yolo_descriptor.parameters.threshold = 0.6
 
-        outlier_removal_descriptor = (
-            OutlierRemovalOnObjectHypothesisDescriptor()
+        outlier_removal_descriptor = OutlierRemovalOnObjectHypothesisDescriptor()
+        outlier_removal_descriptor.parameters.clustering_minimum_point_count = 90
+        outlier_removal_descriptor.parameters.clustering_epsilon = 0.02
+        outlier_removal_descriptor.parameters.statistical_neighbor_count = 300
+        outlier_removal_descriptor.parameters.statistical_standard_deviation_ratio = (
+            0.45
         )
-        outlier_removal_descriptor.parameters.dbscan_neighbors = 90
-        outlier_removal_descriptor.parameters.dbscan_epsilon = 0.02
-        outlier_removal_descriptor.parameters.stat_neighbors = 300
-        outlier_removal_descriptor.parameters.stat_std = 0.45
         outlier_removal_descriptor.parameters.skip_removal_on_classes = (
             self.skip_outlier_removal_classes
         )
