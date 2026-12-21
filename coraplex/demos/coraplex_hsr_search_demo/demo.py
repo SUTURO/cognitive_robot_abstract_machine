@@ -13,6 +13,7 @@ from __future__ import annotations
 
 from dataclasses import dataclass, field
 from datetime import timedelta
+from enum import StrEnum
 from pathlib import Path
 
 import numpy
@@ -34,7 +35,6 @@ from cramph.context import ContextExtension, StatechartContext
 from cramph.statechart import Statechart
 from cramph.threaded_nodes import FunctionCall
 from krrood.patterns.called_positionally import called_positionally
-from krrood.patterns.path_enumeration import PathEnumeration
 from krrood_spatial_math.spatial_types import (
     HomogeneousTransformationMatrix3Dimensional,
 )
@@ -52,6 +52,11 @@ from semantic_digital_twin.semantic_annotations.semantic_annotations import (
 from semantic_digital_twin.specifications.connections import (
     Connection6DoFSpecification,
 )
+from semantic_digital_twin.adapters.package_resolver import (
+    CompositePathResolver,
+    PackageUriResolver,
+    SearchPathFileResolver,
+)
 from semantic_digital_twin.specifications.kinematic_structure_entities import (
     BodySpecification,
 )
@@ -66,32 +71,42 @@ from semantic_digital_twin.world_description.world_entity import SemanticAnnotat
 # %% the scene
 
 
-class SceneFile(PathEnumeration):
+class SceneFile(StrEnum):
     """
-    The meshes of the objects in the scene, under the coraplex resources.
+    The meshes of the objects in the scene, under the coraplex resources or in a ROS
+    package.
     """
 
-    BOWL = Path(__file__).resolve().parents[2] / "resources" / "objects" / "bowl.stl"
+    BOWL = "package://iai_objects/objects/bowl.stl"
     """
     A bowl.
     """
 
-    MILK = (
-        Path(__file__).resolve().parents[2]
-        / "resources"
-        / "objects"
-        / "milk_carton.glb"
-    )
+    MILK = "objects/milk_carton.glb"
     """
     A milk carton with a print, by which RoboKudo tells it from other boxes.
     """
 
-    CEREAL = (
-        Path(__file__).resolve().parents[2] / "resources" / "objects" / "cereal_box.glb"
-    )
+    CEREAL = "objects/cereal_box.glb"
     """
     A box of corn flakes with a print, by which RoboKudo tells it from other boxes.
     """
+
+    @property
+    def path(self) -> str:
+        """
+        :return: Where the mesh is read from.
+        """
+        return CompositePathResolver(
+            resolvers=[
+                SearchPathFileResolver(
+                    root_directories=[
+                        str(Path(__file__).resolve().parents[2] / "resources")
+                    ]
+                ),
+                PackageUriResolver(),
+            ]
+        ).resolve(uri=self.value)
 
     def object_specification(
         self, *, annotation_type: type[SemanticAnnotation]
@@ -101,12 +116,12 @@ class SceneFile(PathEnumeration):
         :return: The specification of a loose object of the kind with this mesh, named
             after the member.
         """
-        name = self._name_.lower()
+        name = self.name.lower()
         return annotation_type.get_annotation_specification(
             name=name,
             root_specification=BodySpecification.mesh(
                 name=name,
-                filename=str(self),
+                filename=self.path,
                 connection_specification=Connection6DoFSpecification(),
             ),
         )
@@ -171,8 +186,10 @@ class SearchDemonstration(RobotDemonstration):
     """
 
     robot_start: HomogeneousTransformationMatrix3Dimensional = field(
-        default_factory=lambda: HomogeneousTransformationMatrix3Dimensional.from_xyz_rpy(
-            x=1.6, y=2.0, yaw=numpy.pi / 2
+        default_factory=lambda: (
+            HomogeneousTransformationMatrix3Dimensional.from_xyz_rpy(
+                x=1.6, y=2.0, yaw=numpy.pi / 2
+            )
         )
     )
     """
@@ -223,7 +240,9 @@ class SearchDemonstration(RobotDemonstration):
         for surface_name, specification in self.objects.items():
             placed = specification.spawn(world=world)
             surface_box, object_box = [
-                body.collision.bounding_box_collection_in_frame(reference_frame=frame).bounding_box()
+                body.collision.bounding_box_collection_in_frame(
+                    reference_frame=frame
+                ).bounding_box()
                 for body, frame in (
                     (world.get_body_by_name(name=surface_name), world.root),
                     (placed.root, placed.root),
@@ -242,7 +261,9 @@ class SearchDemonstration(RobotDemonstration):
     def build_context_extensions(self, world: World) -> list[ContextExtension]:
         extensions = [
             RobotAccess(
-                robot=world.get_semantic_annotations_by_type(semantic_annotation_type=self.used_robot)[0]
+                robot=world.get_semantic_annotations_by_type(
+                    semantic_annotation_type=self.used_robot
+                )[0]
             )
         ]
         transformations = [
@@ -258,9 +279,13 @@ class SearchDemonstration(RobotDemonstration):
     def build_statechart(self, context: StatechartContext) -> Statechart:
         robot = context.require_extension(extension_type=RobotAccess).robot
         object_type = annotation_class_by_label(self.object_name)
-        [searched_object] = context.world.get_semantic_annotations_by_type(semantic_annotation_type=object_type)
+        [searched_object] = context.world.get_semantic_annotations_by_type(
+            semantic_annotation_type=object_type
+        )
         [arm] = robot.all_arms
-        [camera] = context.world.get_semantic_annotations_by_type(semantic_annotation_type=self.camera_type)
+        [camera] = context.world.get_semantic_annotations_by_type(
+            semantic_annotation_type=self.camera_type
+        )
         self.search = SearchRoomAction(
             object_type=object_type,
             room=context.world.get_semantic_annotation_by_name(
