@@ -151,7 +151,7 @@ class SurfaceSpot:
     Which way the milk faces in the world, which is the way the robot faces it there.
     """
 
-    def compute_milk_pose(self, milk: Body) -> Pose3Dimensional:
+    def compute_milk_pose(self, *, milk: Body) -> Pose3Dimensional:
         """
         :param milk: The body of the milk.
         :return: The pose of ``milk`` in the world root at which its lowest point rests
@@ -207,8 +207,8 @@ class LabMilkTransportDemonstration(RobotDemonstration):
     """
 
     robot_start: HomogeneousTransformationMatrix3Dimensional = field(
-        default_factory=lambda: HomogeneousTransformationMatrix3Dimensional.from_xyz_rpy(
-            x=1.1, y=2.5
+        default_factory=lambda: (
+            HomogeneousTransformationMatrix3Dimensional.from_xyz_rpy(x=1.1, y=2.5)
         )
     )
     """
@@ -287,8 +287,8 @@ class LabMilkTransportDemonstration(RobotDemonstration):
         ).spawn(world=world)
         ContactParameters.create_for_grasped_object().apply_to(bodies=[milk.root])
         milk.root.parent_connection.origin = self.milk_start.compute_milk_pose(
-            milk.root
-        ).homogeneous_matrix
+            milk=milk.root
+        ).to_coordinate_change()
 
     def acquire_world(self) -> World:
         """
@@ -297,7 +297,9 @@ class LabMilkTransportDemonstration(RobotDemonstration):
         counts it as held, and the whole HSR may touch the lab's floors.
         """
         world = super().acquire_world()
-        [robot] = world.get_semantic_annotations_by_type(semantic_annotation_type=self.used_robot)
+        [robot] = world.get_semantic_annotations_by_type(
+            semantic_annotation_type=self.used_robot
+        )
         [arm] = robot.all_arms
         [milk] = world.get_semantic_annotations_by_type(semantic_annotation_type=Milk)
         with world.modify_world():
@@ -315,7 +317,9 @@ class LabMilkTransportDemonstration(RobotDemonstration):
                     body_group_a=robot.bodies_with_collision,
                     body_group_b=[
                         floor.root
-                        for floor in world.get_semantic_annotations_by_type(semantic_annotation_type=Floor)
+                        for floor in world.get_semantic_annotations_by_type(
+                            semantic_annotation_type=Floor
+                        )
                     ],
                 )
             )
@@ -324,7 +328,9 @@ class LabMilkTransportDemonstration(RobotDemonstration):
     def build_context_extensions(self, *, world: World) -> list[ContextExtension]:
         return [
             RobotAccess(
-                robot=world.get_semantic_annotations_by_type(semantic_annotation_type=self.used_robot)[0]
+                robot=world.get_semantic_annotations_by_type(
+                    semantic_annotation_type=self.used_robot
+                )[0]
             )
         ]
 
@@ -342,14 +348,20 @@ class LabMilkTransportDemonstration(RobotDemonstration):
     def build_statechart(self, *, context: StatechartContext) -> Statechart:
         robot = context.require_extension(extension_type=RobotAccess).robot
 
-        [milk] = context.world.get_semantic_annotations_by_type(semantic_annotation_type=Milk)
-        [trash_can] = context.world.get_semantic_annotations_by_type(semantic_annotation_type=TrashCan)
+        [milk] = context.world.get_semantic_annotations_by_type(
+            semantic_annotation_type=Milk
+        )
+        [trash_can] = context.world.get_semantic_annotations_by_type(
+            semantic_annotation_type=TrashCan
+        )
         [arm] = robot.all_arms
         taking_pose = self._standing_pose_facing(
             target=milk.root.global_pose, approach_from=robot.root.global_pose
         )
         middle_pose = self._standing_pose_facing(
-            target=Pose3Dimensional.from_xyz_rpy(x=1, y=3, reference_frame=context.world.root),
+            target=Pose3Dimensional.from_xyz_rpy(
+                x=1, y=3, reference_frame=context.world.root
+            ),
             approach_from=taking_pose,
         )
         dropping_pose = self._standing_pose_facing(
@@ -410,11 +422,15 @@ class LabMilkTransportDemonstration(RobotDemonstration):
         :return: The body's grasp closest to `standing_pose`, moved up to that height.
         """
         root = graspable.root
-        box = root.collision.bounding_box_collection_in_frame(reference_frame=root).bounding_box()
+        box = root.collision.bounding_box_collection_in_frame(
+            reference_frame=root
+        ).bounding_box()
         [closest] = GraspsByCloseness(
             graspable=graspable, standing_position=standing_pose, number_of_grasps=1
         )()
-        root_T_grasp = root._world.transform(spatial_object=closest.grasp_pose, target_frame=root).homogeneous_matrix
+        root_T_grasp = root._world.transform(
+            spatial_object=closest.grasp_pose, target_frame=root
+        ).to_coordinate_change()
         grasp_height = box.min_z + fraction_of_height * (box.max_z - box.min_z)
         root_T_raised_grasp = (
             HomogeneousTransformationMatrix3Dimensional.from_xyz_rpy(
@@ -425,7 +441,10 @@ class LabMilkTransportDemonstration(RobotDemonstration):
         return replace(closest, grasp_pose=root_T_raised_grasp.pose)
 
     def _standing_pose_facing(
-        self, *, target: Pose3Dimensional, approach_from: Pose3Dimensional | Pose2Dimensional
+        self,
+        *,
+        target: Pose3Dimensional,
+        approach_from: Pose3Dimensional | Pose2Dimensional,
     ) -> Pose2Dimensional:
         """
         :param target: What the robot goes to reach, in the world frame.

@@ -63,7 +63,6 @@ from krrood_spatial_math.spatial_types_2_dimensional import (
     Point2Dimensional,
     Pose2Dimensional,
 )
-from krrood_spatial_math.spatial_types_2_dimensional import Pose2Dimensional
 from semantic_digital_twin.world_description.geometry import VolumetricBoundingBox
 from semantic_digital_twin.world_description.kinematic_chain import KinematicChain
 from semantic_digital_twin.world_description.world_entity import (
@@ -321,7 +320,9 @@ class PathPlanningNavigateAction(
         """
         floors_below = [
             floor
-            for floor in self.world.get_semantic_annotations_by_type(semantic_annotation_type=Floor)
+            for floor in self.world.get_semantic_annotations_by_type(
+                semantic_annotation_type=Floor
+            )
             if self._stands_on(floor=floor)
         ]
         if not floors_below:
@@ -372,8 +373,11 @@ class PathPlanningNavigateAction(
         floor_top = self._extent_of(floor=floor).max_z
         return [
             other
-            for other in self.world.get_semantic_annotations_by_type(semantic_annotation_type=Floor)
-            if abs(self._extent_of(floor=other).max_z - floor_top) <= self.floor_top_tolerance
+            for other in self.world.get_semantic_annotations_by_type(
+                semantic_annotation_type=Floor
+            )
+            if abs(self._extent_of(floor=other).max_z - floor_top)
+            <= self.floor_top_tolerance
         ]
 
     def _path(self) -> list[Pose2Dimensional]:
@@ -636,7 +640,9 @@ class LocalizeAction(DrivesBase, SequentialAction):
         return [
             self.base_goal_type.moving_base_of(
                 robot=self.robot,
-                goal_pose=Pose3Dimensional.from_xyz_rpy(yaw=turn, reference_frame=self.robot.root),
+                goal_pose=Pose3Dimensional.from_xyz_rpy(
+                    yaw=turn, reference_frame=self.robot.root
+                ),
                 threshold=self.threshold,
             )
             for turn in self.turns
