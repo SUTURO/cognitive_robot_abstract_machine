@@ -105,6 +105,7 @@ from semantic_digital_twin.world_description.connection_properties import JointS
 from semantic_digital_twin.world_description.connections import (
     ActiveConnection,
     ActiveConnection1DOF,
+    Connection6DoF,
     FixedConnection,
     PrismaticConnection,
     WheeledDrive,
@@ -966,6 +967,29 @@ class EndEffector(AbstractRobotPart, ABC):
             if entity != self.tool_frame
             and isinstance(entity, Body)
             and entity.has_collision()
+        ]
+
+    @property
+    def enclosed_bodies(self) -> list[Body]:
+        """
+        :return: The freely movable bodies with collision whose centre lies within the
+            bounding box of this gripper, such as an object its fingers hold by friction
+            alone, which unlike :attr:`held_bodies` hangs below no tool frame.
+        """
+        if not self.bodies_with_collision:
+            return []
+        gripper_box = self.as_bounding_box_collection_in_frame(
+            self.tool_frame
+        ).bounding_box()
+        return [
+            body
+            for body in self._world.bodies_with_collision
+            if isinstance(body.parent_connection, Connection6DoF)
+            and gripper_box.contains(
+                body.collision.as_bounding_box_collection_in_frame(self.tool_frame)
+                .bounding_box()
+                .center
+            )
         ]
 
 

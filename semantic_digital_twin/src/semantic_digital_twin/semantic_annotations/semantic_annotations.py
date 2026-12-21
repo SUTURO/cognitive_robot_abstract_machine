@@ -56,10 +56,12 @@ from semantic_digital_twin.semantic_annotations.mixins import (
     HasDrawnGraspsByDefault,
     HasSeatPlaces,
 )
+from semantic_digital_twin.grasping.axial_grasp import AxialGrasp
 from semantic_digital_twin.grasping.grasp_candidates import GraspCandidate
 from semantic_digital_twin.grasping.grasp_strategies import (
     GraspABar,
     GraspAcrossTheLength,
+    GraspAroundTheMiddle,
     GraspStrategy,
     PinchARim,
 )
@@ -96,6 +98,8 @@ from semantic_digital_twin.specifications.semantic_annotations import (
 )
 
 if TYPE_CHECKING:
+    from numpy.typing import NDArray
+
     from semantic_digital_twin.robots.robot_parts import AbstractRobot
     from semantic_digital_twin.world import World
     from semantic_digital_twin.world_description.graph_of_convex_sets.boxes import (
@@ -720,7 +724,7 @@ class Floor(HasSupportingSurface):
         :param margin: How far, beyond its radius, the base is to keep from obstacles.
         :return: The free space above this floor that the robot's base can stand in,
             kept clear of every obstacle up to the robot's height by the base's radius
-            and ``margin``.
+            and ``margin``. What the robot's grippers enclose is no obstacle.
         :raises MissingMobileBaseError: If the robot has no mobile base.
         """
         if not isinstance(robot, HasMobileBase):
@@ -730,6 +734,11 @@ class Floor(HasSupportingSurface):
             .bounding_box()
             .scale.z,
             bloat_obstacles=robot.mobile_base.base_radius + margin,
+            excluded_bodies=[
+                body
+                for end_effector in robot.all_end_effectors
+                for body in end_effector.enclosed_bodies
+            ],
         )
 
     @classmethod
@@ -1011,11 +1020,40 @@ class MustardBottle(Bottle):
 class DrinkingContainer(Container, Tableware): ...
 
 
-@dataclass(eq=False)
+@dataclass(eq=False, kw_only=True)
 class Cup(HasHandle, HasRim, DrinkingContainer, IsPerceivable):
     """
-    A cup.
+    A cup, grasped from the side around its middle unless it has a handle or a rim of
+    its own.
     """
+
+    @classproperty
+    def grasp_strategy(cls) -> GraspAroundTheMiddle:
+        """
+        Unlike :attr:`~semantic_digital_twin.semantic_annotations.mixins.HasRim.grasp_strategy`,
+        grasping the cup from the side around its middle.
+        """
+        return GraspAroundTheMiddle()
+
+    def grasp_axis_direction(self, *, extents: NDArray[np.float64]) -> Vector3:
+        """
+        Unlike :meth:`~semantic_digital_twin.semantic_annotations.mixins.IsGraspable.grasp_axis_direction`,
+        the root body's z-axis, along which the cup stands upright, however wide it is.
+        """
+        return Vector3.Z()
+
+    def default_grasp_candidates(self) -> list[GraspCandidate]:
+        """
+        Unlike :meth:`~semantic_digital_twin.semantic_annotations.mixins.HasDrawnGraspsByDefault.default_grasp_candidates`,
+        grasps around the middle of the cup from evenly spaced sides.
+        """
+        position = self.grasp_strategy.position.lower
+        return [
+            AxialGrasp(position=position, angle=float(angle)).grasp_candidate(
+                graspable=self
+            )
+            for angle in self.evenly_spaced_angles()
+        ]
 
 
 @dataclass(eq=False)
