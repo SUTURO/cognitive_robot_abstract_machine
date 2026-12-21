@@ -91,11 +91,7 @@ class MoveTorsoAction(SequentialAction, HasTorsoStateParameter, HasThresholdPara
 
     def create_steps(self) -> list[StatechartNode]:
         joint_state = self.robot.get_torso().get_joint_state_by_type(self.torso_state)
-        return [
-            JointPositionList(
-                goal_state=joint_state, cruise_velocity=1, threshold=self.threshold
-            )
-        ]
+        return [JointPositionList(goal_state=joint_state, threshold=self.threshold)]
 
 
 @dataclass(eq=False, repr=False, kw_only=True)

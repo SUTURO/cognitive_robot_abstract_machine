@@ -14,6 +14,7 @@ import pytest
 import rclpy
 from example_interfaces.action import Fibonacci
 from krrood.adapters.json_serializer import from_json, to_json
+from krrood.patterns.called_positionally import called_positionally
 from krrood.patterns.classproperty import classproperty
 from rclpy.action import ActionServer, GoalResponse
 from rclpy.action.server import ServerGoalHandle
@@ -109,6 +110,9 @@ class SpeechEngineServer:
     """
 
     def __post_init__(self) -> None:
+        """
+        Starts serving the action, taking sentences from the start.
+        """
         self.takes_sentences.set()
         ActionServer(
             self.node,
@@ -120,6 +124,7 @@ class SpeechEngineServer:
         self.executor.add_node(self.node)
         threading.Thread(target=self.executor.spin, daemon=True).start()
 
+    @called_positionally
     def take_sentence(self, goal: Fibonacci.Goal) -> GoalResponse:
         """
         :param goal: The sentence sent.
@@ -128,6 +133,7 @@ class SpeechEngineServer:
         self.takes_sentences.wait(timeout=5.0)
         return GoalResponse.ACCEPT
 
+    @called_positionally
     def say(self, goal_handle: ServerGoalHandle) -> Fibonacci.Result:
         """
         :param goal_handle: The sentence to say.
@@ -150,6 +156,9 @@ class SpeechEngineServer:
 
 @pytest.fixture
 def speech_engine_server(rclpy_node) -> SpeechEngineServer:
+    """
+    :return: A speech engine serving its action until the test ends.
+    """
     server = SpeechEngineServer()
     yield server
     server.stop()
@@ -260,6 +269,10 @@ def test_say_sentence_survives_a_json_round_trip() -> None:
 def test_the_speech_engine_is_sent_the_sentence(
     rclpy_node, speech_engine_server
 ) -> None:
+    """
+    The speech engine receives the goal its own :meth:`SpeechEngine.create_goal` makes
+    of the sentence.
+    """
     task = built_say_sentence(
         task=SaySentence(sentence="Hello.", speech_engine=SpeechEngineCountingLetters),
         ros_node=rclpy_node,
