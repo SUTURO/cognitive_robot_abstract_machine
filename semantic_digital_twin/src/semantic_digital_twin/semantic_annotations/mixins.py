@@ -573,6 +573,86 @@ class HasDrawnGraspsByDefault(IsGraspable, Mixin):
         return self.drawn_grasp_candidates()
 
 
+@dataclass(eq=False, kw_only=True)
+class HasGraspFromAboveByDefault(IsGraspable, Mixin):
+    """
+    A mixin class for semantic annotations of objects lying flat, which, while no model
+    is given, are grasped from above, closing across their narrower horizontal extent.
+    """
+
+    def default_grasp_candidates(self) -> list[GraspCandidate]:
+        """
+        :return: The grasp that comes down onto the object's origin and closes across
+            it.
+        :raises NoGraspGeometry: If the root body has no collision geometry to tell
+            which way the object lies.
+        """
+        if not self.root.has_collision():
+            raise NoGraspGeometry(self)
+        bounding_box = self.root.collision.as_bounding_box_collection_in_frame(
+            self.root
+        ).bounding_box()
+        along_x = bounding_box.x_interval.upper - bounding_box.x_interval.lower
+        along_y = bounding_box.y_interval.upper - bounding_box.y_interval.lower
+        finger_axis = Vector3.NEGATIVE_Y() if along_x >= along_y else Vector3.X()
+        return [
+            GraspCandidate(
+                self,
+                Pose(
+                    orientation=RotationMatrix.from_vectors(
+                        x=Vector3.NEGATIVE_Z(), y=finger_axis
+                    ).quaternion,
+                    reference_frame=self.root,
+                ),
+            )
+        ]
+
+
+# %% diagonal grasp
+@dataclass(eq=False, kw_only=True)
+class HasDiagonalGraspByDefault(HasGraspFromAboveByDefault, Mixin):
+    """A mixin class for semantic annotations of objects lying flat, which,
+    while no model is given, are grasped diagonally from above: the grasp from
+    above, leaned over by :attr:`approach_tilt_angle`."""
+
+    approach_tilt_angle: float = 0.6
+    """How far the approach direction leans away from straight down, in
+    radians."""
+
+    def default_grasp_candidates(self) -> list[GraspCandidate]:
+        """Offers the leaned grasp from evenly spaced yaws about the object's
+        z-axis, each also with the fingers' sides swapped, so that a caller can
+        choose the side facing the robot and the wrist turn that suits its arm.
+
+        :return: :attr:`grasp_candidate_count` grasps, half of them the
+            side-swapped counterparts of the others.
+        """
+        lean = RotationMatrix.from_rpy(pitch=-self.approach_tilt_angle)
+        side_swap = RotationMatrix.from_rpy(roll=np.pi)
+        [from_above] = super().default_grasp_candidates()
+        from_above_orientation = RotationMatrix.from_quaternion(
+            from_above.grasp_pose.orientation
+        )
+        return [
+            GraspCandidate(
+                self,
+                Pose(
+                    orientation=(
+                        RotationMatrix.from_rpy(yaw=yaw)
+                        @ lean
+                        @ from_above_orientation
+                        @ swap
+                    ).quaternion,
+                    reference_frame=self.root,
+                ),
+            )
+            for yaw in np.linspace(
+                0, 2 * np.pi, self.grasp_candidate_count // 2, endpoint=False
+            )
+            for swap in (RotationMatrix(), side_swap)
+        ]
+
+
 @dataclass(eq=False)
 class HasRootRegion(HasRootKinematicStructureEntity[Region], Mixin):
     """

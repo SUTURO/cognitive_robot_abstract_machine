@@ -13,6 +13,7 @@ from dataclasses import dataclass, field
 import numpy as np
 
 
+from coraplex.datastructures.enums import GripperContact
 from coraplex.robot_plans.actions.base import Action
 from cramph.node import StatechartNode
 from cramph.world_modification_nodes import MoveBranch
@@ -27,6 +28,12 @@ from giskardpy.motion_statechart.mixins import (
 from krrood.patterns.mixin import ParameterMixin
 from giskardpy.motion_statechart.cruise_velocities import DefaultCruiseVelocity
 from giskardpy.motion_statechart.tasks.cartesian_tasks import CartesianPose
+from semantic_digital_twin.collision_checking.collision_rules import (
+    AllowCollisionBetweenRobotAndCarriedBody,
+    AllowCollisionForBody,
+    AllowCollisionForEndEffector,
+    AllowCollisionRule,
+)
 from semantic_digital_twin.datastructures.definitions import TorsoState
 from semantic_digital_twin.datastructures.robots.gripper_configuration import (
     GripperConfiguration,
@@ -104,6 +111,33 @@ class HasGraspCandidateParameter(ParameterMixin):
     One of the object's own
     :meth:`~semantic_digital_twin.semantic_annotations.mixins.IsGraspable.grasp_candidates`.
     """
+
+
+@dataclass(kw_only=True, eq=False)
+class HasGripperContactParameter(ParameterMixin):
+    """
+    Mixin for actions whose gripper takes hold of an object.
+    """
+
+    gripper_contact: GripperContact = GripperContact.ANYTHING
+    """
+    What the gripper may touch while it takes hold of the object.
+    """
+
+    def create_gripper_allowance(
+        self, *, end_effector: EndEffector, grasped_object: Body
+    ) -> AllowCollisionRule:
+        """
+        :param end_effector: The gripper taking hold of ``grasped_object``.
+        :param grasped_object: The body the gripper takes hold of.
+        :return: A new allowance for ``end_effector`` to touch what
+            :attr:`gripper_contact` permits; with
+            :attr:`GripperContact.GRASPED_OBJECT_ONLY` the object may touch anything,
+            the table it is lifted off included.
+        """
+        if self.gripper_contact is GripperContact.GRASPED_OBJECT_ONLY:
+            return AllowCollisionForBody(allowed_body=grasped_object)
+        return AllowCollisionForEndEffector(end_effector=end_effector)
 
 
 @dataclass(kw_only=True, eq=False)
@@ -574,6 +608,7 @@ class MovesToolCenterPoint(
         arm: Arm,
         cruise_linear_velocity: float | None = None,
         cruise_angular_velocity: float | None = None,
+        always_hold_base: bool = False,
     ) -> CartesianPose:
         """
         :param target: Where the tool center point should end up.
@@ -582,6 +617,8 @@ class MovesToolCenterPoint(
             ``None`` for the default of :class:`CartesianPose`.
         :param cruise_angular_velocity: How fast the tool center point turns, in rad/s,
             or ``None`` for the default of :class:`CartesianPose`.
+        :param always_hold_base: Whether the base is held also for a robot that may move
+            its whole body.
         :return: The goal moving the tool center point there, holding the task keeping
             the base still, see
             :meth:`~coraplex.robot_plans.actions.base.Action.keep_base_still`.
@@ -604,7 +641,7 @@ class MovesToolCenterPoint(
             position_threshold=self.position_threshold,
             orientation_threshold=self.orientation_threshold,
         )
-        for node in self.keep_base_still():
+        for node in self.keep_base_still(always_hold_base=always_hold_base):
             goal.add_node(node=node)
         return goal
 
@@ -653,6 +690,46 @@ class ReattachesBranches(Action, ABC):
         if not self.reattaches_in_world_model:
             return []
         return [MoveBranch(branch_root=branch_root, new_parent=new_parent)]
+
+    def start_carrying_by_contact(
+        self, *, robot: AbstractRobot, carried_body: Body
+    ) -> None:
+        """
+        Lets `robot` touch `carried_body` until
+        :meth:`stop_carrying_by_contact`, beyond the end of this action, unless this
+        action :attr:`reattaches_in_world_model`, which makes the body a held body
+        instead.
+
+        :param robot: The robot whose gripper is closed around `carried_body`.
+        :param carried_body: The body contact carries.
+        """
+        if self.reattaches_in_world_model:
+            return
+        self.stop_carrying_by_contact(carried_body=carried_body)
+        self.context.world.collision_manager.put_temporary_rules_in_force(
+            [
+                AllowCollisionBetweenRobotAndCarriedBody(
+                    robot=robot, carried_body=carried_body
+                )
+            ]
+        )
+
+    def stop_carrying_by_contact(self, *, carried_body: Body) -> None:
+        """
+        Takes every allowance :meth:`start_carrying_by_contact` put in force for
+        `carried_body` out of force.
+
+        :param carried_body: The body no longer carried.
+        """
+        collision_manager = self.context.world.collision_manager
+        collision_manager.take_temporary_rules_out_of_force(
+            [
+                rule
+                for rule in collision_manager.temporary_rules
+                if isinstance(rule, AllowCollisionBetweenRobotAndCarriedBody)
+                and rule.carried_body is carried_body
+            ]
+        )
 
 
 @dataclass(eq=False, repr=False, kw_only=True)

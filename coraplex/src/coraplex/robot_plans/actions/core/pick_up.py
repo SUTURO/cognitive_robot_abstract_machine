@@ -22,6 +22,7 @@ from coraplex.robot_plans.mixins import (
     HasGraspApproach,
     HasGraspCandidateParameter,
     HasGraspDetectionThresholdParameter,
+    HasGripperContactParameter,
     HasMaxGraspClosingVelocityParameter,
     HasLiftCruiseLinearVelocityParameter,
     HasObjectFrictionParameter,
@@ -40,7 +41,10 @@ from semantic_digital_twin.collision_checking.collision_rules import (
 )
 from semantic_digital_twin.datastructures.definitions import GripperState
 from semantic_digital_twin.grasping.grasp_candidates import GraspCandidate
-from semantic_digital_twin.semantic_annotations.mixins import IsGraspable
+from semantic_digital_twin.semantic_annotations.mixins import (
+    HasDiagonalGraspByDefault,
+    IsGraspable,
+)
 from semantic_digital_twin.robots.robot_parts import Arm, EndEffector
 from krrood_spatial_math.spatial_types import RotationMatrix
 from krrood_spatial_math.spatial_types import Pose
@@ -55,6 +59,7 @@ class ReachAction(
     OperatesGripper,
     SequentialAction,
     HasGraspCandidateParameter,
+    HasGripperContactParameter,
     HasArmParameter,
     HasGraspApproach,
     HasPreApproachCruiseLinearVelocityParameter,
@@ -79,10 +84,15 @@ class ReachAction(
 
     def create_temporary_collision_rules(self) -> list[CollisionRule]:
         """
-        :return: An allowance for the gripper to touch the surroundings of the grasp it
-            comes down onto.
+        :return: The allowance of :meth:`create_gripper_allowance` for the gripper
+            coming down onto the grasp.
         """
-        return [AllowCollisionForEndEffector(end_effector=self.arm.end_effector)]
+        return [
+            self.create_gripper_allowance(
+                end_effector=self.arm.end_effector,
+                grasped_object=self.grasp_candidate.graspable.root,
+            )
+        ]
 
     def create_steps(self) -> list[StatechartNode]:
         poses = self.grasp_pose_sequence(
@@ -122,6 +132,7 @@ class PickUpAction(
     ReattachesBranches,
     SequentialAction,
     HasGraspCandidateParameter,
+    HasGripperContactParameter,
     HasArmParameter,
     HasGraspApproach,
     HasPreApproachCruiseLinearVelocityParameter,
@@ -154,6 +165,20 @@ class PickUpAction(
         )
         return cls(grasp_candidate=grasp, arm=arm)
 
+    @classmethod
+    def diagonal(
+        cls, *, graspable: HasDiagonalGraspByDefault, arm: Arm
+    ) -> PickUpAction:
+        """
+        :param graspable: The annotation of an object lying flat, grasped diagonally.
+        :param arm: The arm that picks it up.
+        :return: The pick-up that comes down onto `graspable` leaned by its
+            :attr:`~semantic_digital_twin.semantic_annotations.mixins.HasDiagonalGraspByDefault.approach_tilt_angle`,
+            from the first direction it offers.
+        """
+        [grasp, *_] = graspable.default_grasp_candidates()
+        return cls(grasp_candidate=grasp, arm=arm)
+
     def _grasp_steps(self) -> list[StatechartNode]:
         """
         A pick-up is a grasp the world is then told about: the object hangs off the tool
@@ -164,6 +189,7 @@ class PickUpAction(
         return [
             GraspingAction(
                 grasp_candidate=self.grasp_candidate,
+                gripper_contact=self.gripper_contact,
                 arm=self.arm,
                 approach_clearance=self.approach_clearance,
                 retreat_distance=self.retreat_distance,
@@ -184,11 +210,27 @@ class PickUpAction(
 
     def create_temporary_collision_rules(self) -> list[CollisionRule]:
         """
-        :return: An allowance for the gripper to touch the surroundings of its object,
-            which it is around from reaching for it until it has lifted it clear, the
-            moment the object is put under it included.
+        :return: The allowance of :meth:`create_gripper_allowance`, from reaching
+            for the object until it has lifted it clear, the moment the object is put
+            under the gripper included.
         """
-        return [AllowCollisionForEndEffector(end_effector=self.arm.end_effector)]
+        return [
+            self.create_gripper_allowance(
+                end_effector=self.arm.end_effector,
+                grasped_object=self.grasp_candidate.graspable.root,
+            )
+        ]
+
+    def on_end(self) -> None:
+        """
+        Differs from :meth:`~coraplex.robot_plans.actions.base.Action.on_end` in also
+        letting the robot go on touching the object, see :meth:`~corapl
+        ex.robot_plans.mixins.ReattachesBranches.start_carrying_by_contact`.
+        """
+        super().on_end()
+        self.start_carrying_by_contact(
+            robot=self.robot, carried_body=self.grasp_candidate.graspable.root
+        )
 
     def create_steps(self) -> list[StatechartNode]:
         lift_to_pose = self.grasp_pose_sequence(
@@ -202,6 +244,7 @@ class PickUpAction(
                 target=lift_to_pose,
                 arm=self.arm,
                 cruise_linear_velocity=self.lift_cruise_linear_velocity,
+                always_hold_base=True,
             ),
         ]
 
@@ -212,6 +255,7 @@ class GraspingAction(
     OperatesGripper,
     SequentialAction,
     HasGraspCandidateParameter,
+    HasGripperContactParameter,
     HasArmParameter,
     HasGraspApproach,
     HasPreApproachCruiseLinearVelocityParameter,
@@ -232,15 +276,21 @@ class GraspingAction(
 
     def create_temporary_collision_rules(self) -> list[CollisionRule]:
         """
-        :return: An allowance for the gripper to touch the surroundings of the grasp it
-            reaches and closes on.
+        :return: The allowance of :meth:`create_gripper_allowance` for the gripper
+            reaching and closing on the grasp.
         """
-        return [AllowCollisionForEndEffector(end_effector=self.arm.end_effector)]
+        return [
+            self.create_gripper_allowance(
+                end_effector=self.arm.end_effector,
+                grasped_object=self.grasp_candidate.graspable.root,
+            )
+        ]
 
     def create_steps(self) -> list[StatechartNode]:
         return [
             ReachAction(
                 grasp_candidate=self.grasp_candidate,
+                gripper_contact=self.gripper_contact,
                 arm=self.arm,
                 approach_clearance=self.approach_clearance,
                 retreat_distance=self.retreat_distance,

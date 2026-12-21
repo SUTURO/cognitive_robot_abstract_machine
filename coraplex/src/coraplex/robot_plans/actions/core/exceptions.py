@@ -102,10 +102,7 @@ class NavigationGoalOutsideFreeSpace(PlanFailure):
             :meth:`~coraplex.plans.failures.PlanFailure.suggest_correction` suggests
             nothing.
         """
-        return (
-            "choose a goal farther from furniture and walls, or a smaller obstacle "
-            "clearance."
-        )
+        return "choose a goal farther from furniture and walls."
 
 
 # %% turning on the spot for the localization
