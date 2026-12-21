@@ -91,8 +91,8 @@ class AnalysisEngine(AnalysisEngineInterface):
                 HumanStandingAnnotator(),
                 HumanSittingAnnotator(descriptor=sitting_descriptor),
                 WorldSeatRegionAnnotator(),
-                SeatOccupancyAnnotator(),
                 WorldUpdatingAnnotator(),
+                SeatOccupancyAnnotator(),
                 SeatQueryAnswerAnnotator(),
                 ActionServerCheck(),
             ]
