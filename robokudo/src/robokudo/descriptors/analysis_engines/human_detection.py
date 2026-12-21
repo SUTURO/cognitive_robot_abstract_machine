@@ -22,6 +22,7 @@ from robokudo.annotators.gpsr.standing import HumanStandingAnnotator
 from robokudo.annotators.human_and_pose import HumanAndPoseAnnotator
 from robokudo.annotators.image_preprocessor import ImagePreprocessorAnnotator
 from robokudo.annotators.query import GenerateQueryResult, QueryAnnotator
+from robokudo.annotators.world_updating import WorldUpdatingAnnotator
 from robokudo.descriptors.factories.cr_descriptor_factory import (
     CollectionReaderDescriptorFactory,
 )
@@ -60,7 +61,9 @@ class AnalysisEngine(AnalysisEngineInterface):
             route a query selects.
         """
         camera = CollectionReaderAnnotator(
-            descriptor=CollectionReaderDescriptorFactory.create_descriptor(camera="hsr_ros2")
+            descriptor=CollectionReaderDescriptorFactory.create_descriptor(
+                camera="hsr_ros2"
+            )
         )
         human_descriptor = HumanAndPoseDescriptor()
         human_descriptor.parameters.global_with_depth = True
@@ -108,6 +111,7 @@ class AnalysisEngine(AnalysisEngineInterface):
                 ImagePreprocessorAnnotator(),
                 HumanAndPoseAnnotator(descriptor=human_descriptor),
                 ClusterPositionAnnotator(),
+                WorldUpdatingAnnotator(),
                 task_scheduling,
             ]
         )

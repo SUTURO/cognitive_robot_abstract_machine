@@ -24,6 +24,7 @@ from robokudo.annotators.gpsr.standing import HumanStandingAnnotator
 from robokudo.annotators.human_and_pose import HumanAndPoseAnnotator
 from robokudo.annotators.image_preprocessor import ImagePreprocessorAnnotator
 from robokudo.annotators.query import QueryAnnotator
+from robokudo.annotators.world_updating import WorldUpdatingAnnotator
 from robokudo.annotators.seat_occupancy import (
     SeatOccupancyAnnotator,
     SeatQueryAnswerAnnotator,
@@ -91,6 +92,7 @@ class AnalysisEngine(AnalysisEngineInterface):
                 HumanSittingAnnotator(descriptor=sitting_descriptor),
                 WorldSeatRegionAnnotator(),
                 SeatOccupancyAnnotator(),
+                WorldUpdatingAnnotator(),
                 SeatQueryAnswerAnnotator(),
                 ActionServerCheck(),
             ]

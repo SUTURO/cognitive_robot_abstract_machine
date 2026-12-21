@@ -7,7 +7,9 @@ from __future__ import annotations
 
 # %% imports
 from robokudo.annotators.lambda_function import LambdaFunctionDescriptor
-from robokudo.annotators.open_vocabulary_object_detection_annotator import OpenVocabularyObjectDetectionDescriptor
+from robokudo.annotators.open_vocabulary_object_detection_annotator import (
+    OpenVocabularyObjectDetectionDescriptor,
+)
 from enum import StrEnum
 
 from py_trees.composites import Sequence
@@ -24,6 +26,7 @@ from robokudo.annotators.open_vocabulary_object_detection_annotator import (
     OpenVocabularyObjectDetectionAnnotator,
 )
 from robokudo.annotators.query import GenerateQueryResult, QueryAnnotator
+from robokudo.annotators.world_updating import WorldUpdatingAnnotator
 from robokudo.defs import PACKAGE_NAME
 from robokudo.descriptors.factories.cr_descriptor_factory import (
     CollectionReaderDescriptorFactory,
@@ -118,7 +121,9 @@ class AnalysisEngine(AnalysisEngineInterface):
             queried kind, and answers with where it found them.
         """
         camera = CollectionReaderAnnotator(
-            descriptor=CollectionReaderDescriptorFactory.create_descriptor(camera="hsr_ros2")
+            descriptor=CollectionReaderDescriptorFactory.create_descriptor(
+                camera="hsr_ros2"
+            )
         )
         detector_descriptor = OpenVocabularyObjectDetectionDescriptor()
         detector_parameters = detector_descriptor.parameters
@@ -154,7 +159,9 @@ class AnalysisEngine(AnalysisEngineInterface):
             :param annotator: The annotator running this function.
             """
             cas = annotator.get_cas()
-            for hypothesis in cas.filter_annotations_by_type(type_to_include=ObjectHypothesis):
+            for hypothesis in cas.filter_annotations_by_type(
+                type_to_include=ObjectHypothesis
+            ):
                 for annotation in hypothesis.annotations:
                     if isinstance(annotation, Classification):
                         annotation.classname = cas.query.obj.type
@@ -184,6 +191,7 @@ class AnalysisEngine(AnalysisEngineInterface):
                 ),
                 MaskPointCloudAnnotator(),
                 ClusterPositionAnnotator(),
+                WorldUpdatingAnnotator(),
                 GenerateQueryResult(),
             ]
         )

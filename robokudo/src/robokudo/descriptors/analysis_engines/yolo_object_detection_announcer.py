@@ -13,6 +13,7 @@ from robokudo.annotators.collection_reader import CollectionReaderAnnotator
 from robokudo.annotators.detected_objects_announcer import DetectedObjectsAnnouncer
 from robokudo.annotators.image_preprocessor import ImagePreprocessorAnnotator
 from robokudo.annotators.query import GenerateQueryResult, QueryAnnotator
+from robokudo.annotators.world_updating import WorldUpdatingAnnotator
 from robokudo.annotators.yolo_annotator import YoloAnnotator
 from robokudo.behaviours.action_server_checks import ActionServerCheck
 from robokudo.descriptors.factories.cr_descriptor_factory import (
@@ -65,6 +66,7 @@ class AnalysisEngine(AnalysisEngineInterface):
                 ImagePreprocessorAnnotator(),
                 YoloAnnotator(descriptor=yolo),
                 DetectedObjectsAnnouncer(),
+                WorldUpdatingAnnotator(),
                 GenerateQueryResult(),
                 ActionServerCheck(),
             ]
