@@ -533,7 +533,10 @@ def test_a_recorded_step_keeps_its_parameters_and_constraints(
     publisher.finish_recording()
     root = bundle_files(locations)[1].plan_trees[0]
     action = root.children[0]
-    assert action.parameters == {"torso_state": TorsoState.HIGH.name}
+    assert action.parameters == {
+        "threshold": str(small_plan.action.threshold),
+        "torso_state": TorsoState.HIGH.name,
+    }
     assert [(each.text, each.monitor) for each in action.constraints] == [
         (live.text, live.monitor)
     ]

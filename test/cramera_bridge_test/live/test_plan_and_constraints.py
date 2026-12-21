@@ -132,7 +132,10 @@ def test_a_node_renders_every_parameter_it_is_described_by(publisher, small_plan
     publisher.begin_plan(small_plan.executor)
     root, action, motion = publisher.current_plan().nodes
     assert root.parameters == {}
-    assert action.parameters == {"torso_state": TorsoState.HIGH.name}
+    assert action.parameters == {
+        "threshold": str(small_plan.action.threshold),
+        "torso_state": TorsoState.HIGH.name,
+    }
     assert motion.label == type(small_plan.motion).__name__
 
 

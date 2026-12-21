@@ -294,6 +294,46 @@ ACTIONS = (
         "coraplex.robot_plans.actions.composite.tool_based.WipingAction",
         ("WipingAction",),
     ),
+    PinnedClass(
+        "detect_seats",
+        "coraplex.robot_plans.actions.core.misc.DetectSeatsAction",
+        ("DetectSeatsAction",),
+    ),
+    PinnedClass(
+        "get_ready_to_drive",
+        "coraplex.robot_plans.actions.core.navigation.GetReadyToDriveAction",
+        ("GetReadyToDriveAction",),
+    ),
+    PinnedClass(
+        "localize",
+        "coraplex.robot_plans.actions.core.navigation.LocalizeAction",
+        ("LocalizeAction",),
+    ),
+    PinnedClass(
+        "look_at_while_driving",
+        "coraplex.robot_plans.actions.core.navigation.LookAtWhileDrivingAction",
+        ("LookAtWhileDrivingAction",),
+    ),
+    PinnedClass(
+        "navigate_and_look_at",
+        "coraplex.robot_plans.actions.composite.facing.NavigateAndLookAtAction",
+        ("NavigateAndLookAtAction",),
+    ),
+    PinnedClass(
+        "search_room",
+        "coraplex.robot_plans.actions.composite.searching.SearchRoomAction",
+        ("SearchRoomAction",),
+    ),
+    PinnedClass(
+        "search_surface",
+        "coraplex.robot_plans.actions.composite.searching.SearchSurfaceAction",
+        ("SearchSurfaceAction",),
+    ),
+    PinnedClass(
+        "talk",
+        "coraplex.robot_plans.actions.core.speech.TalkAction",
+        ("TalkAction",),
+    ),
 )
 """
 The native actions a plan step names.
