@@ -1,12 +1,13 @@
 """
 Orders the steps of GPSR tasks into room visits, so the robot changes rooms as rarely as
-possible while the steps of each task keep their order.
+possible while the steps of each task keep their order and it carries one object at a
+time.
 """
 
 from __future__ import annotations
 
 from dataclasses import dataclass, field
-from itertools import pairwise
+from itertools import combinations, pairwise, product
 
 from ortools.sat.python import cp_model
 
@@ -51,7 +52,7 @@ class RoomVisit:
 # %% room visit model
 
 
-@dataclass
+@dataclass(kw_only=True)
 class RoomVisitModel:
     """
     The constraint model whose solutions assign every step of :attr:`commands` to a
@@ -91,6 +92,9 @@ class RoomVisitModel:
     """
 
     def __post_init__(self) -> None:
+        """
+        Create the variables of the model, and constrain them to valid room visits.
+        """
         self.visit_goes_to = {
             (visit, room): self.model.NewBoolVar(
                 f"visit_{visit}_goes_to_{room.__name__}"
@@ -106,6 +110,7 @@ class RoomVisitModel:
         self.add_visit_constraints()
         self.add_step_constraints()
         self.add_task_order_constraints()
+        self.add_one_hand_constraints()
         self.model.Minimize(sum(self.visit_goes_to.values()))
 
     @property
@@ -182,6 +187,26 @@ class RoomVisitModel:
                     self.visit_index_of(step) <= self.visit_index_of(next_step)
                 )
 
+    def add_one_hand_constraints(self) -> None:
+        """
+        The robot puts down what it carries for one task before it picks something up
+        for another one, since it holds one object at a time.
+        """
+        for earlier_command, later_command in combinations(self.commands, 2):
+            for earlier, later in product(
+                earlier_command.carries, later_command.carries
+            ):
+                is_in_arrival_order = self.model.NewBoolVar("carries_in_arrival_order")
+                self.model.Add(
+                    self.visit_index_of(earlier.put_down)
+                    <= self.visit_index_of(later.pick_up)
+                ).OnlyEnforceIf(is_in_arrival_order)
+                # Within a visit the steps of the earlier command come first.
+                self.model.Add(
+                    self.visit_index_of(later.put_down)
+                    < self.visit_index_of(earlier.pick_up)
+                ).OnlyEnforceIf(is_in_arrival_order.Not())
+
     def solve(self, search_time_limit: float) -> list[RoomVisit]:
         """
         :param search_time_limit: How long the solver may search, in seconds.
@@ -215,7 +240,8 @@ class RoomVisitModel:
 class RoomVisitPlanner:
     """
     Orders the steps of tasks into as few room visits as possible, while the steps of
-    each task keep their order.
+    each task keep their order, the steps sharing a visit run in the order the tasks
+    arrived, and the robot carries one object at a time.
     """
 
     search_time_limit: float = 30.0
@@ -226,7 +252,8 @@ class RoomVisitPlanner:
     def transform_plan_by_rooms(self, commands: list[Command]) -> list[RoomVisit]:
         """
         Groups the steps of the given tasks into as few room visits as possible, while
-        the steps of each task keep their order.
+        the steps of each task keep their order, the steps sharing a visit run in the
+        order the tasks arrived, and the robot carries one object at a time.
 
         :param commands: The tasks in the order they arrived.
         :return: The room visits, in the order the rooms are visited.
@@ -246,7 +273,9 @@ class RoomVisitPlanner:
         )
         if len(rooms) == 0:
             raise MissingTasksOrRooms(commands, rooms)
-        return RoomVisitModel(commands, rooms).solve(self.search_time_limit)
+        return RoomVisitModel(commands=commands, rooms=rooms).solve(
+            self.search_time_limit
+        )
 
 
 # %% example
