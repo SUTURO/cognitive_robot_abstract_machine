@@ -13,6 +13,7 @@ import numpy as np
 import pytest
 
 from giskardpy.motion_statechart.tasks.drive_tasks import DifferentialDriveBaseGoal
+from semantic_digital_twin.reasoning.queries import drive_to_free_space
 from semantic_digital_twin.robots.hsrb import HSRB
 
 from ..pytest_environment import runs_in_continuous_integration
@@ -53,12 +54,12 @@ def kitchen_navigation_demo() -> ModuleType:
 # %% driving from room to room
 
 
-def test_the_hsr_drives_from_the_kitchen_through_the_office_into_the_bedroom(
+def test_the_hsr_drives_from_the_kitchen_to_the_free_floor_beside_the_sofa(
     kitchen_navigation_demo,
 ):
     """
-    The kitchen, office and bedroom each have a floor of their own, so the HSR only
-    arrives when its path passes from floor to floor.
+    The kitchen and the living room each have a floor of their own, so the HSR only
+    arrives beside the sofa when its path passes from floor to floor.
     """
     demonstration = kitchen_navigation_demo.KitchenNavigationDemonstration(
         headless=True
@@ -67,11 +68,12 @@ def test_the_hsr_drives_from_the_kitchen_through_the_office_into_the_bedroom(
     world = demonstration.run()
 
     [robot] = world.get_semantic_annotations_by_type(HSRB)
+    [sofa] = world.get_semantic_annotations_by_type(demonstration.second_goal_type)
+    goal = drive_to_free_space(
+        robot=robot, goal=sofa, margin=demonstration.obstacle_clearance
+    )
     base_pose = robot.root.global_pose
     assert (
-        np.hypot(
-            float(base_pose.x) - demonstration.second_goal_x,
-            float(base_pose.y) - demonstration.second_goal_y,
-        )
+        np.hypot(float(base_pose.x - goal.x), float(base_pose.y - goal.y))
         <= DifferentialDriveBaseGoal.threshold
     )
