@@ -35,6 +35,7 @@ from robokudo_msgs.msg import ObjectDesignator
 from typing_extensions import Any
 
 from robokudo.annotators.core import BaseAnnotator
+from robokudo.annotators.exceptions import QueryServerMissing
 from robokudo.cas import CASViews
 from robokudo.defs import LOGGING_IDENTIFIER_QUERY, PACKAGE_NAME
 from robokudo.identifier import BBIdentifier
@@ -54,6 +55,7 @@ from robokudo.types.annotation import (
 )
 from robokudo.types.cv import BoundingBox3D
 from robokudo.types.scene import ObjectHypothesis
+from robokudo.types.tshirt_keypoints import TShirtKeypointAnnotation
 from robokudo.utils.annotation_conversion import (
     BoundingBox3DForShapeSizeConverter,
     Classification2ODConverter,
@@ -67,6 +69,7 @@ from robokudo.utils.annotation_conversion import (
     Sphere2ODConverter,
     StampedPose2ODConverter,
     StampedPosition2ODConverter,
+    TShirtKeypoints2ODConverter,
 )
 from robokudo.utils.error_handling import (
     clear_blackboard_exception,
@@ -133,12 +136,12 @@ class QueryAnnotator(BaseAnnotator):
         feedback about query status.
 
         :return: SUCCESS if query processed, RUNNING if waiting
+        :raises QueryServerMissing: If the annotator was not set up yet.
         """
         self.rk_logger.debug(f"{self.__class__.__name__}.update()")
 
-        assert (
-            self.action_server is not None
-        ), "Action server should be initialized by now."
+        if self.action_server is None:
+            raise QueryServerMissing(annotator_name=self.name)
         query = self.action_server.new_query
         self.rk_logger.debug(f"self.action_server.new_query: {query}")
 
@@ -319,6 +322,7 @@ class GenerateQueryResult(BaseAnnotator):
         self.sphere_converter = Sphere2ODConverter()
         self.location_converter = Location2ODConverter()
         self.bb_size_converter = BoundingBox3DForShapeSizeConverter()
+        self.tshirt_keypoints_converter = TShirtKeypoints2ODConverter()
 
         self.type_converter = {
             SemanticColor: self.color_converter,
@@ -334,6 +338,7 @@ class GenerateQueryResult(BaseAnnotator):
             LocationAnnotation: self.location_converter,
             BoundingBox3D: self.bb_size_converter,
             BoundingBox3DAnnotation: self.bb_size_converter,
+            TShirtKeypointAnnotation: self.tshirt_keypoints_converter,
         }
         self.query_matcher = ObjectHypothesisQueryMatcher()
 

@@ -5,7 +5,6 @@ An analysis engine running in a process of its own, beside the program that quer
 from __future__ import annotations
 
 # %% Imports
-
 import signal
 import subprocess
 import sys
@@ -40,6 +39,12 @@ class AnalysisEngineModule(StrEnum):
     GPSR = "gpsr.gpsr_implementation"
     """
     Answers the queries of the General Purpose Service Robot task.
+    """
+
+    DOING_LAUNDRY = "doing_laundry"
+    """
+    Finds laundry baskets, where to take hold of the laundry in them and the keypoints of
+    T-shirts, in the world it shares with the robot's other processes.
     """
 
 

@@ -1,3 +1,9 @@
+"""
+Running queries through a pipeline and its query action server.
+"""
+
+from __future__ import annotations
+
 # %% Imports
 import logging
 
@@ -31,6 +37,7 @@ from robokudo.annotators.image_preprocessor import ImagePreprocessorAnnotator
 from robokudo.annotators.plane import PlaneAnnotator
 from robokudo.annotators.pointcloud_cluster_extractor import PointCloudClusterExtractor
 from robokudo.annotators.pointcloud_crop import PointcloudCropAnnotator
+from robokudo.annotators.exceptions import QueryServerMissing
 from robokudo.annotators.query import QueryAnnotator, GenerateQueryResult
 from robokudo.pipeline import Pipeline
 
@@ -135,3 +142,19 @@ class TestQueryInterface:
         assert client_result["timed_out"] is False
         assert client_result["goal_status"] is GoalStatus.STATUS_SUCCEEDED
         assert len(client_result["goal_result"].res) == 1
+
+
+# %% Updating before setup
+
+
+def test_a_query_annotator_updated_before_its_setup_reports_the_missing_server() -> (
+    None
+):
+    """
+    A query annotator has no query action server until it is set up, and says so
+    instead of failing an assertion.
+    """
+    annotator = QueryAnnotator()
+
+    with pytest.raises(QueryServerMissing):
+        annotator.update()
