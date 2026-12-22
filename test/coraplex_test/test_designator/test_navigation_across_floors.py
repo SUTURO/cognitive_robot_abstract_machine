@@ -7,6 +7,9 @@ from __future__ import annotations
 import numpy as np
 import pytest
 
+from coraplex.robot_plans.actions.core.exceptions import (
+    NoPathToNavigationGoal,
+)
 from coraplex.robot_plans.actions.core.navigation import (
     PathPlanningNavigateAction,
 )
@@ -109,3 +112,33 @@ def test_path_leads_around_an_obstacle_on_the_straight_line(kitchen_lab):
         np.linalg.norm(outside, axis=1).min()
         >= robot.mobile_base.base_radius + 0.05 - 1e-3
     )
+
+
+def test_a_goal_walled_off_from_the_robot_is_refused(kitchen_lab: World) -> None:
+    """
+    A goal the base can stand at, but that walls on all sides cut off, is a goal the
+    robot cannot reach rather than a crash of the planning.
+    """
+    distance_to_wall, wall_thickness = 0.7, 0.1
+    wall_length = 2 * distance_to_wall + wall_thickness
+    for side, (x_direction, y_direction) in enumerate([(1, 0), (-1, 0), (0, 1), (0, -1)]):
+        BodySpecification.box(
+            name=f"wall_around_goal_{side}",
+            scale=Scale(
+                x=wall_thickness if x_direction else wall_length,
+                y=wall_thickness if y_direction else wall_length,
+                z=1.0,
+            ),
+        ).spawn(
+            world=kitchen_lab,
+            parent_T_self=HomogeneousTransformationMatrix3Dimensional.from_xyz_rpy(
+                x=3.7 + x_direction * distance_to_wall,
+                y=3.2 + y_direction * distance_to_wall,
+                z=0.5,
+            ),
+        )
+
+    with pytest.raises(NoPathToNavigationGoal) as raised:
+        planned_positions(kitchen_lab)
+
+    assert raised.value.goal.position.to_np()[:2] == pytest.approx([3.7, 3.2])

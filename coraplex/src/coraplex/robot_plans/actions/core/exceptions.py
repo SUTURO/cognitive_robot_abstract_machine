@@ -111,6 +111,40 @@ class NavigationGoalOutsideFreeSpace(PlanFailure):
         )
 
 
+@dataclass(kw_only=True)
+class NoPathToNavigationGoal(PlanFailure):
+    """
+    Raised when the base can stand at the goal of a drive along a planned path, but no
+    way through the free space leads there.
+    """
+
+    goal: Pose2Dimensional
+    """
+    The goal the drive was sent to.
+    """
+
+    def error_message(self) -> str:
+        """
+        :return: Where the goal lies, in place of the generic message of
+            :meth:`~coraplex.plans.failures.PlanFailure.error_message`.
+        """
+        return (
+            f"No path through the free space leads to the navigation goal at "
+            f"{self.goal.position}."
+        )
+
+    def suggest_correction(self) -> str:
+        """
+        :return: How to get a path to the goal, where
+            :meth:`~coraplex.plans.failures.PlanFailure.suggest_correction` suggests
+            nothing.
+        """
+        return (
+            "clear the way to the goal, choose a goal connected to where the robot "
+            "stands, or a smaller obstacle clearance."
+        )
+
+
 # %% turning on the spot for the localization
 
 
