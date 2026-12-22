@@ -630,6 +630,33 @@ def test_furniture_is_open_only_once_its_drawer_is_almost_fully_out(
     assert snapshot.open_containers == open_containers
 
 
+def test_two_rooms_of_one_class_stay_apart() -> None:
+    """
+    Each table is in its own bedroom, and the robot stands in the first one.
+    """
+    world = World.create_with_root_body(root_body_name="root")
+    with world.modify_world():
+        for x in (-2.0, 2.0):
+            add_room(world=world, room_class=Bedroom, center_x=x)
+            add_box(
+                world=world,
+                item_class=Table,
+                name=f"table_{x}",
+                center=(x, 0, 0.7),
+                size=(1, 1, 0.04),
+            )
+    add_robot(world=world, x=-2.0)
+
+    snapshot = WorldGraphReader(world=world).read_snapshot()
+
+    assert {
+        place.identifier: place.room_identifier
+        for place in snapshot.world_graph.places
+        if place.label == "table"
+    } == {"table_1": "bedroom_1", "table_2": "bedroom_2"}
+    assert snapshot.robot_location == "bedroom_1"
+
+
 @pytest.mark.parametrize("robot_count", [0, 2])
 def test_snapshot_needs_exactly_one_robot(robot_count: int) -> None:
     """
