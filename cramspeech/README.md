@@ -230,7 +230,7 @@ for plan in instruction_plans.plans:               # one plan per task of the in
 ### Plans that fit the world
 
 `WorldQueryingPlanModel` looks up the world before it plans, so its plans name only rooms and
-furniture that are there. It needs the extra `world`, which reads a CRAM world:
+furniture that are there:
 
 ```python
 from pathlib import Path

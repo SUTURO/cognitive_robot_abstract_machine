@@ -26,7 +26,6 @@ from cramspeech.planning_core.plan_language import (
 from cramspeech.planning_core.world import (
     ObjectNode,
     PlaceNode,
-    RoomKind,
     RoomNode,
     WorldGraph,
     WorldSnapshot,
@@ -44,8 +43,8 @@ def snapshot() -> WorldSnapshot:
     return WorldSnapshot(
         world_graph=WorldGraph(
             rooms=(
-                RoomNode(identifier="kitchen_1", kind=RoomKind.KITCHEN),
-                RoomNode(identifier="bedroom_1", kind=RoomKind.BEDROOM),
+                RoomNode(identifier="kitchen_1", kind="kitchen"),
+                RoomNode(identifier="bedroom_1", kind="bedroom"),
             ),
             places=(
                 PlaceNode(

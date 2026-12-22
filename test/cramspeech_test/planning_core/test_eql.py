@@ -13,7 +13,6 @@ from cramspeech.planning_core.world import (
     ObjectNode,
     PlaceCapability,
     PlaceNode,
-    RoomKind,
     RoomNode,
     WorldGraph,
     WorldSnapshot,
@@ -30,8 +29,8 @@ def world_graph() -> WorldGraph:
     surface = frozenset({PlaceCapability.SUPPORTING_SURFACE})
     return WorldGraph(
         rooms=(
-            RoomNode(identifier="kitchen_1", kind=RoomKind.KITCHEN),
-            RoomNode(identifier="bedroom_1", kind=RoomKind.BEDROOM),
+            RoomNode(identifier="kitchen_1", kind="kitchen"),
+            RoomNode(identifier="bedroom_1", kind="bedroom"),
         ),
         places=(
             PlaceNode(
