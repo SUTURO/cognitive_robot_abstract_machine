@@ -2,8 +2,10 @@
 Open-vocabulary object detection with optional Segment Anything masks.
 """
 
+# %% Imports
 from __future__ import annotations
 
+import logging
 from dataclasses import dataclass, field
 from enum import IntEnum, StrEnum
 from timeit import default_timer
@@ -12,7 +14,8 @@ import cv2
 import numpy
 import py_trees
 import torch
-from transformers import Owlv2Processor, Owlv2ForObjectDetection
+from krrood_image.color import Color, NamedColor
+from transformers import Owlv2ForObjectDetection, Owlv2Processor
 from typing_extensions import TYPE_CHECKING
 from ultralytics import SAM as SegmentAnythingModel
 
@@ -23,12 +26,15 @@ import robokudo.types.scene
 import robokudo.utils.annotator_helper
 import robokudo.utils.cv_helper
 from robokudo.cas import CASViews
+from robokudo.datastructures.annotator_descriptor import AnnotatorDescriptor
+from robokudo.datastructures.annotator_parameters import AnnotatorParameters
 from robokudo.types.scene import ObjectHypothesis
 from robokudo.utils.error_handling import catch_and_raise_to_blackboard
-from semantic_digital_twin.world_description.geometry import Color
 
 if TYPE_CHECKING:
     import numpy.typing as numpy_typing
+
+logger = logging.getLogger(__name__)
 
 
 # %% Detection and segmentation values
@@ -91,66 +97,59 @@ def get_box_text(object_hypothesis: ObjectHypothesis) -> str:
         return f"{object_hypothesis.id}: {best_classification.classname}, {best_classification.confidence:.2f}"
 
 
-# %% Open-vocabulary object detection
+# %% OpenVocabularyObjectDetection parameters
 
 
-@dataclass(eq=False)
+@dataclass(kw_only=True)
+class OpenVocabularyObjectDetectionParameters(AnnotatorParameters):
+    """Settings specific to this annotation operation."""
+
+    classes: list[str] = field(default_factory=lambda: ["Cat", "Dog"])
+    """Text labels to detect in the color image."""
+
+    detection_model: str = "google/owlv2-base-patch16-ensemble"
+    """Pretrained OWLv2 model name or local checkpoint directory."""
+
+    detection_processor: str = "google/owlv2-base-patch16-ensemble"
+    """Pretrained OWLv2 processor name or local checkpoint directory."""
+
+    detection_threshold: float = 0.2
+    """Confidence threshold for retaining detections."""
+
+    segment_anything_model_path: str = "mobile_sam.pt"
+    """Checkpoint for the Segment Anything model."""
+
+    precision_mode: bool = False
+    """Whether to predict object masks with Segment Anything."""
+
+    refine_bounding_boxes: bool = False
+    """Whether to refine boxes when ``precision_mode`` is enabled."""
+
+
+# %% OpenVocabularyObjectDetection descriptor
+
+
+@dataclass(kw_only=True)
+class OpenVocabularyObjectDetectionDescriptor(
+    AnnotatorDescriptor[OpenVocabularyObjectDetectionParameters]
+):
+    """Declarative configuration of :class:`OpenVocabularyObjectDetectionAnnotator`."""
+
+    parameters: OpenVocabularyObjectDetectionParameters = field(
+        default_factory=OpenVocabularyObjectDetectionParameters.from_defaults
+    )
+    """Effective settings initialized from application and annotator defaults."""
+
+
+# %% OpenVocabularyObjectDetection annotator
+
+
+@dataclass(kw_only=True, eq=False)
 class OpenVocabularyObjectDetectionAnnotator(
-    robokudo.annotators.core.ThreadedAnnotator
+    robokudo.annotators.core.ThreadedAnnotator[OpenVocabularyObjectDetectionDescriptor]
 ):
     """
     Detect configured text classes and optionally segment their image regions.
-    """
-
-    class Descriptor(robokudo.annotators.core.BaseAnnotator.Descriptor):
-        class Parameters:
-            def __init__(self):
-                """
-                Set default detection and segmentation settings.
-                """
-                self.classes = ["Cat", "Dog"]
-                """
-                Text labels to detect in the color image.
-                """
-                self.detection_model = "google/owlv2-base-patch16-ensemble"
-                """
-                Pretrained OWLv2 model name or local checkpoint directory.
-                """
-                self.detection_processor = "google/owlv2-base-patch16-ensemble"
-                """
-                Pretrained OWLv2 processor name or local checkpoint directory.
-                """
-                self.detection_threshold = 0.2
-                """
-                Confidence threshold for retaining detections.
-                """
-
-                self.segment_anything_model_path = "mobile_sam.pt"
-                """
-                Checkpoint for the Segment Anything model.
-                """
-                self.precision_mode = False
-                """
-                Whether to predict object masks with Segment Anything.
-                """
-                self.refine_bounding_boxes = False
-                """
-                Whether to refine boxes when ``precision_mode`` is enabled.
-                """
-
-        parameters = Parameters()
-        """
-        Detection and segmentation configuration defaults.
-        """
-
-    name: str = __qualname__
-    """
-    Name of the behaviour-tree node.
-    """
-
-    descriptor: Descriptor = field(default_factory=Descriptor)
-    """
-    Detection and segmentation configuration.
     """
 
     classes: list[str] = field(init=False)
@@ -177,9 +176,9 @@ class OpenVocabularyObjectDetectionAnnotator(
 
     def __post_init__(self) -> None:
         """
-        Initialize the threaded behaviour and load the configured models.
+        Load configured models after :meth:`robokudo.annotators.core.BaseAnnotator.__post_init__`.
         """
-        super().__init__(self.name, self.descriptor)
+        super().__post_init__()
         self.classes = self.descriptor.parameters.classes
         self.model = Owlv2ForObjectDetection.from_pretrained(
             self.descriptor.parameters.detection_model
@@ -200,16 +199,18 @@ class OpenVocabularyObjectDetectionAnnotator(
         :return: ``py_trees.common.Status.SUCCESS`` after processing the color image.
         """
         start_timer = default_timer()
-        image = self.get_cas().get(CASViews.COLOR_IMAGE)
-        object_hypotheses = self.detect_objects(image)
-        visualization = self.visualize_objects(image, object_hypotheses)
+        image = self.get_cas().get(view_name=CASViews.COLOR_IMAGE)
+        object_hypotheses = self.detect_objects(image=image)
+        visualization = self.visualize_objects(
+            image=image, object_hypotheses=object_hypotheses
+        )
         self.get_cas().annotations.extend(object_hypotheses)
-        self.get_annotator_output_struct().set_image(visualization)
+        self.get_annotator_output_struct().set_image(img=visualization)
         self.feedback_message = f"Processing took {default_timer() - start_timer:.4f}s"
         return py_trees.common.Status.SUCCESS
 
     def detect_objects(
-        self, image: numpy_typing.NDArray[numpy.uint8]
+        self, *, image: numpy_typing.NDArray[numpy.uint8]
     ) -> list[ObjectHypothesis]:
         """
         Detect configured classes with optional masks cropped to their regions.
@@ -245,7 +246,7 @@ class OpenVocabularyObjectDetectionAnnotator(
                 for coordinate in box.tolist()
             ]
             confidence = round(score.item(), confidence_decimal_places)
-            self.rk_logger.info(
+            logger.info(
                 f"Detected {self.classes[label]} with confidence {confidence} at location {box}"
             )
             left, top, right, bottom = box
@@ -255,9 +256,9 @@ class OpenVocabularyObjectDetectionAnnotator(
             object_hypothesis.roi.roi.width = int(right - left)
             object_hypothesis.roi.roi.height = int(bottom - top)
             if self.descriptor.parameters.precision_mode:
-                object_hypothesis.roi.mask = self.predict_mask(image, box)
+                object_hypothesis.roi.mask = self.predict_mask(image=image, box=box)
                 if self.descriptor.parameters.refine_bounding_boxes:
-                    self.refine_bounding_box(object_hypothesis)
+                    self.refine_bounding_box(object_hypothesis=object_hypothesis)
                 object_hypothesis.roi.mask = robokudo.utils.cv_helper.crop_image_roi(
                     object_hypothesis.roi.mask, object_hypothesis.roi
                 )
@@ -272,7 +273,7 @@ class OpenVocabularyObjectDetectionAnnotator(
         return object_hypotheses
 
     def predict_mask(
-        self, image: numpy_typing.NDArray[numpy.uint8], box: list[float]
+        self, *, image: numpy_typing.NDArray[numpy.uint8], box: list[float]
     ) -> numpy_typing.NDArray[numpy.uint8]:
         """
         Predict a mask at the original color-image resolution.
@@ -287,7 +288,7 @@ class OpenVocabularyObjectDetectionAnnotator(
         mask = result.masks.data.cpu().numpy()[0].astype(numpy.uint8)
         return mask * numpy.iinfo(numpy.uint8).max
 
-    def refine_bounding_box(self, object_hypothesis: ObjectHypothesis) -> None:
+    def refine_bounding_box(self, *, object_hypothesis: ObjectHypothesis) -> None:
         """
         Adjust a hypothesis's bounding box to the first contour of its mask.
 
@@ -300,16 +301,17 @@ class OpenVocabularyObjectDetectionAnnotator(
         )
         if not contours:
             return
-        self.rk_logger.info(f"Attempting to fix {object_hypothesis.roi.roi}")
+        logger.info(f"Attempting to fix {object_hypothesis.roi.roi}")
         left, top, width, height = cv2.boundingRect(contours[0])
         object_hypothesis.roi.roi.pos.x = int(left)
         object_hypothesis.roi.roi.pos.y = int(top)
         object_hypothesis.roi.roi.width = int(width)
         object_hypothesis.roi.roi.height = int(height)
-        self.rk_logger.info(f"After fix: {object_hypothesis.roi.roi}")
+        logger.info(f"After fix: {object_hypothesis.roi.roi}")
 
     def visualize_objects(
         self,
+        *,
         image: numpy_typing.NDArray[numpy.uint8],
         object_hypotheses: list[ObjectHypothesis],
     ) -> numpy_typing.NDArray[numpy.uint8]:
@@ -328,15 +330,15 @@ class OpenVocabularyObjectDetectionAnnotator(
         if not self.descriptor.parameters.precision_mode:
             return visualization
         palette = (
-            Color.BLUE(),
-            Color.GREEN(),
-            Color.RED(),
-            Color.MAGENTA(),
-            Color.CYAN(),
+            NamedColor.BLUE.color,
+            NamedColor.GREEN.color,
+            NamedColor.RED.color,
+            NamedColor.MAGENTA.color,
+            NamedColor.CYAN.color,
         )
         # Convert normalized RGB colors to OpenCV's byte-valued BGR.
         mask_colors = numpy.rint(
-            numpy.array([color.to_rgb()[::-1] for color in palette])
+            numpy.array([color.to_red_green_blue()[::-1] for color in palette])
             * numpy.iinfo(numpy.uint8).max
         ).astype(numpy.uint8)
         for index, object_hypothesis in enumerate(object_hypotheses):

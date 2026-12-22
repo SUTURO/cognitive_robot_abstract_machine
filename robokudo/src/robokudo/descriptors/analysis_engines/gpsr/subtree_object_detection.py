@@ -5,12 +5,18 @@ The object detection shared by the GPSR object subtrees.
 from __future__ import annotations
 
 # %% Imports
+from robokudo.annotators.outlier_removal_objecthypothesis import (
+    OutlierRemovalOnObjectHypothesisDescriptor,
+)
+from robokudo.annotators.yolo_annotator import YoloDescriptor
 import py_trees.composites
 import py_trees.decorators
 
 import robokudo.analysis_engine
-from robokudo.annotators.cas_check import CASCheckOHExists
-from robokudo.annotators.cluster_pose_bb import ClusterPoseBBAnnotator
+from robokudo.annotators.cas_check import CASCheckObjectHypothesisExists
+from robokudo.annotators.cluster_pose_bounding_box import (
+    ClusterPoseBoundingBoxAnnotator,
+)
 from robokudo.annotators.outlier_removal_objecthypothesis import (
     OutlierRemovalOnObjectHypothesisAnnotator,
 )
@@ -77,7 +83,7 @@ class Subtree(robokudo.analysis_engine.SubtreeInterface):
         """
         :return: The sequence that detects objects and adds their poses and semantic types.
         """
-        yolo_descriptor = YoloAnnotator.Descriptor()
+        yolo_descriptor = YoloDescriptor()
         yolo_descriptor.parameters.precision_mode = True
         yolo_descriptor.parameters.ros_package_name = "robokudo_suturo"
         yolo_descriptor.parameters.weights_path = f"weights/{self.model}.pt"
@@ -86,28 +92,28 @@ class Subtree(robokudo.analysis_engine.SubtreeInterface):
         )
         yolo_descriptor.parameters.threshold = 0.6
 
-        outlier_removal_descriptor = (
-            OutlierRemovalOnObjectHypothesisAnnotator.Descriptor()
+        outlier_removal_descriptor = OutlierRemovalOnObjectHypothesisDescriptor()
+        outlier_removal_descriptor.parameters.clustering_minimum_point_count = 90
+        outlier_removal_descriptor.parameters.clustering_epsilon = 0.02
+        outlier_removal_descriptor.parameters.statistical_neighbor_count = 300
+        outlier_removal_descriptor.parameters.statistical_standard_deviation_ratio = (
+            0.45
         )
-        outlier_removal_descriptor.parameters.dbscan_neighbors = 90
-        outlier_removal_descriptor.parameters.dbscan_epsilon = 0.02
-        outlier_removal_descriptor.parameters.stat_neighbors = 300
-        outlier_removal_descriptor.parameters.stat_std = 0.45
         outlier_removal_descriptor.parameters.skip_removal_on_classes = (
             self.skip_outlier_removal_classes
         )
 
         object_processing = py_trees.composites.Sequence(
-            "object_processing", memory=True
+            name="object_processing", memory=True
         )
         object_processing.add_children(
             [
-                CASCheckOHExists(name="ObjectHypothesesFound"),
+                CASCheckObjectHypothesisExists(name="ObjectHypothesesFound"),
                 OutlierRemovalOnObjectHypothesisAnnotator(
                     name=self.outlier_removal_name,
                     descriptor=outlier_removal_descriptor,
                 ),
-                ClusterPoseBBAnnotator(),
+                ClusterPoseBoundingBoxAnnotator(),
                 TypeMappingAnnotator(),
             ]
         )
@@ -115,14 +121,14 @@ class Subtree(robokudo.analysis_engine.SubtreeInterface):
         # answer, any other failure of the processing still fails the query
         empty_scene = py_trees.decorators.Inverter(
             name="NoObjectHypotheses",
-            child=CASCheckOHExists(name="AnyObjectHypothesis"),
+            child=CASCheckObjectHypothesisExists(name="AnyObjectHypothesis"),
         )
         processing_unless_empty = py_trees.composites.Selector(
             "object_processing_unless_empty", memory=True
         )
         processing_unless_empty.add_children([object_processing, empty_scene])
 
-        sequence = py_trees.composites.Sequence("object_detection", memory=True)
+        sequence = py_trees.composites.Sequence(name="object_detection", memory=True)
         sequence.add_children(
             [
                 YoloAnnotator(descriptor=yolo_descriptor),

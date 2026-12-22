@@ -16,7 +16,7 @@ from coraplex.robot_plans.actions.composite.folding import (
     SleevesInSideOver,
     TwoFold,
 )
-from krrood_spatial_math.spatial_types import Point3
+from krrood_spatial_math.spatial_types import Point3Dimensional
 from semantic_digital_twin.semantic_annotations.exceptions import (
     LandmarkPositionUnknown,
 )
@@ -35,7 +35,7 @@ def t_shirt() -> TShirt:
     """
     :return: A T-shirt in a world of its own, none of its landmarks known.
     """
-    world = World.create_with_root_body("root")
+    world = World.create_with_root_body(root_body_name="root")
     with world.modify_world():
         return TShirt.create_with_new_body_in_world(name="t_shirt", world=world)
 
@@ -64,7 +64,7 @@ def spread_out_t_shirt(t_shirt: TShirt) -> TShirt:
             landmark_positions=[
                 TShirtLandmarkPosition(
                     landmark=landmark,
-                    position=Point3(x, y, 0.0, reference_frame=root),
+                    position=Point3Dimensional(x, y, 0.0, reference_frame=root),
                 )
                 for landmark, (x, y) in {**right_side, **mirrored}.items()
             ]

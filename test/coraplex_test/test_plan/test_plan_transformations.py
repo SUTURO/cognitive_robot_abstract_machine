@@ -92,7 +92,8 @@ from semantic_digital_twin.semantic_annotations.semantic_annotations import (
     Spoon,
 )
 from semantic_digital_twin.datastructures.prefixed_name import PrefixedName
-from krrood_spatial_math.spatial_types import Pose, Pose2D
+from krrood_spatial_math.spatial_types import Pose3Dimensional
+from krrood_spatial_math.spatial_types_2_dimensional import Pose2Dimensional
 from semantic_digital_twin.world import World
 from semantic_digital_twin.world_description.connections import FixedConnection
 from semantic_digital_twin.world_description.world_entity import Body
@@ -101,6 +102,7 @@ from ..test_transporting import pick_and_place_of_the_milk
 from ...plan_running import (
     context_of,
     robot_executor,
+    robot_executor_moving_fingers_with_goals,
     simulated_executor,
     statechart_of,
 )
@@ -125,7 +127,7 @@ def rewritten(
     executor = executor_for(
         [*extensions, PlanRewriting(transformations=list(plan_transformations))]
     )
-    executor.prepare(statechart_of(executor, plan))
+    executor.prepare(statechart=statechart_of(executor, plan))
     return plan
 
 
@@ -141,7 +143,7 @@ def prepared_plan_nodes(
     executor = simulated_executor(
         [*extensions, PlanRewriting(transformations=list(plan_transformations))]
     )
-    executor.prepare(statechart_of(executor, plan))
+    executor.prepare(statechart=statechart_of(executor, plan))
     return executor.plan_nodes
 
 
@@ -180,7 +182,7 @@ def gripper_goal(end_effector: EndEffector, state: GripperState) -> MoveFingers:
     :return: A new goal moving the gripper of `end_effector` to `state`.
     """
     return MoveFingers.create_gripper_goal(
-        configuration=end_effector.default_configuration(state)
+        configuration=end_effector.default_configuration(state_type=state)
     )
 
 
@@ -195,7 +197,7 @@ def joint_goal_of(torso_move: MoveTorsoAction) -> JointPositionList:
 # %% transformations under test
 
 
-@dataclass
+@dataclass(kw_only=True)
 class MoveGrippersBeforeTorsoMotion(SequentialInsertion[MoveTorsoAction]):
     """
     Puts two distinguishable gripper goals in front of the goal a torso move expands
@@ -206,20 +208,20 @@ class MoveGrippersBeforeTorsoMotion(SequentialInsertion[MoveTorsoAction]):
     def position(self) -> InsertionPosition:
         return InsertionPosition.BEFORE
 
-    def is_applicable(self, plan_node: MoveTorsoAction) -> bool:
+    def is_applicable(self, *, plan_node: MoveTorsoAction) -> bool:
         return True
 
-    def anchor(self, plan_node: MoveTorsoAction) -> StatechartNode:
+    def anchor(self, *, plan_node: MoveTorsoAction) -> StatechartNode:
         return joint_goal_of(plan_node)
 
-    def nodes_to_insert(self, plan_node: MoveTorsoAction) -> list[StatechartNode]:
+    def nodes_to_insert(self, *, plan_node: MoveTorsoAction) -> list[StatechartNode]:
         return [
             gripper_goal(plan_node.robot.left_arm.end_effector, GripperState.OPEN),
             gripper_goal(plan_node.robot.right_arm.end_effector, GripperState.CLOSE),
         ]
 
 
-@dataclass
+@dataclass(kw_only=True)
 class MoveGrippersAfterTorsoMotion(MoveGrippersBeforeTorsoMotion):
     """
     Puts the same gripper goals behind that goal instead.
@@ -230,7 +232,7 @@ class MoveGrippersAfterTorsoMotion(MoveGrippersBeforeTorsoMotion):
         return InsertionPosition.AFTER
 
 
-@dataclass
+@dataclass(kw_only=True)
 class ParkArmsBeforeTorsoMotion(SequentialInsertion[MoveTorsoAction]):
     """
     Puts an action, which expands in turn, in front of the goal a torso move expands
@@ -241,17 +243,17 @@ class ParkArmsBeforeTorsoMotion(SequentialInsertion[MoveTorsoAction]):
     def position(self) -> InsertionPosition:
         return InsertionPosition.BEFORE
 
-    def is_applicable(self, plan_node: MoveTorsoAction) -> bool:
+    def is_applicable(self, *, plan_node: MoveTorsoAction) -> bool:
         return True
 
-    def anchor(self, plan_node: MoveTorsoAction) -> StatechartNode:
+    def anchor(self, *, plan_node: MoveTorsoAction) -> StatechartNode:
         return joint_goal_of(plan_node)
 
-    def nodes_to_insert(self, plan_node: MoveTorsoAction) -> list[StatechartNode]:
+    def nodes_to_insert(self, *, plan_node: MoveTorsoAction) -> list[StatechartNode]:
         return [ParkArmsAction(arms=plan_node.robot.all_arms)]
 
 
-@dataclass
+@dataclass(kw_only=True)
 class MoveGripperLastInTheReachBody(SequentialInsertion[ReachAction]):
     """
     Puts a gripper goal at the end of the sequence a reach expands into.
@@ -261,13 +263,13 @@ class MoveGripperLastInTheReachBody(SequentialInsertion[ReachAction]):
     def position(self) -> InsertionPosition:
         return InsertionPosition.AFTER
 
-    def is_applicable(self, plan_node: ReachAction) -> bool:
+    def is_applicable(self, *, plan_node: ReachAction) -> bool:
         return True
 
-    def anchor(self, plan_node: ReachAction) -> StatechartNode:
+    def anchor(self, *, plan_node: ReachAction) -> StatechartNode:
         return plan_node.nodes[-1]
 
-    def nodes_to_insert(self, plan_node: ReachAction) -> list[StatechartNode]:
+    def nodes_to_insert(self, *, plan_node: ReachAction) -> list[StatechartNode]:
         return [
             gripper_goal(plan_node.robot.right_arm.end_effector, GripperState.CLOSE)
         ]
@@ -295,27 +297,27 @@ def detect_actions_of(plan: StatechartNode) -> list[DetectAction]:
 # %% what makes a transformation
 
 
-@dataclass
+@dataclass(kw_only=True)
 class TransformationWithoutRewrite(PlanTransformation[MoveTorsoAction]):
     """
     Says which nodes it applies to without saying how to rewrite the plan around them.
     """
 
-    def is_applicable(self, plan_node: MoveTorsoAction) -> bool:
+    def is_applicable(self, *, plan_node: MoveTorsoAction) -> bool:
         return True
 
 
-@dataclass
+@dataclass(kw_only=True)
 class TransformationWithoutApplicability(PlanTransformation[MoveTorsoAction]):
     """
     Rewrites the plan without saying whether the case at hand needs it.
     """
 
-    def apply(self, plan_node: MoveTorsoAction) -> None:
+    def apply(self, *, plan_node: MoveTorsoAction) -> None:
         pass
 
 
-@dataclass
+@dataclass(kw_only=True)
 class MoveGripperBeforeEveryAction(SequentialInsertion[Action]):
     """
     Puts a gripper goal in front of every action, whatever its type.
@@ -325,54 +327,54 @@ class MoveGripperBeforeEveryAction(SequentialInsertion[Action]):
     def position(self) -> InsertionPosition:
         return InsertionPosition.BEFORE
 
-    def is_applicable(self, plan_node: Action) -> bool:
+    def is_applicable(self, *, plan_node: Action) -> bool:
         return True
 
-    def anchor(self, plan_node: Action) -> StatechartNode:
+    def anchor(self, *, plan_node: Action) -> StatechartNode:
         return plan_node
 
-    def nodes_to_insert(self, plan_node: Action) -> list[StatechartNode]:
+    def nodes_to_insert(self, *, plan_node: Action) -> list[StatechartNode]:
         return [
             gripper_goal(plan_node.robot.right_arm.end_effector, GripperState.CLOSE)
         ]
 
 
-@dataclass
+@dataclass(kw_only=True)
 class TransformationWithoutPosition(SequentialInsertion[MoveTorsoAction]):
     """
     Inserts nodes without saying where they go.
     """
 
-    def anchor(self, plan_node: MoveTorsoAction) -> StatechartNode:
+    def anchor(self, *, plan_node: MoveTorsoAction) -> StatechartNode:
         return plan_node
 
-    def nodes_to_insert(self, plan_node: MoveTorsoAction) -> list[StatechartNode]:
+    def nodes_to_insert(self, *, plan_node: MoveTorsoAction) -> list[StatechartNode]:
         return [gripper_goal(plan_node.robot.left_arm.end_effector, GripperState.OPEN)]
 
 
-@dataclass
+@dataclass(kw_only=True)
 class TransformationWithoutMatchedType(PlanTransformation):
     """
     Rewrites nothing and binds no type, to be asked what it matches.
     """
 
-    def is_applicable(self, plan_node: StatechartNode) -> bool:
+    def is_applicable(self, *, plan_node: StatechartNode) -> bool:
         return True
 
-    def apply(self, plan_node: StatechartNode) -> None:
+    def apply(self, *, plan_node: StatechartNode) -> None:
         pass
 
 
-@dataclass
+@dataclass(kw_only=True)
 class TransformationOnAnUnmatchableType(PlanTransformation[GraspCandidate]):
     """
     Binds a type that is no statechart node.
     """
 
-    def is_applicable(self, plan_node: StatechartNode) -> bool:
+    def is_applicable(self, *, plan_node: StatechartNode) -> bool:
         return True
 
-    def apply(self, plan_node: StatechartNode) -> None:
+    def apply(self, *, plan_node: StatechartNode) -> None:
         pass
 
 
@@ -392,7 +394,7 @@ def test_a_transformation_bound_to_an_unmatchable_type_is_rejected() -> None:
     """
     with pytest.raises(CannotMatchOnType):
         TransformationOnAnUnmatchableType().matches_node(
-            MoveTorsoAction(torso_state=TorsoState.HIGH)
+            plan_node=MoveTorsoAction(torso_state=TorsoState.HIGH)
         )
 
 
@@ -423,7 +425,7 @@ def test_a_transformation_that_says_no_position_cannot_be_built():
         TransformationWithoutPosition()
 
 
-@dataclass
+@dataclass(kw_only=True)
 class MoveGripperBeforeHighTorso(SequentialInsertion[MoveTorsoAction]):
     """
     Puts a gripper goal in front of a torso move, but only when the torso goes up.
@@ -433,13 +435,13 @@ class MoveGripperBeforeHighTorso(SequentialInsertion[MoveTorsoAction]):
     def position(self) -> InsertionPosition:
         return InsertionPosition.BEFORE
 
-    def is_applicable(self, plan_node: MoveTorsoAction) -> bool:
+    def is_applicable(self, *, plan_node: MoveTorsoAction) -> bool:
         return plan_node.torso_state is TorsoState.HIGH
 
-    def anchor(self, plan_node: MoveTorsoAction) -> StatechartNode:
+    def anchor(self, *, plan_node: MoveTorsoAction) -> StatechartNode:
         return joint_goal_of(plan_node)
 
-    def nodes_to_insert(self, plan_node: MoveTorsoAction) -> list[StatechartNode]:
+    def nodes_to_insert(self, *, plan_node: MoveTorsoAction) -> list[StatechartNode]:
         return [gripper_goal(plan_node.robot.left_arm.end_effector, GripperState.OPEN)]
 
 
@@ -514,8 +516,8 @@ def test_a_transformation_bound_to_an_action_type_selects_the_actions_of_it(
     parking = ParkArmsAction(arms=view.all_arms)
 
     assert transformation.matched_type is MoveTorsoAction
-    assert transformation.matches_node(torso)
-    assert not transformation.matches_node(parking)
+    assert transformation.matches_node(plan_node=torso)
+    assert not transformation.matches_node(plan_node=parking)
 
 
 def test_a_transformation_bound_to_the_base_type_selects_every_action(
@@ -530,8 +532,8 @@ def test_a_transformation_bound_to_the_base_type_selects_every_action(
     torso = MoveTorsoAction(torso_state=TorsoState.HIGH)
 
     assert transformation.matched_type is Action
-    assert transformation.matches_node(torso)
-    assert not transformation.matches_node(Sequence(nodes=[torso]))
+    assert transformation.matches_node(plan_node=torso)
+    assert not transformation.matches_node(plan_node=Sequence(nodes=[torso]))
 
 
 # %% inserting
@@ -624,7 +626,7 @@ def test_the_detection_asks_for_the_object_being_reached_for(pr2_apartment_conte
     something else does not query for the wrong thing.
     """
     world, view, extensions = pr2_apartment_context
-    milk = world.get_semantic_annotations_by_type(Milk)[0]
+    milk = world.get_semantic_annotations_by_type(semantic_annotation_type=Milk)[0]
     plan_transformations = [DetectBeforeGrasp()]
 
     plan = rewritten(reach_action(milk, view), extensions, plan_transformations)
@@ -639,7 +641,7 @@ def test_the_perception_precedes_the_final_approach(pr2_apartment_context):
     the detection go in front of the reach's last step.
     """
     world, view, extensions = pr2_apartment_context
-    milk = world.get_semantic_annotations_by_type(Milk)[0]
+    milk = world.get_semantic_annotations_by_type(semantic_annotation_type=Milk)[0]
     plan_transformations = [DetectBeforeGrasp()]
 
     plan = rewritten(reach_action(milk, view), extensions, plan_transformations)
@@ -660,7 +662,7 @@ def test_the_perception_precedes_the_final_approach_a_step_was_put_behind(
     transformation put behind it does not take its place.
     """
     world, view, extensions = pr2_apartment_context
-    milk = world.get_semantic_annotations_by_type(Milk)[0]
+    milk = world.get_semantic_annotations_by_type(semantic_annotation_type=Milk)[0]
     plan_transformations = [MoveGripperLastInTheReachBody(), DetectBeforeGrasp()]
 
     plan = rewritten(reach_action(milk, view), extensions, plan_transformations)
@@ -682,7 +684,7 @@ def test_the_perception_precedes_the_final_approach_of_a_straight_reach(
     found, also where the Stretch runs the reach's steps beside the hold of its base.
     """
     world, view, extensions = stretch_apartment_context
-    milk = world.get_semantic_annotations_by_type(Milk)[0]
+    milk = world.get_semantic_annotations_by_type(semantic_annotation_type=Milk)[0]
     plan_transformations = [DetectBeforeGrasp()]
 
     plan = rewritten(
@@ -708,10 +710,10 @@ def test_the_perception_precedes_the_final_approach_of_a_straight_reach(
 
 def test_a_reach_not_yet_expanded_has_no_final_approach(pr2_apartment_context):
     world, view, extensions = pr2_apartment_context
-    milk = world.get_semantic_annotations_by_type(Milk)[0]
+    milk = world.get_semantic_annotations_by_type(semantic_annotation_type=Milk)[0]
 
     with pytest.raises(ReachHasNoFinalApproach):
-        DetectBeforeGrasp().final_approach(reach_action(milk, view))
+        DetectBeforeGrasp().final_approach(plan_node=reach_action(milk, view))
 
 
 def test_a_reach_does_not_perceive_without_the_transformation(
@@ -722,7 +724,7 @@ def test_a_reach_does_not_perceive_without_the_transformation(
     the caller did not ask for.
     """
     world, view, extensions = pr2_apartment_context
-    milk = world.get_semantic_annotations_by_type(Milk)[0]
+    milk = world.get_semantic_annotations_by_type(semantic_annotation_type=Milk)[0]
 
     plan = rewritten(reach_action(milk, view), extensions)
 
@@ -735,7 +737,7 @@ def test_a_transformation_on_reaches_also_fires_inside_a_pick_up(pr2_apartment_c
     reaches reaches it without the pick-up having to pass anything down.
     """
     world, view, extensions = pr2_apartment_context
-    milk = world.get_semantic_annotations_by_type(Milk)[0]
+    milk = world.get_semantic_annotations_by_type(semantic_annotation_type=Milk)[0]
     plan_transformations = [DetectBeforeGrasp()]
 
     plan = rewritten(
@@ -764,7 +766,9 @@ def drawer_holding(annotation: HasRootBody, world: World) -> Drawer:
     """
     [drawer] = [
         candidate
-        for candidate in world.get_semantic_annotations_by_type(Drawer)
+        for candidate in world.get_semantic_annotations_by_type(
+            semantic_annotation_type=Drawer
+        )
         if candidate.root is annotation.root.parent_connection.parent
     ]
     return drawer
@@ -813,16 +817,16 @@ def test_the_drawer_is_only_opened_for_an_object_that_lies_in_one(
     the spoon needs the transformation and the pick-up of the milk does not.
     """
     world, view, extensions = pr2_apartment_context
-    spoon = world.get_semantic_annotations_by_type(Spoon)[0]
-    milk = world.get_semantic_annotations_by_type(Milk)[0]
+    spoon = world.get_semantic_annotations_by_type(semantic_annotation_type=Spoon)[0]
+    milk = world.get_semantic_annotations_by_type(semantic_annotation_type=Milk)[0]
     transformation = OpenDrawerBeforePickUp()
 
     in_a_drawer = pick_up_action(spoon, view.right_arm)
     in_the_open = pick_up_action(milk, view.right_arm)
     rewritten(Sequence(nodes=[in_a_drawer, in_the_open]), extensions)
 
-    assert transformation.is_applicable(in_a_drawer)
-    assert not transformation.is_applicable(in_the_open)
+    assert transformation.is_applicable(plan_node=in_a_drawer)
+    assert not transformation.is_applicable(plan_node=in_the_open)
 
 
 def test_a_drawer_reports_how_far_it_stands_open(pr2_apartment_context):
@@ -831,7 +835,7 @@ def test_a_drawer_reports_how_far_it_stands_open(pr2_apartment_context):
     way open at the lower limit of its joint and all of the way at the upper one.
     """
     world, view, extensions = pr2_apartment_context
-    spoon = world.get_semantic_annotations_by_type(Spoon)[0]
+    spoon = world.get_semantic_annotations_by_type(semantic_annotation_type=Spoon)[0]
     drawer = drawer_holding(spoon, world)
     connection = drawer.root.parent_connection
 
@@ -850,19 +854,19 @@ def test_a_drawer_that_already_stands_open_needs_no_opening(pr2_apartment_contex
     stands open leaves the pick-up as it is.
     """
     world, view, extensions = pr2_apartment_context
-    spoon = world.get_semantic_annotations_by_type(Spoon)[0]
+    spoon = world.get_semantic_annotations_by_type(semantic_annotation_type=Spoon)[0]
     drawer = drawer_holding(spoon, world)
     transformation = OpenDrawerBeforePickUp()
 
     pick_up = pick_up_action(spoon, view.right_arm)
     rewritten(Sequence(nodes=[pick_up]), extensions)
-    assert transformation.is_applicable(pick_up)
+    assert transformation.is_applicable(plan_node=pick_up)
 
     connection = drawer.root.parent_connection
     connection.position = connection.dof.limits.upper.position
     world.notify_state_change()
 
-    assert not transformation.is_applicable(pick_up)
+    assert not transformation.is_applicable(plan_node=pick_up)
 
 
 def test_opening_a_drawer_tries_its_standing_pose_with_the_opening(
@@ -873,10 +877,14 @@ def test_opening_a_drawer_tries_its_standing_pose_with_the_opening(
     pose is tried together with the opening rather than chosen before it.
     """
     world, view, extensions = pr2_apartment_context
-    drawer = drawer_holding(world.get_semantic_annotations_by_type(Spoon)[0], world)
+    drawer = drawer_holding(
+        world.get_semantic_annotations_by_type(semantic_annotation_type=Spoon)[0], world
+    )
 
     [opening] = OpenDrawerBeforeMoveAndPickUp().opening_nodes(
-        drawer, view.right_arm, simulated_executor(extensions).context
+        drawer=drawer,
+        arm=view.right_arm,
+        context=simulated_executor(extensions).context,
     )
 
     assert is_grounding(opening, MoveAndOpenAction)
@@ -889,10 +897,14 @@ def test_opening_a_drawer_stands_where_it_is_opened_from(pr2_apartment_context):
     rather than as close as it would to grasp something that stays put.
     """
     world, view, extensions = pr2_apartment_context
-    drawer = drawer_holding(world.get_semantic_annotations_by_type(Spoon)[0], world)
+    drawer = drawer_holding(
+        world.get_semantic_annotations_by_type(semantic_annotation_type=Spoon)[0], world
+    )
 
     [opening] = OpenDrawerBeforeMoveAndPickUp().opening_nodes(
-        drawer, view.right_arm, simulated_executor(extensions).context
+        drawer=drawer,
+        arm=view.right_arm,
+        context=simulated_executor(extensions).context,
     )
     standing_positions = (
         opening.statement._kwargs_["navigate"]._kwargs_["planar_goal_pose"]._domain_
@@ -910,9 +922,13 @@ def test_opening_a_drawer_faces_the_handle_where_it_is_when_it_opens_it(
     handle where that left it rather than where it was when the opening was built.
     """
     world, view, extensions = pr2_apartment_context
-    drawer = drawer_holding(world.get_semantic_annotations_by_type(Spoon)[0], world)
+    drawer = drawer_holding(
+        world.get_semantic_annotations_by_type(semantic_annotation_type=Spoon)[0], world
+    )
     [opening] = OpenDrawerBeforeMoveAndPickUp().opening_nodes(
-        drawer, view.right_arm, simulated_executor(extensions).context
+        drawer=drawer,
+        arm=view.right_arm,
+        context=simulated_executor(extensions).context,
     )
 
     drawer.root.parent_connection.position = OPENED_DRAWER_POSITION
@@ -924,7 +940,9 @@ def test_opening_a_drawer_faces_the_handle_where_it_is_when_it_opens_it(
         facing["look_at"]._kwargs_["look_target"],
     ]:
         np.testing.assert_allclose(
-            world.transform(target, world.root).position.to_np(),
+            world.transform(
+                spatial_object=target, target_frame=world.root
+            ).position.to_np(),
             drawer.handle.root.global_pose.position.to_np(),
         )
 
@@ -937,12 +955,12 @@ def test_the_drawer_is_opened_before_a_move_and_pick_up_rather_than_inside_it(
     precedes the whole step, whose own drive then positions the robot at the object.
     """
     world, view, extensions = pr2_apartment_context
-    spoon = world.get_semantic_annotations_by_type(Spoon)[0]
+    spoon = world.get_semantic_annotations_by_type(semantic_annotation_type=Spoon)[0]
     drawer = drawer_holding(spoon, world)
     plan_transformations = [OpenDrawerBeforeMoveAndPickUp()]
 
     move_and_pick_up = MoveAndPickUpAction.from_standing_position(
-        standing_position=Pose2D(reference_frame=world.root),
+        standing_position=Pose2Dimensional(reference_frame=world.root),
         grasp=spoon.grasp_candidates()[0],
         arm=view.right_arm,
     )
@@ -964,7 +982,7 @@ def test_the_drawer_the_object_lies_in_is_opened_before_the_pick_up(
     pick-up, followed by the drive back to where the object can be reached from.
     """
     world, view, extensions = pr2_apartment_context
-    spoon = world.get_semantic_annotations_by_type(Spoon)[0]
+    spoon = world.get_semantic_annotations_by_type(semantic_annotation_type=Spoon)[0]
     drawer = drawer_holding(spoon, world)
     plan_transformations = [OpenDrawerBeforePickUp()]
 
@@ -988,7 +1006,7 @@ def test_the_actions_beside_the_pick_up_are_expanded(pr2_apartment_context):
     the actions in it are expanded all the same.
     """
     world, view, extensions = pr2_apartment_context
-    spoon = world.get_semantic_annotations_by_type(Spoon)[0]
+    spoon = world.get_semantic_annotations_by_type(semantic_annotation_type=Spoon)[0]
     plan_transformations = [OpenDrawerBeforePickUp()]
 
     plan = rewritten(
@@ -1007,7 +1025,7 @@ def test_the_drawer_is_opened_with_the_arm_that_picks_up(pr2_apartment_context):
     past, so the opening takes the arm the pick-up was given.
     """
     world, view, extensions = pr2_apartment_context
-    spoon = world.get_semantic_annotations_by_type(Spoon)[0]
+    spoon = world.get_semantic_annotations_by_type(semantic_annotation_type=Spoon)[0]
     plan_transformations = [OpenDrawerBeforePickUp()]
 
     pick_up = pick_up_action(spoon, view.left_arm)
@@ -1025,7 +1043,7 @@ def test_an_object_that_lies_in_no_drawer_is_picked_up_unchanged(pr2_apartment_c
     the plan it describes itself.
     """
     world, view, extensions = pr2_apartment_context
-    milk = world.get_semantic_annotations_by_type(Milk)[0]
+    milk = world.get_semantic_annotations_by_type(semantic_annotation_type=Milk)[0]
     plan_transformations = [OpenDrawerBeforePickUp()]
     pick_up = pick_up_action(milk, view.right_arm)
 
@@ -1062,7 +1080,7 @@ def test_the_opening_joins_the_sequence_a_grounded_pick_up_is_a_child_of(
     candidate.
     """
     world, view, extensions = pr2_apartment_context
-    spoon = world.get_semantic_annotations_by_type(Spoon)[0]
+    spoon = world.get_semantic_annotations_by_type(semantic_annotation_type=Spoon)[0]
     drawer = drawer_holding(spoon, world)
     plan_transformations = [ParkArmsBeforeFirstAction()]
     plan_transformations.append(OpenDrawerBeforePickUp())
@@ -1119,7 +1137,7 @@ def test_parking_ends_before_a_first_action_running_in_parallel_starts(
         MoveTorsoAction(torso_state=TorsoState.HIGH),
         SetGripperAction(
             gripper_configuration=view.right_arm.end_effector.default_configuration(
-                GripperState.OPEN
+                state_type=GripperState.OPEN
             )
         ),
     ]
@@ -1146,7 +1164,7 @@ def test_parking_ends_before_a_plan_that_starts_in_parallel(pr2_apartment_contex
             MoveTorsoAction(torso_state=TorsoState.HIGH),
             SetGripperAction(
                 gripper_configuration=view.right_arm.end_effector.default_configuration(
-                    GripperState.OPEN
+                    state_type=GripperState.OPEN
                 )
             ),
         ]
@@ -1191,12 +1209,12 @@ def test_the_drawer_is_opened_once_in_front_of_a_move_and_pick_up_still_to_be_gr
     candidate is tried with the drawer open and the arms out of the way.
     """
     world, view, extensions = pr2_apartment_context
-    spoon = world.get_semantic_annotations_by_type(Spoon)[0]
+    spoon = world.get_semantic_annotations_by_type(semantic_annotation_type=Spoon)[0]
     drawer = drawer_holding(spoon, world)
     plan_transformations = [OpenDrawerBeforeMoveAndPickUp()]
 
     move_and_pick_up = MoveAndPickUpAction.from_graspable_by_closest_grasps(
-        spoon, view.right_arm, context_of(extensions)
+        graspable=spoon, arm=view.right_arm, context=context_of(extensions)
     )
     plan = rewritten(
         Sequence(nodes=[StatementNode(statement=move_and_pick_up)]),
@@ -1220,15 +1238,15 @@ def test_the_drawer_is_opened_in_front_of_a_transports_pick_up_before_it_is_grou
     opened once in front of it instead of with each of its candidates.
     """
     world, view, extensions = pr2_apartment_context
-    spoon = world.get_semantic_annotations_by_type(Spoon)[0]
+    spoon = world.get_semantic_annotations_by_type(semantic_annotation_type=Spoon)[0]
     drawer = drawer_holding(spoon, world)
     plan_transformations = [OpenDrawerBeforeMoveAndPickUp()]
 
     transport = TransportAction.from_graspable_by_closest_grasps(
-        spoon,
-        Pose(reference_frame=world.root),
-        view.right_arm,
-        context_of(extensions),
+        graspable=spoon,
+        goal_pose=Pose3Dimensional(reference_frame=world.root),
+        arm=view.right_arm,
+        context=context_of(extensions),
     )
     plan = rewritten(Sequence(nodes=[transport]), extensions, plan_transformations)
 
@@ -1248,13 +1266,15 @@ def test_a_move_and_pick_up_whose_grasps_are_on_several_objects_is_opened_per_ca
     nothing is opened before grounding; each candidate is rewritten on its own.
     """
     world, view, extensions = pr2_apartment_context
-    spoon = world.get_semantic_annotations_by_type(Spoon)[0]
-    milk = world.get_semantic_annotations_by_type(Milk)[0]
+    spoon = world.get_semantic_annotations_by_type(semantic_annotation_type=Spoon)[0]
+    milk = world.get_semantic_annotations_by_type(semantic_annotation_type=Milk)[0]
     plan_transformations = [OpenDrawerBeforeMoveAndPickUp()]
 
-    standing_pose = Pose(reference_frame=world.root)
+    standing_pose = Pose3Dimensional(reference_frame=world.root)
     move_and_pick_up = a(MoveAndPickUpAction)(
-        navigate=NavigateAction(planar_goal_pose=Pose2D.from_pose(standing_pose)),
+        navigate=NavigateAction(
+            planar_goal_pose=Pose2Dimensional.from_pose(pose=standing_pose)
+        ),
         face_and_look_at=FaceAndLookAtAction(
             face_at=FaceAtAction(look_target=standing_pose),
             look_at=LookAtAction(look_target=standing_pose),
@@ -1285,10 +1305,10 @@ def test_a_move_and_pick_up_of_an_object_in_no_drawer_is_left_alone(
     one first.
     """
     world, view, extensions = pr2_apartment_context
-    milk = world.get_semantic_annotations_by_type(Milk)[0]
+    milk = world.get_semantic_annotations_by_type(semantic_annotation_type=Milk)[0]
     plan_transformations = [OpenDrawerBeforeMoveAndPickUp()]
     move_and_pick_up = MoveAndPickUpAction.from_standing_position(
-        standing_position=Pose2D(reference_frame=world.root),
+        standing_position=Pose2Dimensional(reference_frame=world.root),
         grasp=milk.grasp_candidates()[0],
         arm=view.right_arm,
     )
@@ -1302,13 +1322,13 @@ def test_a_move_and_pick_up_of_an_object_in_no_drawer_is_left_alone(
 
 def test_a_transport_of_an_object_in_no_drawer_is_left_alone(pr2_apartment_context):
     world, view, extensions = pr2_apartment_context
-    milk = world.get_semantic_annotations_by_type(Milk)[0]
+    milk = world.get_semantic_annotations_by_type(semantic_annotation_type=Milk)[0]
     plan_transformations = [OpenDrawerBeforeMoveAndPickUp()]
     transport = TransportAction.from_graspable_by_closest_grasps(
-        milk,
-        Pose(reference_frame=world.root),
-        view.right_arm,
-        context_of(extensions),
+        graspable=milk,
+        goal_pose=Pose3Dimensional(reference_frame=world.root),
+        arm=view.right_arm,
+        context=context_of(extensions),
     )
 
     plan = rewritten(Sequence(nodes=[transport]), extensions, plan_transformations)
@@ -1363,7 +1383,7 @@ def test_the_arms_are_parked_around_every_step_of_a_pick_and_place(
 # %% inserting where no fitting control structure node runs the anchor
 
 
-@dataclass
+@dataclass(kw_only=True)
 class MoveLeftGripperAfterTorso(SequentialInsertion[MoveTorsoAction]):
     """
     Puts a left gripper goal behind a torso move.
@@ -1373,39 +1393,39 @@ class MoveLeftGripperAfterTorso(SequentialInsertion[MoveTorsoAction]):
     def position(self) -> InsertionPosition:
         return InsertionPosition.AFTER
 
-    def is_applicable(self, plan_node: MoveTorsoAction) -> bool:
+    def is_applicable(self, *, plan_node: MoveTorsoAction) -> bool:
         return True
 
-    def anchor(self, plan_node: MoveTorsoAction) -> StatechartNode:
+    def anchor(self, *, plan_node: MoveTorsoAction) -> StatechartNode:
         return plan_node
 
-    def nodes_to_insert(self, plan_node: MoveTorsoAction) -> list[StatechartNode]:
+    def nodes_to_insert(self, *, plan_node: MoveTorsoAction) -> list[StatechartNode]:
         return [gripper_goal(plan_node.robot.left_arm.end_effector, GripperState.OPEN)]
 
 
-@dataclass
+@dataclass(kw_only=True)
 class ParkArmsAfterTorso(MoveLeftGripperAfterTorso):
     """
     Puts an action behind a torso move instead.
     """
 
-    def nodes_to_insert(self, plan_node: MoveTorsoAction) -> list[StatechartNode]:
+    def nodes_to_insert(self, *, plan_node: MoveTorsoAction) -> list[StatechartNode]:
         return [ParkArmsAction(arms=plan_node.robot.all_arms)]
 
 
-@dataclass
+@dataclass(kw_only=True)
 class MoveLeftGripperAlongsideTorso(ParallelInsertion[MoveTorsoAction]):
     """
     Moves the left gripper while the torso moves.
     """
 
-    def is_applicable(self, plan_node: MoveTorsoAction) -> bool:
+    def is_applicable(self, *, plan_node: MoveTorsoAction) -> bool:
         return True
 
-    def anchor(self, plan_node: MoveTorsoAction) -> StatechartNode:
+    def anchor(self, *, plan_node: MoveTorsoAction) -> StatechartNode:
         return plan_node
 
-    def nodes_to_insert(self, plan_node: MoveTorsoAction) -> list[StatechartNode]:
+    def nodes_to_insert(self, *, plan_node: MoveTorsoAction) -> list[StatechartNode]:
         return [gripper_goal(plan_node.robot.left_arm.end_effector, GripperState.OPEN)]
 
 
@@ -1494,7 +1514,7 @@ def test_a_node_inserted_alongside_one_running_in_parallel_joins_that_parallel(
 # %% transformations that collide on one node
 
 
-@dataclass
+@dataclass(kw_only=True)
 class MoveLeftGripperBeforeTorso(SequentialInsertion[MoveTorsoAction]):
     """
     Puts a left gripper goal in front of a torso move.
@@ -1504,23 +1524,23 @@ class MoveLeftGripperBeforeTorso(SequentialInsertion[MoveTorsoAction]):
     def position(self) -> InsertionPosition:
         return InsertionPosition.BEFORE
 
-    def is_applicable(self, plan_node: MoveTorsoAction) -> bool:
+    def is_applicable(self, *, plan_node: MoveTorsoAction) -> bool:
         return True
 
-    def anchor(self, plan_node: MoveTorsoAction) -> StatechartNode:
+    def anchor(self, *, plan_node: MoveTorsoAction) -> StatechartNode:
         return plan_node
 
-    def nodes_to_insert(self, plan_node: MoveTorsoAction) -> list[StatechartNode]:
+    def nodes_to_insert(self, *, plan_node: MoveTorsoAction) -> list[StatechartNode]:
         return [gripper_goal(plan_node.robot.left_arm.end_effector, GripperState.OPEN)]
 
 
-@dataclass
+@dataclass(kw_only=True)
 class MoveRightGripperBeforeTorso(MoveLeftGripperBeforeTorso):
     """
     Puts a right gripper goal there instead.
     """
 
-    def nodes_to_insert(self, plan_node: MoveTorsoAction) -> list[StatechartNode]:
+    def nodes_to_insert(self, *, plan_node: MoveTorsoAction) -> list[StatechartNode]:
         return [
             gripper_goal(plan_node.robot.right_arm.end_effector, GripperState.CLOSE)
         ]
@@ -1624,7 +1644,8 @@ def shutting_goals_of(plan: StatechartNode) -> list[MoveGripper]:
         node
         for node in plan.descendants
         if isinstance(node, MoveGripper)
-        and node.width == node.two_finger_gripper.separation_in(GripperState.CLOSE)
+        and node.width
+        == node.two_finger_gripper.separation_in(state_type=GripperState.CLOSE)
     ]
 
 
@@ -1637,7 +1658,8 @@ def grasp_of(milk: Milk) -> GraspCandidate:
 
 
 @pytest.mark.parametrize(
-    "executor_for", [physically_simulated_executor, robot_executor]
+    "executor_for",
+    [physically_simulated_executor, robot_executor_moving_fingers_with_goals],
 )
 def test_a_grasp_closes_to_the_objects_width_where_objects_push_back(
     pr2_apartment_context, executor_for
@@ -1647,7 +1669,7 @@ def test_a_grasp_closes_to_the_objects_width_where_objects_push_back(
     shutting them.
     """
     world, view, extensions = pr2_apartment_context
-    milk = world.get_semantic_annotations_by_type(Milk)[0]
+    milk = world.get_semantic_annotations_by_type(semantic_annotation_type=Milk)[0]
 
     plan = rewritten(
         GraspingAction(grasp_candidate=grasp_of(milk), arm=left_or_only_arm(view)),
@@ -1669,7 +1691,7 @@ def test_a_grasp_still_shuts_the_gripper_where_nothing_pushes_back(
     exactly as it was built.
     """
     world, view, extensions = pr2_apartment_context
-    milk = world.get_semantic_annotations_by_type(Milk)[0]
+    milk = world.get_semantic_annotations_by_type(semantic_annotation_type=Milk)[0]
 
     plan = rewritten(
         GraspingAction(grasp_candidate=grasp_of(milk), arm=left_or_only_arm(view)),
@@ -1688,7 +1710,7 @@ def test_a_gripper_whose_fingers_are_not_modelled_like_the_real_ones_still_shuts
     to an object's width, so its grasp is left shutting the gripper.
     """
     world, view, extensions = stretch_apartment_context
-    milk = world.get_semantic_annotations_by_type(Milk)[0]
+    milk = world.get_semantic_annotations_by_type(semantic_annotation_type=Milk)[0]
 
     plan = rewritten(
         GraspingAction(grasp_candidate=grasp_of(milk), arm=left_or_only_arm(view)),
@@ -1705,7 +1727,7 @@ def test_the_squeeze_is_handed_on_to_the_fingers(pr2_apartment_context):
     The squeeze the adaptation was given is handed on to the fingers.
     """
     world, view, extensions = pr2_apartment_context
-    milk = world.get_semantic_annotations_by_type(Milk)[0]
+    milk = world.get_semantic_annotations_by_type(semantic_annotation_type=Milk)[0]
     squeeze = 0.002
 
     plan = rewritten(
@@ -1725,7 +1747,7 @@ def test_the_hsr_hand_is_sent_shut_in_a_physical_simulation(hsr_apartment_contex
     In a physical simulation the HSR's hand is closed with the squeeze of its gripper.
     """
     world, view, extensions = hsr_apartment_context
-    milk = world.get_semantic_annotations_by_type(Milk)[0]
+    milk = world.get_semantic_annotations_by_type(semantic_annotation_type=Milk)[0]
 
     plan = rewritten(
         GraspingAction(grasp_candidate=grasp_of(milk), arm=left_or_only_arm(view)),
@@ -1747,9 +1769,9 @@ def test_the_real_hsr_opens_and_shuts_its_hand_on_a_grasp_through_its_trajectory
     hand, so the grasp is not closed to the object's width.
     """
     world, view, extensions = hsr_apartment_context
-    milk = world.get_semantic_annotations_by_type(Milk)[0]
+    milk = world.get_semantic_annotations_by_type(semantic_annotation_type=Milk)[0]
     arm = left_or_only_arm(view)
-    hand_motor = world.get_connection_by_name(HSRBJoint.HAND_MOTOR)
+    hand_motor = world.get_connection_by_name(name=HSRBJoint.HAND_MOTOR)
 
     plan = rewritten(
         GraspingAction(grasp_candidate=grasp_of(milk), arm=arm),
@@ -1763,8 +1785,10 @@ def test_the_real_hsr_opens_and_shuts_its_hand_on_a_grasp_through_its_trajectory
         for node in plan.descendants
         if isinstance(node, HSRBGripperTrajectoryTask)
     ] == [
-        arm.end_effector.default_configuration(state).joint_state.target_value(
-            hand_motor
+        arm.end_effector.default_configuration(
+            state_type=state
+        ).joint_state.target_value(
+            connection=hand_motor
         )
         for state in (GripperState.OPEN, GripperState.CLOSE)
     ]
@@ -1779,10 +1803,10 @@ def test_an_object_without_collision_is_still_held_by_shutting_the_gripper(
     """
     world, view, extensions = pr2_apartment_context
     with world.modify_world():
-        body = Body(name=PrefixedName("shapeless_milk"))
-        world.add_connection(FixedConnection(parent=world.root, child=body))
+        body = Body(name=PrefixedName(name="shapeless_milk"))
+        world.add_connection(connection=FixedConnection(parent=world.root, child=body))
         shapeless = Milk(root=body)
-        world.add_semantic_annotation(shapeless)
+        world.add_semantic_annotation(semantic_annotation=shapeless)
 
     plan = rewritten(
         GraspingAction(grasp_candidate=grasp_of(shapeless), arm=left_or_only_arm(view)),

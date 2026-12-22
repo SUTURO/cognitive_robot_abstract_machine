@@ -17,10 +17,6 @@ from semantic_digital_twin.semantic_annotations.semantic_annotations import (
     WashingMachine,
 )
 from semantic_digital_twin.world import World
-from semantic_digital_twin.world_description.connections import (
-    PrismaticConnection,
-    RevoluteConnection,
-)
 
 # %% mesh bounds
 
@@ -29,9 +25,9 @@ def visual_world_bounds(world: World, body_name: str) -> np.ndarray:
     """
     Return a body's visual mesh bounds in the world root frame.
     """
-    body = world.get_body_by_name(body_name)
+    body = world.get_body_by_name(name=body_name)
     mesh = body.visual.combined_mesh.copy()
-    mesh.apply_transform(world.compute_forward_kinematics_np(world.root, body))
+    mesh.apply_transform(world.compute_forward_kinematics_np(root=world.root, tip=body))
     return mesh.bounds
 
 
@@ -56,7 +52,7 @@ def test_module_1_front_piece_is_59_5_centimeters_wide(body_name: str) -> None:
     Each Module 1 front piece should be narrower than the cabinet carcass.
     """
     world = KitchenEnvironment().create_world()
-    body = world.get_body_by_name(body_name)
+    body = world.get_body_by_name(name=body_name)
 
     assert np.isclose(body.visual.combined_mesh.extents[1], 0.595)
 
@@ -118,12 +114,14 @@ def test_the_sideboard_is_a_kitchen_island_built_from_its_corpus_under_its_workt
     worktop is the island's counter top, as in the other modelled kitchens.
     """
     world = KitchenEnvironment().create_world()
-    [island] = world.get_semantic_annotations_by_type(KitchenIsland)
+    [island] = world.get_semantic_annotations_by_type(
+        semantic_annotation_type=KitchenIsland
+    )
 
     assert island.cabinets == [
-        world.get_semantic_annotation_by_name("sideboard_cabinet")
+        world.get_semantic_annotation_by_name(name="sideboard_cabinet")
     ]
-    assert island.counter_top is world.get_semantic_annotation_by_name("sideboard")
+    assert island.counter_top is world.get_semantic_annotation_by_name(name="sideboard")
     assert isinstance(island.counter_top, CounterTop)
 
 
@@ -132,10 +130,10 @@ def test_the_island_worktop_still_carries_its_cooktop() -> None:
     Naming the worktop a counter top must not lose what stands on it.
     """
     world = KitchenEnvironment().create_world()
-    worktop = world.get_semantic_annotation_by_name("sideboard")
+    worktop = world.get_semantic_annotation_by_name(name="sideboard")
 
-    assert worktop.get_objects_of_type(Cooktop) == [
-        world.get_semantic_annotation_by_name("sideboard_cooktop")
+    assert worktop.get_objects_of_type(object_type=Cooktop) == [
+        world.get_semantic_annotation_by_name(name="sideboard_cooktop")
     ]
 
 
@@ -148,12 +146,12 @@ def test_washing_machine_door_and_drawer_move_on_their_joints() -> None:
     carrying its handle.
     """
     world = KitchenEnvironment().create_world()
-    [washing_machine] = world.get_semantic_annotations_by_type(WashingMachine)
+    [washing_machine] = world.get_semantic_annotations_by_type(semantic_annotation_type=WashingMachine)
     [door] = washing_machine.doors
     [drawer] = washing_machine.drawers
 
-    assert washing_machine.root == world.get_body_by_name(WashingMachineLink.BODY)
-    assert isinstance(door.root.parent_connection, RevoluteConnection)
-    assert isinstance(drawer.root.parent_connection, PrismaticConnection)
+    assert washing_machine.root == world.get_body_by_name(name=WashingMachineLink.BODY)
+    assert door.root.parent_connection.behaves_like_a_revolute_connection
+    assert drawer.root.parent_connection.behaves_like_a_prismatic_connection
     assert door.handle.root.parent_kinematic_structure_entity == door.root
     assert drawer.handle.root.parent_kinematic_structure_entity == drawer.root

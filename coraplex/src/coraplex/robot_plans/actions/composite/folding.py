@@ -12,7 +12,7 @@ import numpy as np
 from typing_extensions import Self
 
 from krrood.patterns.classproperty import classproperty
-from krrood_spatial_math.spatial_types import Point3
+from krrood_spatial_math.spatial_types import Point3Dimensional
 from semantic_digital_twin.semantic_annotations.semantic_annotations import (
     TShirt,
     TShirtLandmark,
@@ -55,7 +55,7 @@ class GarmentPoint:
         """
         return cls(landmarks=(TShirtLandmark.LEFT_HEM, TShirtLandmark.RIGHT_HEM))
 
-    def world_position(self, *, t_shirt: TShirt) -> Point3:
+    def world_position(self, *, t_shirt: TShirt) -> Point3Dimensional:
         """
         :param t_shirt: The T-shirt the point lies on.
         :return: Where the point lies now, in the world's root frame.
@@ -65,12 +65,13 @@ class GarmentPoint:
         world = t_shirt._world
         positions = [
             world.transform(
-                t_shirt.landmark_position(landmark=landmark).position, world.root
+                spatial_object=t_shirt.landmark_position(landmark=landmark).position,
+                target_frame=world.root,
             ).to_np()[:3]
             for landmark in self.landmarks
         ]
-        return Point3.from_iterable(
-            np.mean(positions, axis=0), reference_frame=world.root
+        return Point3Dimensional.from_iterable(
+            data=np.mean(positions, axis=0), reference_frame=world.root
         )
 
 
@@ -85,7 +86,9 @@ class Placement(ABC):
     """
 
     @abstractmethod
-    def target(self, *, t_shirt: TShirt, grasped: Point3) -> Point3:
+    def target(
+        self, *, t_shirt: TShirt, grasped: Point3Dimensional
+    ) -> Point3Dimensional:
         """
         :param t_shirt: The T-shirt being folded.
         :param grasped: Where the grasped point lies, in the world's root frame.
@@ -106,7 +109,9 @@ class OntoPoint(Placement):
     The point the grasped point is laid onto.
     """
 
-    def target(self, *, t_shirt: TShirt, grasped: Point3) -> Point3:
+    def target(
+        self, *, t_shirt: TShirt, grasped: Point3Dimensional
+    ) -> Point3Dimensional:
         return self.point.world_position(t_shirt=t_shirt)
 
 
@@ -127,13 +132,17 @@ class OntoMidline(Placement):
     The other point the line lies midway between.
     """
 
-    def target(self, *, t_shirt: TShirt, grasped: Point3) -> Point3:
+    def target(
+        self, *, t_shirt: TShirt, grasped: Point3Dimensional
+    ) -> Point3Dimensional:
         first = self.first.world_position(t_shirt=t_shirt).to_np()[:3]
         second = self.second.world_position(t_shirt=t_shirt).to_np()[:3]
         across = (second - first) / np.linalg.norm(second - first)
         point = grasped.to_np()[:3]
         laid = point - np.dot(point - (first + second) / 2.0, across) * across
-        return Point3.from_iterable(laid, reference_frame=grasped.reference_frame)
+        return Point3Dimensional.from_iterable(
+            data=laid, reference_frame=grasped.reference_frame
+        )
 
 
 @dataclass(kw_only=True, frozen=True)
@@ -153,10 +162,14 @@ class AcrossLine(Placement):
     The other point of the fold line.
     """
 
-    def target(self, *, t_shirt: TShirt, grasped: Point3) -> Point3:
+    def target(
+        self, *, t_shirt: TShirt, grasped: Point3Dimensional
+    ) -> Point3Dimensional:
         start = self.start.world_position(t_shirt=t_shirt)
         end = self.end.world_position(t_shirt=t_shirt)
-        nearest, _ = grasped.project_to_line(start, end - start)
+        nearest, _ = grasped.project_to_line(
+            line_point=start, line_direction=end - start
+        )
         return nearest + (nearest - grasped)
 
 
@@ -180,7 +193,7 @@ class FoldMove:
     Where the gripper lays the grasped point.
     """
 
-    def target(self, *, t_shirt: TShirt) -> Point3:
+    def target(self, *, t_shirt: TShirt) -> Point3Dimensional:
         """
         :param t_shirt: The T-shirt being folded, its landmarks where they lie before
             the move.

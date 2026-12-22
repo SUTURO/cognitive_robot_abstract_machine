@@ -11,12 +11,15 @@ from dataclasses import dataclass, field, fields
 
 from typing_extensions import TYPE_CHECKING, Any, Self
 
+from coraplex.ticked_node import CoraplexTickedNode
 from coraplex.plans.context_extensions import RobotAccess
 from coraplex.plans.plan_transformation import PlanRewriting
+from krrood.parametrization.causal_relation import CausalRelation
 from krrood.patterns.classproperty import classproperty
 from cramph.node import SucceedsOnObservingTrue, FailsOnObservingFalse
 from cramph.composites import ControlStructureNode, Parallel, Sequence, TryAll
 from cramph.context import ContextExtension
+from cramph.data_types import Framework
 from cramph.node import (
     CompositeNode,
     NodeArtifacts,
@@ -43,7 +46,7 @@ logger = logging.getLogger(__name__)
 
 
 @dataclass(eq=False, repr=False, kw_only=True)
-class Action(CompositeNode, ABC):
+class Action(CoraplexTickedNode, CompositeNode, ABC):
     """
     Something a robot does, described by the parameters it is given and run as a node of
     a statechart.
@@ -70,7 +73,8 @@ class Action(CompositeNode, ABC):
 
     They belong to the action rather than to a node beside each of its steps, so they
     also hold between two steps. Sent along with the action, because a receiver does not
-    expand it again.
+    expand it again; Giskard ticks an action that has any, so that they hold in the
+    world its motions are planned in.
     """
 
     @classproperty
@@ -78,6 +82,15 @@ class Action(CompositeNode, ABC):
         cls,
     ) -> tuple[type[ContextExtension], ...]:
         return super().context_extensions_required_to_expand + (RobotAccess,)
+
+    @classproperty
+    def causal_relations(cls) -> list[CausalRelation]:
+        """
+        :return: The causal relations known to hold between the variables of this kind
+            of action, such as what decides one of its outcomes; none unless the kind
+            declares them.
+        """
+        return []
 
     @property
     def designator_parameter(self) -> dict[str, Any]:
@@ -93,7 +106,7 @@ class Action(CompositeNode, ABC):
             if discovered.field.init and discovered.field.name not in statechart_fields
         }
 
-    def rebound_to(self, world: World) -> Self:
+    def rebound_to(self, *, world: World) -> Self:
         """
         :param world: The world the new action refers to, such as a copy of the one this
             action refers to.
@@ -104,9 +117,9 @@ class Action(CompositeNode, ABC):
         return type(self)(
             **{
                 name: (
-                    value.rebound_to(world)
+                    value.rebound_to(world=world)
                     if isinstance(value, Action)
-                    else world.rebind_world_entities(value)
+                    else world.rebind_world_entities(obj=value)
                 )
                 for name, value in self.designator_parameter.items()
             }
@@ -128,6 +141,18 @@ class Action(CompositeNode, ABC):
         return self.context.require_extension(
             extension_type=RobotAccess
         ).controlled_root
+
+    @classmethod
+    def enclosing_action_of(cls, *, node: StatechartNode) -> Action | None:
+        """
+        :param node: A node of a plan.
+        :return: The action nearest above `node` in the plan tree, `node` itself if it
+            is an action; None if no action holds it.
+        """
+        return next(
+            (ancestor for ancestor in [node, *node.path] if isinstance(ancestor, cls)),
+            None,
+        )
 
     def keep_base_still(self) -> list[MotionStatechartNode]:
         """
@@ -155,12 +180,20 @@ class Action(CompositeNode, ABC):
         """
         Creates what this action does below it, once the
         :class:`~coraplex.plans.plan_transformation.PlanRewriting` of :attr:`context`,
-        if any, configured this action.
+        if any, configured this action, and hands an action with temporary collision
+        rules to Giskard to tick, see :attr:`temporary_collision_rules`.
+
+        .. note::
+            Giskard then reads such an action, and the nodes below it that name no
+            framework, as their own classes, so its process has to import the modules
+            that define them, coraplex's included.
         """
         rewriting = self.context.get_extension(extension_type=PlanRewriting)
         if rewriting is not None:
-            rewriting.configure(self)
+            rewriting.configure(node=self)
         self.temporary_collision_rules = self.create_temporary_collision_rules()
+        if self.temporary_collision_rules:
+            self.ticking_framework = Framework.GISKARDPY
         self._create_children()
 
     def create_temporary_collision_rules(self) -> list[CollisionRule]:
@@ -173,10 +206,14 @@ class Action(CompositeNode, ABC):
         return []
 
     def on_start(self) -> None:
+        """
+        Like :meth:`~cramph.node.StatechartNode.on_start`; also puts
+        :attr:`temporary_collision_rules` in force.
+        """
         super().on_start()
         if self.temporary_collision_rules:
             self.context.world.collision_manager.put_temporary_rules_in_force(
-                self.temporary_collision_rules
+                rules=self.temporary_collision_rules
             )
 
     def on_end(self) -> None:
@@ -202,7 +239,7 @@ class Action(CompositeNode, ABC):
         """
         if self.temporary_collision_rules:
             self.context.world.collision_manager.take_temporary_rules_out_of_force(
-                self.temporary_collision_rules
+                rules=self.temporary_collision_rules
             )
 
     @abstractmethod
