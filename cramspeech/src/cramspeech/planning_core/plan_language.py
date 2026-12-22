@@ -325,7 +325,7 @@ class PlanStep(ABC):
         return frozenset(
             keyword
             for keyword, step_field in cls.keyword_fields().items()
-            if step_field.default is MISSING and step_field.default_factory is MISSING
+            if step_field.default is MISSING
         )
 
     @classproperty
@@ -372,7 +372,6 @@ class PlanStep(ABC):
         return r'"(?:[^"\\\x00-\x1f]|\\["\\bfnrt]|\\u[0-9a-fA-F]{4})*"'
 
     @classproperty
-    @memoize
     def argument_pattern(cls) -> re.Pattern[str]:
         """
         One keyword argument of a call.
@@ -380,7 +379,6 @@ class PlanStep(ABC):
         return re.compile(rf"(\w+)=({cls.quoted_value_pattern})")
 
     @classproperty
-    @memoize
     def call_pattern(cls) -> re.Pattern[str]:
         """
         One line of plan text: a call with at least one keyword argument.
