@@ -14,18 +14,20 @@ import tarfile
 import urllib.request
 from abc import ABC, abstractmethod
 from collections import Counter
-from dataclasses import dataclass, field
+import dataclasses
+import functools
+from dataclasses import dataclass
 from enum import IntEnum, StrEnum
 from pathlib import Path
 
 import h5py
 import numpy as np
 import pandas as pd
-from random_events.set import Set
-from random_events.variable import Continuous, Symbolic, Variable
+from krrood.random_events.set import Set
+from krrood.random_events.variable import Continuous, Symbolic, Variable
 from sklearn.datasets import fetch_openml
 from sortedcontainers import SortedSet
-from typing_extensions import Any
+from typing_extensions import Any, Self
 
 # %% names
 
@@ -81,27 +83,26 @@ class BenchmarkDataset:
     The test rows.
     """
 
-    variables: SortedSet = field(init=False)
-    """
-    One variable per column: symbolic over the values of all splits, or continuous.
-    """
-
-    def __post_init__(self) -> None:
+    @functools.cached_property
+    def variables(self) -> SortedSet:
         """
-        Infer :attr:`variables` from the values of all splits.
+        :return: One variable per column: symbolic over the values of all splits, or
+            continuous.
         """
         variables: list[Variable] = []
         for column in self.train.columns:
             if pd.api.types.is_float_dtype(self.train[column]):
-                variables.append(Continuous(column))
+                variables.append(Continuous(name=column))
                 continue
             values = sorted(
                 set(self.train[column])
                 | set(self.validation[column])
                 | set(self.test[column])
             )
-            variables.append(Symbolic(name=column, domain=Set.from_iterable(values)))
-        self.variables = SortedSet(variables)
+            variables.append(
+                Symbolic(name=column, domain=Set.from_iterable(iterable=values))
+            )
+        return SortedSet(variables)
 
     @property
     def is_symbolic(self) -> bool:
@@ -110,17 +111,32 @@ class BenchmarkDataset:
         """
         return all(isinstance(variable, Symbolic) for variable in self.variables)
 
+    def select_training_rows(self, *, positions: np.ndarray) -> Self:
+        """
+        :param positions: Positions of training rows, a row repeated as often as its
+            position is.
+        :return: The dataset with only these training rows, over the same
+            :attr:`variables`.
+        """
+        selected = dataclasses.replace(
+            self, train=self.train.iloc[positions].reset_index(drop=True)
+        )
+        selected.variables = self.variables
+        return selected
+
     def encoded(self, *, frame: pd.DataFrame) -> np.ndarray:
         """
         :param frame: Rows of one of the splits.
-        :return: The rows with every symbolic value replaced by the hash of its domain
-            element, the columns in the order of :attr:`variables`.
+        :return: The rows with every symbolic value replaced by the position of its
+            element in the domain, the columns in the order of :attr:`variables`.
         """
         columns = []
         for variable in self.variables:
             values = frame[variable.name]
             if isinstance(variable, Symbolic):
-                columns.append(values.map(hash).to_numpy(dtype=float))
+                columns.append(
+                    values.map(variable.domain.element_indices).to_numpy(dtype=float)
+                )
             else:
                 columns.append(values.to_numpy(dtype=float))
         return np.stack(columns, axis=1)

@@ -1,5 +1,6 @@
 """
-Queries over the semantic annotations of a world.
+Queries over a world's semantic annotations: what lies on which surface, which object is
+nearest, and filtering and sorting annotations by colour, label and volume.
 """
 
 from __future__ import annotations
@@ -23,7 +24,11 @@ from krrood.entity_query_language.factories import (
 from krrood.entity_query_language.query.query import Entity
 from krrood.entity_query_language.predicate import symbolic_function, length
 from krrood.utils import recursive_subclasses
-from krrood_spatial_math.spatial_types import Vector3, Pose, Pose2D, Point2
+from krrood_spatial_math.spatial_types import Pose3Dimensional, Vector3Dimensional
+from krrood_spatial_math.spatial_types_2_dimensional import (
+    Point2Dimensional,
+    Pose2Dimensional,
+)
 
 from semantic_digital_twin.reasoning.predicates import (
     SupportedBy,
@@ -39,8 +44,11 @@ from semantic_digital_twin.semantic_annotations.mixins import (
 )
 from semantic_digital_twin.semantic_annotations.semantic_annotations import Room
 from semantic_digital_twin.world import World
-from semantic_digital_twin.world_description.geometry import Color
+from krrood_image.color import Color
 
+from semantic_digital_twin.world_description.graph_of_convex_sets.adjoining import (
+    express_planar_point,
+)
 from semantic_digital_twin.world_description.world_entity import (
     Body,
     SemanticAnnotation,
@@ -247,7 +255,7 @@ def find_objects_in_room(
     :param world: The world holding the room and the annotations.
     :return: The annotations of the given type inside the room.
     """
-    [room] = world.get_semantic_annotations_by_type(room_type)
+    [room] = world.get_semantic_annotations_by_type(semantic_annotation_type=room_type)
     annotation = variable(object_type, world.semantic_annotations)
     query = entity(annotation).where(
         OverFloorPlan(pose=annotation.root.global_pose, floor=room.floor.root)
@@ -276,7 +284,7 @@ def find_the_room_of_an_object(semantic_annotation: SemanticAnnotation) -> Room 
 def closest_object_in_a_room(
     main_body: Body,
     object_type: type[HasRootBody] | tuple[type[HasRootBody], ...],
-    ignore_dimension: Vector3 = Vector3.Z(),
+    ignore_dimension: Vector3Dimensional = Vector3Dimensional.Z(),
     *,
     room_type: type[Room] | None = None,
 ) -> Entity[SemanticAnnotation]:
@@ -321,10 +329,10 @@ def find_free_standing_pose(
     *,
     robot: AbstractRobot,
     goal: SemanticAnnotation,
-    start: Point2 | None = None,
+    start: Point2Dimensional | None = None,
     margin: float = 0.2,
     tolerance: float = 0.2,
-) -> Pose2D | None:
+) -> Pose2Dimensional | None:
     """
     Finds where the robot's base can stand near the middle of a goal, facing it: of the
     free spots at most ``tolerance`` farther from that middle than the nearest one, the
@@ -344,13 +352,17 @@ def find_free_standing_pose(
     :raises NoFreeSpaceError: If the robot fits nowhere in that room.
     """
     world = goal._world
-    middle = goal.as_bounding_box_collection_in_frame(world.root).bounding_box().center
+    middle = (
+        goal.bounding_box_collection_in_frame(reference_frame=world.root)
+        .bounding_box()
+        .center
+    )
     room = variable(Room, world.semantic_annotations)
     goal_room = next(
         an(
             entity(room).where(
                 OverFloorPlan(
-                    pose=Pose(position=middle, reference_frame=world.root),
+                    pose=Pose3Dimensional(position=middle, reference_frame=world.root),
                     floor=room.floor.root,
                 )
             )
@@ -361,20 +373,24 @@ def find_free_standing_pose(
         return None
     if start is None:
         base_position = robot.root.global_pose.position
-        start = Point2(base_position.x, base_position.y, reference_frame=world.root)
-    start_coordinates = world.transform(start, world.root).to_np()[:2]
+        start = Point2Dimensional(
+            base_position.x, base_position.y, reference_frame=world.root
+        )
+    start_coordinates = express_planar_point(
+        world=world, point=start, target_frame=world.root
+    ).to_np()[:2]
     free_space = goal_room.floor.navigable_space(robot=robot, margin=margin)
     position = min(
         (
-            world.transform(candidate, world.root)
+            express_planar_point(world=world, point=candidate, target_frame=world.root)
             for candidate in free_space.nearly_nearest_free_points(
-                point=Point2(middle.x, middle.y, reference_frame=world.root),
+                point=Point2Dimensional(middle.x, middle.y, reference_frame=world.root),
                 tolerance=tolerance,
             )
         ),
         key=lambda candidate: np.linalg.norm(candidate.to_np()[:2] - start_coordinates),
     )
-    return Pose2D(
+    return Pose2Dimensional(
         position,
         yaw=math.atan2(float(middle.y - position.y), float(middle.x - position.x)),
     )

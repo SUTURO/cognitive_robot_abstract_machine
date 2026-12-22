@@ -133,12 +133,12 @@ class AnalysisEngineProcess:
     @classproperty
     def running_announcement(cls) -> str:
         """
-        The start of the line :mod:`robokudo.scripts.main` logs right before it ticks the
+        The start of the line :class:`robokudo.process.RoboKudo` logs right before it ticks the
         analysis engine for the first time.
 
         :return: The text identifying the startup announcement.
         """
-        return "Running AE named"
+        return "Running the analysis engine named"
 
     def start(self) -> None:
         """

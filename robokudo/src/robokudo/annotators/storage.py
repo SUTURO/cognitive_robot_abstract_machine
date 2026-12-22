@@ -18,23 +18,55 @@ The module is used for:
 * Experiment logging
 """
 
+# %% Imports
 from __future__ import annotations
 
-# %% Imports
 import copy
 import json
+from dataclasses import dataclass, field
 from timeit import default_timer
 
 from py_trees.common import Status
 from semantic_digital_twin.adapters.ros.messages import WorldModelSnapshot
 from typing_extensions import Any
 
-import robokudo.world
 from robokudo.annotators.core import BaseAnnotator
+from robokudo.datastructures.annotator_descriptor import AnnotatorDescriptor
+from robokudo.datastructures.annotator_parameters import AnnotatorParameters
 from robokudo.io.storage import Storage, StorageDocumentField
 
+# %% StorageWriter parameters
 
-class StorageWriter(BaseAnnotator):
+
+@dataclass(kw_only=True)
+class StorageWriterParameters(AnnotatorParameters):
+    """Parameter container for storage configuration."""
+
+    database_name: str = "rk_scenes"
+    """Database name"""
+
+    drop_database_on_storage: bool = True
+    """Whether to clear database before recording"""
+
+
+# %% StorageWriter descriptor
+
+
+@dataclass(kw_only=True)
+class StorageWriterDescriptor(AnnotatorDescriptor[StorageWriterParameters]):
+    """Declarative configuration of :class:`StorageWriter`."""
+
+    parameters: StorageWriterParameters = field(
+        default_factory=StorageWriterParameters.from_defaults
+    )
+    """Effective settings initialized from application and annotator defaults."""
+
+
+# %% StorageWriter annotator
+
+
+@dataclass(kw_only=True, eq=False)
+class StorageWriter(BaseAnnotator[StorageWriterDescriptor]):
     """
     Annotator for storing sensor data in MongoDB.
 
@@ -42,48 +74,17 @@ class StorageWriter(BaseAnnotator):
     allowing for data recording and offline processing without using ROS bag files.
     """
 
-    class Descriptor(BaseAnnotator.Descriptor):
-        """
-        Configuration descriptor for storage writer.
-        """
+    storage: Storage = field(init=False, repr=False)
+    """Storage connection used to persist pipeline data."""
 
-        class Parameters:
-            """
-            Parameter container for storage configuration.
-            """
+    storage_preparation_completed: bool = field(default=False, init=False, repr=False)
+    """Whether storage setup has already run for this writer."""
 
-            def __init__(self) -> None:
-                self.db_name: str = "rk_scenes"
-                """
-                Database name
-                """
-
-                self.drop_database_on_storage: bool = True
-                """
-                Whether to clear database before recording
-                """
-
-        # Overwrite the parameters explicitly to enable auto-completion
-        parameters = Parameters()
-
-    def __init__(
-        self,
-        name: str = "StorageWriter",
-        descriptor: StorageWriter.Descriptor | None = None,
-    ) -> None:
-        """
-        Initialize the storage writer. Minimal one-time init!
-
-        :param name: Annotator name
-        :param descriptor: Configuration descriptor
-        """
-        super().__init__(name, descriptor)
+    def __post_init__(self) -> None:
+        """Initialize annotator resources after :meth:`robokudo.annotators.core.BaseAnnotator.__post_init__`."""
+        super().__post_init__()
         self.rk_logger.debug("%s.__init__()" % self.__class__.__name__)
-        self.storage = Storage(self.descriptor.parameters.db_name)
-        self.storage_preparation_completed: bool = False
-        """
-        Whether storage setup has already run for this writer.
-        """
+        self.storage = Storage(self.descriptor.parameters.database_name)
 
     def setup(self, **kwargs: Any) -> bool:
         """
@@ -118,16 +119,15 @@ class StorageWriter(BaseAnnotator):
 
         persist_cas = copy.deepcopy(self.get_cas())
 
-        flat_cas = self.storage.generate_dict_from_real_cas(persist_cas)
+        flat_cas = self.storage.generate_dict_from_real_cas(cas=persist_cas)
         flat_cas["view_ids"] = {}
 
-        world = robokudo.world.world_instance()
         snapshot = WorldModelSnapshot(
             modifications=list(
-                world.get_world_model_manager().model_modification_blocks
+                self.world.get_world_model_manager().model_modification_blocks
             ),
-            ids=list(world.state.keys()),
-            states=list(world.state.positions),
+            ids=list(self.world.state.keys()),
+            states=list(self.world.state.positions),
         )
 
         payload = snapshot.to_json()
@@ -135,13 +135,15 @@ class StorageWriter(BaseAnnotator):
         flat_cas[StorageDocumentField.WORLD] = json_str
 
         # step 1: persist each view
-        self.storage.store_views_in_mongo(flat_cas)
+        self.storage.store_views_in_mongo(cas_dict=flat_cas)
 
         # step 2: persist cas and pointers to each view
         del flat_cas["views"]
-        result = self.storage.store_cas_dict(flat_cas)
+        result = self.storage.store_cas_dict(cas_dict=flat_cas)
         if not result.acknowledged:
-            self.rk_logger.error(f"mongo db error when trying to store cas")
+            self.rk_logger.error(
+                "MongoDB error when trying to store the common analysis structure"
+            )
             return Status.FAILURE
 
         end_timer = default_timer()

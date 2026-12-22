@@ -9,7 +9,10 @@ it, and answers queries with these seats.
 
 from __future__ import annotations
 
-from dataclasses import dataclass
+from robokudo.datastructures.annotator_descriptor import AnnotatorDescriptor
+from robokudo.datastructures.annotator_parameters import AnnotatorParameters
+
+from dataclasses import dataclass, field
 from enum import Enum, StrEnum
 
 import numpy as np
@@ -83,7 +86,50 @@ class Seat:
 # %% annotator
 
 
-class SeatOccupancyAnnotator(BaseAnnotator):
+@dataclass(kw_only=True)
+class SeatOccupancyAnnotatorParameters(AnnotatorParameters):
+    """
+    Parameters for the SeatOccupancyAnnotator.
+    """
+    seat_detection: SeatDetection = field(default_factory=lambda: SeatDetection())
+    """
+    The rules that decide which object hypotheses are single seats.
+    """
+    maximum_seat_distance: float = 3.0
+    """
+    Distance in meters from the camera beyond which seats are not annotated.
+    """
+    maximum_occupant_distance: float = 0.5
+    """
+    Distance in meters between the positions of a seat and a human up to
+    which the human occupies the seat.
+    """
+    minimum_seat_spacing: float = 0.5
+    """
+    Distance in meters between the positions of two seats below which they
+    are the same place.
+    """
+    unclear_posture_occupies: bool = False
+    """
+    Whether a human annotated neither as sitting nor as standing occupies
+    a seat.
+    """
+
+
+@dataclass(kw_only=True)
+class SeatOccupancyAnnotatorDescriptor(AnnotatorDescriptor[SeatOccupancyAnnotatorParameters]):
+    """
+    Descriptor for the SeatOccupancyAnnotator.
+    """
+    parameters: SeatOccupancyAnnotatorParameters = field(
+        default_factory=SeatOccupancyAnnotatorParameters.from_defaults
+    )
+    """
+    The settings of :class:`SeatOccupancyAnnotator`, starting from the application defaults.
+    """
+
+
+class SeatOccupancyAnnotator(BaseAnnotator[SeatOccupancyAnnotatorDescriptor]):
     """
     Annotates every seat within reach of the camera with an
     :class:`~robokudo.types.scene.OccupiedAnnotation`.
@@ -98,54 +144,16 @@ class SeatOccupancyAnnotator(BaseAnnotator):
     :class:`OccupancyMarking`.
     """
 
-    class Descriptor(BaseAnnotator.Descriptor):
-        """
-        Descriptor for the SeatOccupancyAnnotator.
-        """
-
-        class Parameters:
-            """
-            Parameters for the SeatOccupancyAnnotator.
-            """
-
-            def __init__(self) -> None:
-                """
-                Set every parameter to its default.
-                """
-                self.seat_detection: SeatDetection = SeatDetection()
-                """
-                The rules that decide which object hypotheses are single seats.
-                """
-                self.maximum_seat_distance: float = 3.0
-                """
-                Distance in meters from the camera beyond which seats are not annotated.
-                """
-                self.maximum_occupant_distance: float = 0.5
-                """
-                Distance in meters between the positions of a seat and a human up to
-                which the human occupies the seat.
-                """
-                self.minimum_seat_spacing: float = 0.5
-                """
-                Distance in meters between the positions of two seats below which they
-                are the same place.
-                """
-                self.unclear_posture_occupies: bool = False
-                """
-                Whether a human annotated neither as sitting nor as standing occupies
-                a seat.
-                """
-
     def __init__(
         self,
         name: str = "SeatOccupancyAnnotator",
-        descriptor: SeatOccupancyAnnotator.Descriptor | None = None,
+        descriptor: SeatOccupancyAnnotatorDescriptor | None = None,
     ) -> None:
         """
         :param name: Name of the annotator in the pipeline.
         :param descriptor: Configuration of the annotator, the default one if None.
         """
-        super().__init__(name, descriptor)
+        super().__init__(name=name, descriptor=descriptor)
 
     def update(self) -> Status:
         """
@@ -153,7 +161,7 @@ class SeatOccupancyAnnotator(BaseAnnotator):
 
         :return: SUCCESS after processing.
         """
-        parameters: SeatOccupancyAnnotator.Descriptor.Parameters = (
+        parameters: SeatOccupancyAnnotatorParameters = (
             self.descriptor.parameters
         )
         occupant_positions = self.occupant_positions()
@@ -188,21 +196,21 @@ class SeatOccupancyAnnotator(BaseAnnotator):
         :param seats: The seats annotated in this update.
         :param occupancies: Whether each of the seats is occupied, in the same order.
         """
-        image = self.get_cas().get_copy(CASViews.COLOR_IMAGE)
+        image = self.get_cas().get_copy(view_name=CASViews.COLOR_IMAGE)
         for seat, occupied in zip(seats, occupancies):
             marking = OccupancyMarking.OCCUPIED if occupied else OccupancyMarking.FREE
             marking.value.draw(image, seat.hypothesis.roi.roi)
-        self.get_annotator_output_struct().set_image(image)
+        self.get_annotator_output_struct().set_image(img=image)
 
     def seats(self) -> list[Seat]:
         """
         :return: The located seats, each place once: the world seat regions, the single
             seats on no world seat region and the other seat regions on neither.
         """
-        parameters: SeatOccupancyAnnotator.Descriptor.Parameters = (
+        parameters: SeatOccupancyAnnotatorParameters = (
             self.descriptor.parameters
         )
-        seat_regions = self.get_cas().filter_annotations_by_type(SeatRegion)
+        seat_regions = self.get_cas().filter_annotations_by_type(type_to_include=SeatRegion)
         world_seat_regions = self.located(
             [region for region in seat_regions if isinstance(region, WorldSeatRegion)]
         )
@@ -258,7 +266,7 @@ class SeatOccupancyAnnotator(BaseAnnotator):
         :return: The positions of all located occupants.
         """
         positions = []
-        for human in self.get_cas().filter_annotations_by_type(HumanHypothesis):
+        for human in self.get_cas().filter_annotations_by_type(type_to_include=HumanHypothesis):
             position = self.position_in_camera_frame(human)
             if position is None or not self.is_occupant(human):
                 continue
@@ -274,7 +282,7 @@ class SeatOccupancyAnnotator(BaseAnnotator):
         """
         activities = {
             activity.type
-            for activity in CAS.filter_by_type(ActivityAnnotation, human.annotations)
+            for activity in CAS.filter_by_type(type_to_include=ActivityAnnotation, input_list=human.annotations)
         }
         if HumanPosture.STANDING in activities:
             return False
@@ -291,7 +299,7 @@ class SeatOccupancyAnnotator(BaseAnnotator):
         :return: The position of the hypothesis in camera coordinates, from its first
             position annotation, or None if it has none.
         """
-        positions = CAS.filter_by_type(PositionAnnotation, hypothesis.annotations)
+        positions = CAS.filter_by_type(type_to_include=PositionAnnotation, input_list=hypothesis.annotations)
         if not positions:
             return None
         return np.asarray(positions[0].translation, dtype=np.float64)
@@ -333,7 +341,7 @@ class SeatQueryAnswerAnnotator(BaseAnnotator):
         """
         :param name: Name of the annotator in the pipeline.
         """
-        super().__init__(name)
+        super().__init__(name=name)
         self.position_converter: Position2ODConverter = Position2ODConverter()
         """
         Converts the camera frame position of a seat into a world frame pose of its
@@ -348,8 +356,8 @@ class SeatQueryAnswerAnnotator(BaseAnnotator):
         """
         object_designators = [
             self.describe_seat(seat)
-            for seat in self.get_cas().filter_annotations_by_type(AnalyzableAnnotation)
-            if CAS.filter_by_type(OccupiedAnnotation, seat.annotations)
+            for seat in self.get_cas().filter_annotations_by_type(type_to_include=AnalyzableAnnotation)
+            if CAS.filter_by_type(type_to_include=OccupiedAnnotation, input_list=seat.annotations)
         ]
         free_seats = sum(
             SeatState.FREE in object_designator.attribute
@@ -358,7 +366,7 @@ class SeatQueryAnswerAnnotator(BaseAnnotator):
         result = Query.Result(
             text_result=f"{free_seats} free seats", res=object_designators
         )
-        QueryHandler.send_answer(result)
+        QueryHandler.send_answer(result=result)
         self.feedback_message = result.text_result
         return Status.SUCCESS
 
@@ -368,7 +376,7 @@ class SeatQueryAnswerAnnotator(BaseAnnotator):
             frame.
         :return: The object designator describing the seat.
         """
-        occupied = CAS.filter_by_type(OccupiedAnnotation, seat.annotations)[0].occupied
+        occupied = CAS.filter_by_type(type_to_include=OccupiedAnnotation, input_list=seat.annotations)[0].occupied
         object_designator = ObjectDesignator(
             uid=seat.seat_place_name if isinstance(seat, WorldSeatRegion) else "",
             type=seat.furniture
@@ -376,6 +384,8 @@ class SeatQueryAnswerAnnotator(BaseAnnotator):
             else SeatFurniture.CHAIR,
             attribute=[SeatState.OCCUPIED if occupied else SeatState.FREE],
         )
-        position = CAS.filter_by_type(PositionAnnotation, seat.annotations)[0]
-        self.position_converter.convert(position, self.get_cas(), object_designator)
+        position = CAS.filter_by_type(type_to_include=PositionAnnotation, input_list=seat.annotations)[0]
+        self.position_converter.convert(
+            annotation=position, cas=self.get_cas(), object_designator=object_designator
+        )
         return object_designator

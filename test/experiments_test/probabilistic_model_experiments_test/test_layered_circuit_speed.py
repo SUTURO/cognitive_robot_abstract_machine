@@ -1,5 +1,5 @@
 import pytest
-from random_events.interval import closed
+from krrood.random_events.interval import closed
 
 from experiments.probabilistic_model_experiments.layered_circuit_speed import (
     BenchmarkStage,
@@ -12,7 +12,7 @@ from experiments.probabilistic_model_experiments.layered_circuit_speed import (
     raise_if_answers_disagree,
     staircase_of_boxes,
 )
-from probabilistic_model.adapters.rustworkx_tensorized.rustworkx_to_tensorized import (
+from krrood.probabilistic_models.adapters.rustworkx_tensorized.rustworkx_to_tensorized import (
     RustworkxCircuitToLayeredCircuitConverter,
 )
 
@@ -31,7 +31,7 @@ def rustworkx_circuit(tree_factory):
 
 @pytest.fixture(scope="module")
 def layered(rustworkx_circuit):
-    return RustworkxCircuitToLayeredCircuitConverter.convert(rustworkx_circuit)
+    return RustworkxCircuitToLayeredCircuitConverter.convert(data=rustworkx_circuit)
 
 
 def test_the_staircase_has_one_simple_set_per_box(layered):
@@ -80,9 +80,9 @@ def test_the_largest_number_of_simple_sets_is_the_most_any_truncation_has(
     rustworkx_circuit, layered
 ):
     truncations = [
-        StaircaseTruncation(3),
-        StaircaseTruncation(7),
-        StaircaseTruncation(2),
+        StaircaseTruncation(number_of_simple_sets=3),
+        StaircaseTruncation(number_of_simple_sets=7),
+        StaircaseTruncation(number_of_simple_sets=2),
     ]
     scaling = measure_truncation_scaling(rustworkx_circuit, layered, truncations)
     assert scaling.largest_number_of_simple_sets == max(

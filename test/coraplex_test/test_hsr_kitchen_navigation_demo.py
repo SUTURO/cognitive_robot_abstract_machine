@@ -67,13 +67,13 @@ def test_the_hsr_drives_from_the_kitchen_to_the_free_floor_beside_the_sofa(
 
     world = demonstration.run()
 
-    [robot] = world.get_semantic_annotations_by_type(HSRB)
-    [sofa] = world.get_semantic_annotations_by_type(demonstration.second_goal_type)
-    goal = find_free_standing_pose(
-        robot=robot, goal=sofa, margin=demonstration.obstacle_clearance
+    [robot] = world.get_semantic_annotations_by_type(semantic_annotation_type=HSRB)
+    [sofa] = world.get_semantic_annotations_by_type(
+        semantic_annotation_type=demonstration.second_goal_type
     )
+    goal = find_free_standing_pose(robot=robot, goal=sofa)
     base_pose = robot.root.global_pose
     assert (
         np.hypot(float(base_pose.x - goal.x), float(base_pose.y - goal.y))
-        <= DifferentialDriveBaseGoal.threshold
+        <= DifferentialDriveBaseGoal.position_threshold
     )

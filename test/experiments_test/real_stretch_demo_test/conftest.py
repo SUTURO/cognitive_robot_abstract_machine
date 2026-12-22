@@ -26,7 +26,7 @@ Suffix of the service a controller announces once it is serving its world.
 """
 
 
-@dataclass
+@dataclass(kw_only=True)
 class StandaloneControllerProcess:
     """
     A standalone Giskard controller running in its own process, as on the robot.
@@ -57,7 +57,9 @@ class StandaloneControllerProcess:
         """
         Launch the controller and block until it serves its world.
         """
-        self.session = RobotDemonstrationRosSession.start("controller_process_probe")
+        self.session = RobotDemonstrationRosSession.start(
+            node_name="controller_process_probe"
+        )
         self.process = StandaloneProcess(
             launcher_path=self.launcher_path, is_ready=self.is_serving_world
         )
