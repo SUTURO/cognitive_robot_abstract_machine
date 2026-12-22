@@ -4,6 +4,8 @@ Reading CRAM worlds into world graphs.
 
 from __future__ import annotations
 
+import math
+
 import pytest
 from cramspeech.inference.exceptions import NotExactlyOneRobot
 from cramspeech.inference.world_reader import (
@@ -37,6 +39,7 @@ from semantic_digital_twin.semantic_annotations.semantic_annotations import (
     Chair,
     CounterTop,
     Cup,
+    Desk,
     Door,
     Drawer,
     Floor,
@@ -49,6 +52,7 @@ from semantic_digital_twin.semantic_annotations.semantic_annotations import (
     Oven,
     Room,
     Shelf,
+    SideTable,
     Sink,
     Table,
     TrashCan,
@@ -93,6 +97,37 @@ def add_box(
         ),
         scale=Scale(x=size[0], y=size[1], z=size[2]),
     )
+
+
+def add_hollow_item(
+    *,
+    world: World,
+    item_class: type[HasRootBody],
+    center: tuple[float, float, float],
+    size: tuple[float, float, float],
+    roll: float = 0.0,
+) -> None:
+    """
+    :param world: The world to add to.
+    :param item_class: The class of the new item, which can be any, not only a case.
+    :param center: The center of the item in the world, in meters.
+    :param size: The outer size of the item, in meters.
+    :param roll: How far the item, which is open at its top, is turned over, in rad.
+    """
+    body = Drawer.get_default_root_kinematic_structure_entity_specification(
+        name=item_class.__name__, scale=Scale(x=size[0], y=size[1], z=size[2])
+    ).spawn(
+        world=world,
+        parent_T_self=HomogeneousTransformationMatrix3Dimensional.from_xyz_rpy(
+            x=center[0],
+            y=center[1],
+            z=center[2],
+            roll=roll,
+            reference_frame=world.root,
+        ),
+    )
+    with world.modify_world():
+        world.add_semantic_annotation(semantic_annotation=item_class(root=body))
 
 
 def add_room(*, world: World, room_class: type[Room], center_x: float = 0.0) -> None:
@@ -365,19 +400,9 @@ def test_bowl_and_the_apple_in_it_are_at_the_table_below_the_bowl(
     the apple, and the center of the apple can be below that of the bowl.
     """
     world = create_furnished_world()
-    hollow_body = Drawer.get_default_root_kinematic_structure_entity_specification(
-        name="bowl", scale=Scale(x=0.3, y=0.3, z=bowl_height)
-    ).spawn(
-        world=world,
-        parent_T_self=HomogeneousTransformationMatrix3Dimensional.from_xyz_rpy(
-            x=bowl_center[0],
-            y=bowl_center[1],
-            z=bowl_center[2],
-            reference_frame=world.root,
-        ),
+    add_hollow_item(
+        world=world, item_class=Bowl, center=bowl_center, size=(0.3, 0.3, bowl_height)
     )
-    with world.modify_world():
-        world.add_semantic_annotation(semantic_annotation=Bowl(root=hollow_body))
     add_box(
         world=world,
         item_class=Apple,
@@ -392,6 +417,73 @@ def test_bowl_and_the_apple_in_it_are_at_the_table_below_the_bowl(
         "bowl_1": "table_1",
         "apple_1": "table_1",
     }
+
+
+@pytest.mark.parametrize(
+    ("center", "expected_place"),
+    [
+        pytest.param((0.3, 0, 0.05), "floor_1", id="on the floor"),
+        pytest.param((-0.3, 0, 0.25), "side_table_1", id="on a side table"),
+        pytest.param((0, 0, 0.75), "desk_1", id="on the desk"),
+    ],
+)
+def test_object_under_a_desk_is_not_at_the_desk(
+    center: tuple[float, float, float], expected_place: str
+) -> None:
+    """
+    The space below a desk is no part of it, although its bounding box covers it.
+    """
+    world = create_world_with_room(room_class=Kitchen)
+    add_hollow_item(
+        world=world,
+        item_class=Desk,
+        center=(0, 0, 0.35),
+        size=(1, 1, 0.7),
+        roll=math.pi,
+    )
+    add_box(
+        world=world,
+        item_class=SideTable,
+        name="side_table",
+        center=(-0.3, 0, 0.1),
+        size=(0.2, 0.2, 0.2),
+    )
+    add_box(
+        world=world, item_class=Apple, name="apple", center=center, size=(0.1, 0.1, 0.1)
+    )
+
+    [apple] = read_graph(world=world).objects
+
+    assert apple.place_identifier == expected_place
+
+
+def test_object_in_a_sink_let_into_a_cabinet_is_at_the_sink() -> None:
+    """
+    The basin is in the bounding box of the cabinet too, but the sink is the smaller
+    one.
+    """
+    world = create_world_with_room(room_class=Kitchen)
+    add_box(
+        world=world,
+        item_class=Cabinet,
+        name="cabinet",
+        center=(0, 0, 0.4),
+        size=(0.6, 2, 0.8),
+    )
+    add_hollow_item(
+        world=world, item_class=Sink, center=(0, 0.6, 0.72), size=(0.4, 0.4, 0.18)
+    )
+    add_box(
+        world=world,
+        item_class=Apple,
+        name="apple",
+        center=(0, 0.6, 0.68),
+        size=(0.08, 0.08, 0.08),
+    )
+
+    [apple] = read_graph(world=world).objects
+
+    assert apple.place_identifier == "sink_1"
 
 
 def test_drawer_without_furniture_around_it_opens_and_hides_what_is_inside() -> None:

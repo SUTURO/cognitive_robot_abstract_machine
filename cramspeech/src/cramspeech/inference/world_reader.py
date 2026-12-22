@@ -14,6 +14,7 @@ from semantic_digital_twin.reasoning.predicates import SupportedBy
 from semantic_digital_twin.robots.robot_parts import AbstractRobot, EndEffector
 from semantic_digital_twin.semantic_annotations import semantic_annotations
 from semantic_digital_twin.semantic_annotations.mixins import (
+    HasCaseAsRootBody,
     HasRootBody,
     HasSeatPlaces,
     HasSupportingSurface,
@@ -262,8 +263,8 @@ class WorldGraphReader:
     Reads the rooms, the furniture and the objects of a CRAM world that have a semantic
     annotation.
 
-    .. warning:: Create a new reader after the world changed. Only whether furniture
-        stands open is read anew every time.
+    .. warning:: Create a new reader after the world changed. Only the room of the robot
+        and whether furniture stands open are read anew every time.
     """
 
     world: World
@@ -416,13 +417,15 @@ class WorldGraphReader:
     @cached_property
     def furniture_boxes(self) -> dict[Body, VolumetricBoundingBox]:
         """
-        The bounding box of each body of furniture, in the frame of the body.
+        The bounding box of each body of furniture that can hold something inside, in
+        the frame of the body.
         """
         return {
             body: body.collision.bounding_box_collection_in_frame(
                 reference_frame=body
             ).bounding_box()
-            for body in self.furniture_by_body
+            for body, furniture in self.furniture_by_body.items()
+            if isinstance(furniture, (HasCaseAsRootBody, HasDoors, Sink))
         }
 
     def read_snapshot(self) -> WorldSnapshot:
@@ -598,8 +601,9 @@ class WorldGraphReader:
     def find_enclosing_furniture(self, *, item: IsGraspable) -> list[HasRootBody]:
         """
         :param item: An object.
-        :return: The furniture with a body whose bounding box contains the center of the
-            object, the smallest one first. Nothing if the object has no geometry.
+        :return: The furniture that can hold something inside and has a body whose bounding
+            box contains the center of the object, the smallest one first. Nothing if the
+            object has no geometry.
         """
         if item not in self.object_boxes:
             return []
