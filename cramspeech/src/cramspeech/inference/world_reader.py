@@ -594,16 +594,13 @@ class WorldGraphReader:
         closest_point = np.clip(position, bounds.lower, bounds.upper)
         return float(np.linalg.norm(position - closest_point))
 
-    def find_furniture(
-        self, *, item: IsGraspable, ignored_items: frozenset[IsGraspable] = frozenset()
-    ) -> HasRootBody | None:
+    def find_furniture(self, *, item: IsGraspable) -> HasRootBody | None:
         """
         :param item: An object.
-        :param ignored_items: The objects that are where this object is, so that it
-            cannot be where they are.
         :return: The furniture the object is attached to, else the smallest one around
-            it, else the one it rests on, directly or on top of other objects, else the
-            one it would land on. Nothing if it is at no furniture.
+            it, else the one it rests on, else the one it would land on if it fell
+            straight down, directly or on top of objects with a lower center. Nothing if
+            it is at no furniture.
         """
         attached_to = self.find_parent_furniture(entity=item.root)
         if attached_to is not None:
@@ -612,41 +609,19 @@ class WorldGraphReader:
         if enclosing_furniture:
             return enclosing_furniture[0]
         for body, furniture in self.furniture_by_body.items():
-            if self.is_supported(item=item, body=body):
-                return furniture
-        items_at_this_place = ignored_items | {item}
-        for other in self.objects:
-            if other not in items_at_this_place and any(
-                self.is_supported(item=item, body=body)
-                for body in other.bodies_with_collision
+            if any(
+                SupportedBy(supported=item_body, supporting=body)()
+                for item_body in item.bodies_with_collision
             ):
-                return self.find_furniture(
-                    item=other, ignored_items=items_at_this_place
-                )
-        return self.find_landing_furniture(item=item, ignored_items=items_at_this_place)
-
-    def find_landing_furniture(
-        self, *, item: IsGraspable, ignored_items: frozenset[IsGraspable]
-    ) -> HasRootBody | None:
-        """
-        :param item: An object that rests on nothing, such as one that perception placed
-            a little above a table.
-        :param ignored_items: Objects it falls through, itself included.
-        :return: The furniture the object would land on if it fell straight down,
-            directly or on top of an object with a lower center. It also falls through
-            objects whose center is not lower. Nothing if it would land on any other
-            body first.
-        """
+                return furniture
         for body in self.bodies_below.get(item, ()):
-            if body in self.furniture_by_body:
-                return self.furniture_by_body[body]
             lower_item = self.objects_by_body.get(body)
             if lower_item is None:
-                return None
-            if lower_item not in ignored_items and float(
-                self.object_centers[lower_item].z
-            ) < float(self.object_centers[item].z):
-                return self.find_furniture(item=lower_item, ignored_items=ignored_items)
+                return self.furniture_by_body.get(body)
+            if float(self.object_centers[lower_item].z) < float(
+                self.object_centers[item].z
+            ):
+                return self.find_furniture(item=lower_item)
         return None
 
     def find_parent_furniture(
@@ -684,15 +659,3 @@ class WorldGraphReader:
         ]
         enclosing_bodies.sort(key=lambda body: self.furniture_boxes[body].volume)
         return [self.furniture_by_body[body] for body in enclosing_bodies]
-
-    @staticmethod
-    def is_supported(*, item: IsGraspable, body: Body) -> bool:
-        """
-        :param item: An object.
-        :param body: A body that is not part of the object.
-        :return: Whether the object rests on the body.
-        """
-        return any(
-            SupportedBy(supported=item_body, supporting=body)()
-            for item_body in item.bodies_with_collision
-        )
