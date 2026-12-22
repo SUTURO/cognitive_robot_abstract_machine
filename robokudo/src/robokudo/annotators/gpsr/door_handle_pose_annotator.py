@@ -5,7 +5,9 @@ Grasp poses of door handles, estimated from the door plane and the points in fro
 from __future__ import annotations
 
 # %% Imports
-from dataclasses import dataclass
+from robokudo.datastructures.annotator_descriptor import AnnotatorDescriptor
+from robokudo.datastructures.annotator_parameters import AnnotatorParameters
+from dataclasses import dataclass, field
 from timeit import default_timer
 from enum import StrEnum
 
@@ -161,7 +163,103 @@ class HandleResult:
 
 
 # %% door handle pose
-class DoorHandlePoseAnnotator(robokudo.annotators.core.BaseAnnotator):
+@dataclass(kw_only=True)
+class DoorHandlePoseAnnotatorParameters(AnnotatorParameters):
+    """
+    Thresholds and options for door and handle pose estimation.
+    """
+    depth_scale: float = 0.001
+    """
+    Factor from depth image values to meters.
+    """
+    plane_distance_threshold: float = 0.02
+    """
+    Maximum distance of a plane inlier from the plane, in meters.
+    """
+    ransac_iterations: int = 200
+    """
+    Number of plane fitting iterations.
+    """
+    minimum_protrusion: float = 0.02
+    """
+    Minimum distance of a handle point in front of the plane, in meters.
+    """
+    maximum_protrusion: float = 0.12
+    """
+    Maximum distance of a handle point in front of the plane, in meters.
+    """
+    minimum_handle_points: int = 40
+    """
+    Minimum number of handle points required for a grasp pose.
+    """
+    valid_depth_range: tuple[float, float] = (0.3, 4.0)
+    """
+    Exclusive bounds for valid depth values, in meters.
+    """
+    jaw_clearance: float = 0.015
+    """
+    Clearance added to each side of the handle, in meters.
+    """
+    jaw_pad_width: float = 0.04
+    """
+    Width of a finger pad along the handle, in meters.
+    """
+    jaw_pad_depth: float = 0.035
+    """
+    Depth of a finger pad toward the door, in meters.
+    """
+    tip_clearance: float = 0.01
+    """
+    Clearance between the finger pad and the handle tip, in meters.
+    """
+    minimum_protrusion_gradient: float = 0.005
+    """
+    Minimum protrusion difference for choosing a free end, in meters.
+    """
+    debug_view: bool = False
+    """
+    Draw the plane region and rejected detections.
+    """
+    drop_handles_without_pose: bool = True
+    """
+    Remove handle hypotheses without a grasp pose.
+    """
+    minimum_plane_points: int = 100
+    """
+    Minimum number of points required to fit a plane.
+    """
+    plane_sample_points: int = 3
+    """
+    Number of points sampled for each plane fit.
+    """
+    end_fraction: float = 0.1
+    """
+    Fraction of handle points used at each end.
+    """
+    minimum_end_points: int = 5
+    """
+    Minimum number of points used at each handle end.
+    """
+    tip_percentile: int = 98
+    """
+    Percentile of handle points used to locate the tip.
+    """
+
+
+@dataclass(kw_only=True)
+class DoorHandlePoseAnnotatorDescriptor(AnnotatorDescriptor[DoorHandlePoseAnnotatorParameters]):
+    """
+    Configuration for door and handle pose estimation.
+    """
+    parameters: DoorHandlePoseAnnotatorParameters = field(
+        default_factory=DoorHandlePoseAnnotatorParameters.from_defaults
+    )
+    """
+    The settings of :class:`DoorHandlePoseAnnotator`, starting from the application defaults.
+    """
+
+
+class DoorHandlePoseAnnotator(robokudo.annotators.core.BaseAnnotator[DoorHandlePoseAnnotatorDescriptor]):
     """
     Estimates a grasp pose for door handles.
 
@@ -169,68 +267,16 @@ class DoorHandlePoseAnnotator(robokudo.annotators.core.BaseAnnotator):
     approach direction, the points in front of it the axis of the handle.
     """
 
-    class Descriptor(robokudo.annotators.core.BaseAnnotator.Descriptor):
-        """Configuration for door and handle pose estimation."""
-
-        class Parameters:
-            """Thresholds and options for door and handle pose estimation."""
-
-            def __init__(self) -> None:
-                """
-                Start with the default thresholds for the door plane and the handle points.
-                """
-                self.depth_scale: float = 0.001
-                """Factor from depth image values to meters."""
-                self.plane_distance_threshold: float = 0.02
-                """Maximum distance of a plane inlier from the plane, in meters."""
-                self.ransac_iterations: int = 200
-                """Number of plane fitting iterations."""
-                self.minimum_protrusion: float = 0.02
-                """Minimum distance of a handle point in front of the plane, in meters."""
-                self.maximum_protrusion: float = 0.12
-                """Maximum distance of a handle point in front of the plane, in meters."""
-                self.minimum_handle_points: int = 40
-                """Minimum number of handle points required for a grasp pose."""
-                self.valid_depth_range: tuple[float, float] = (0.3, 4.0)
-                """Exclusive bounds for valid depth values, in meters."""
-                self.jaw_clearance: float = 0.015
-                """Clearance added to each side of the handle, in meters."""
-                self.jaw_pad_width: float = 0.04
-                """Width of a finger pad along the handle, in meters."""
-                self.jaw_pad_depth: float = 0.035
-                """Depth of a finger pad toward the door, in meters."""
-                self.tip_clearance: float = 0.01
-                """Clearance between the finger pad and the handle tip, in meters."""
-                self.minimum_protrusion_gradient: float = 0.005
-                """Minimum protrusion difference for choosing a free end, in meters."""
-                self.debug_view: bool = False
-                """Draw the plane region and rejected detections."""
-                self.drop_handles_without_pose: bool = True
-                """Remove handle hypotheses without a grasp pose."""
-                self.minimum_plane_points: int = 100
-                """Minimum number of points required to fit a plane."""
-                self.plane_sample_points: int = 3
-                """Number of points sampled for each plane fit."""
-                self.end_fraction: float = 0.1
-                """Fraction of handle points used at each end."""
-                self.minimum_end_points: int = 5
-                """Minimum number of points used at each handle end."""
-                self.tip_percentile: int = 98
-                """Percentile of handle points used to locate the tip."""
-
-        parameters = Parameters()
-        """Default parameters on the class. Each descriptor instance gets its own copy."""
-
     def __init__(
         self,
         name: str = "DoorHandlePoseAnnotator",
-        descriptor: DoorHandlePoseAnnotator.Descriptor | None = None,
+        descriptor: DoorHandlePoseAnnotatorDescriptor | None = None,
     ) -> None:
         """
         :param name: Name of this annotator in the tree.
         :param descriptor: Configuration of this annotator.
         """
-        super(DoorHandlePoseAnnotator, self).__init__(name, descriptor)
+        super().__init__(name=name, descriptor=descriptor)
         self.depth: np.ndarray | None = None
         """Depth image of the current observation, in meters."""
         self.focal_length_x: float | None = None
@@ -252,10 +298,10 @@ class DoorHandlePoseAnnotator(robokudo.annotators.core.BaseAnnotator):
         """
         result = []
         for object_hypothesis in self.get_cas().filter_annotations_by_type(
-            ObjectHypothesis
+            type_to_include=ObjectHypothesis
         ):
             classifications = CAS.filter_by_type(
-                Classification, object_hypothesis.annotations
+                type_to_include=Classification, input_list=object_hypothesis.annotations
             )
             for classification in classifications:
                 if classification.classname in classnames:
@@ -530,10 +576,10 @@ class DoorHandlePoseAnnotator(robokudo.annotators.core.BaseAnnotator):
         start_timer = default_timer()
 
         cas = self.get_cas()
-        color = cas.get_copy(CASViews.COLOR_IMAGE)
-        depth = cas.get(CASViews.DEPTH_IMAGE)
+        color = cas.get_copy(view_name=CASViews.COLOR_IMAGE)
+        depth = cas.get(view_name=CASViews.DEPTH_IMAGE)
         intrinsics = Open3DCameraModelAdapter.to_intrinsic(
-            cas.require_camera_observation().effective_camera_model
+            camera_model=cas.require_camera_observation().effective_camera_model
         )
 
         self.depth = (
@@ -784,7 +830,7 @@ class DoorHandlePoseAnnotator(robokudo.annotators.core.BaseAnnotator):
             cv2.rectangle(image, (x, y), corner, (0, 200, 0), 2)
             self.draw_grasp_point(image, result.grasp_translation)
 
-        self.get_annotator_output_struct().set_image(image)
+        self.get_annotator_output_struct().set_image(img=image)
 
     def finish(
         self, start_timer: float, geometries: list[Any], messages: list[str]
@@ -796,9 +842,9 @@ class DoorHandlePoseAnnotator(robokudo.annotators.core.BaseAnnotator):
         :param geometries: The geometries to visualize.
         :param messages: The messages for the feedback.
         """
-        if geometries and self.get_cas().contains(CASViews.CLOUD):
-            cloud = self.get_cas().get(CASViews.CLOUD)
-            self.get_annotator_output_struct().set_geometries([cloud] + geometries)
+        if geometries and self.get_cas().contains(view_name=CASViews.CLOUD):
+            cloud = self.get_cas().get(view_name=CASViews.CLOUD)
+            self.get_annotator_output_struct().set_geometries(geometries=[cloud] + geometries)
         self.feedback_message = (
             f"{'; '.join(messages)} | "
             f"Processing took {(default_timer() - start_timer):.4f}s"

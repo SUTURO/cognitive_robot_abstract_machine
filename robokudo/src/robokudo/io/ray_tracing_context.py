@@ -7,10 +7,16 @@ from __future__ import annotations
 # %% Imports
 from dataclasses import dataclass, field
 
-import robokudo.world
+from krrood_spatial_math.spatial_types import (
+    HomogeneousTransformationMatrix3Dimensional,
+)
+from semantic_digital_twin.robots.robot_parts import AbstractRobot, Camera
+from semantic_digital_twin.world import World
+from semantic_digital_twin.world_description.connections import Connection6DoF
+
 from robokudo.descriptors.camera_configs.config_ray_tracing import (
-    RuntimeRobotWorldSource,
     RayTracingCameraConfiguration,
+    RuntimeRobotWorldSource,
     WorldDescriptorSource,
 )
 from robokudo.io.exceptions import (
@@ -21,15 +27,11 @@ from robokudo.io.exceptions import (
     RobotAnnotationMissing,
 )
 from robokudo.utils.module_loader import ModuleLoader
-from semantic_digital_twin.robots.robot_parts import AbstractRobot, Camera
-from krrood_spatial_math.spatial_types import HomogeneousTransformationMatrix
-from semantic_digital_twin.world import World
-from semantic_digital_twin.world_description.connections import Connection6DoF
 
 # %% Resolved camera context
 
 
-@dataclass
+@dataclass(kw_only=True)
 class RayTracingContext:
     """
     Pair the semantic world with the camera used to render it.
@@ -49,13 +51,13 @@ class RayTracingContext:
 # %% Context resolution
 
 
-@dataclass(eq=False)
+@dataclass(eq=False, kw_only=True)
 class RayTracingContextResolver:
     """
     Resolve and cache a ray-tracing context from a configured world source.
     """
 
-    camera_config: RayTracingCameraConfiguration
+    camera_configuration: RayTracingCameraConfiguration
     """
     Camera configuration whose source is resolved.
     """
@@ -70,43 +72,45 @@ class RayTracingContextResolver:
     Cached world-camera pair after successful source resolution.
     """
 
-    def resolve(self) -> RayTracingContext:
+    def resolve(self, *, perception_world: World) -> RayTracingContext:
         """
         Resolve and cache a complete world-camera pair.
 
-        Failed runtime resolution remains uncached so a later synchronization attempt
-        can make the robot and its camera available.
+        A descriptor source renders a scene world of its own; a runtime robot source
+        renders ``perception_world``. Failed runtime resolution remains uncached so a
+        later synchronization attempt can make the robot and its camera available.
 
-        :return: Runtime world and camera used for rendered frames.
+        :param perception_world: The world perception perceives into.
+        :return: World and camera used for rendered frames.
         """
         if self._context is not None:
             return self._context
 
-        source = self.camera_config.source
+        source = self.camera_configuration.source
         if isinstance(source, WorldDescriptorSource):
-            world = self._load_descriptor_world(source)
-            camera = self._select_descriptor_camera(world, source)
+            world = self._load_descriptor_world(source=source)
+            camera = self._select_descriptor_camera(world=world, source=source)
             if source.camera_pose is not None:
-                self._apply_camera_pose(world, camera, source.camera_pose)
-            robokudo.world.set_world(world)
+                self._apply_camera_pose(
+                    world=world, camera=camera, camera_pose=source.camera_pose
+                )
         else:
-            world = robokudo.world.world_instance()
-            camera = self._select_runtime_robot_camera(world, source)
-
-        robokudo.world.init_world_entity_tracker_from_world(world)
+            world = perception_world
+            camera = self._select_runtime_robot_camera(world=world, source=source)
         self._context = RayTracingContext(world=world, camera=camera)
         return self._context
 
     @staticmethod
     def _apply_camera_pose(
+        *,
         world: World,
         camera: Camera,
-        camera_pose: HomogeneousTransformationMatrix,
+        camera_pose: HomogeneousTransformationMatrix3Dimensional,
     ) -> None:
         """
         Apply the configured initial camera pose.
 
-        :param world: Runtime world that owns the camera connection.
+        :param world: Scene world that owns the camera connection.
         :param camera: Selected semantic camera.
         :param camera_pose: Initial camera-root pose.
         :raises CameraPoseOverrideUnavailable: If the camera attachment is immutable.
@@ -123,7 +127,7 @@ class RayTracingContextResolver:
             )
 
         reference_frame = camera_pose.reference_frame or parent_connection.parent
-        reference_T_camera = HomogeneousTransformationMatrix(
+        reference_T_camera = HomogeneousTransformationMatrix3Dimensional(
             data=camera_pose,
             reference_frame=reference_frame,
             child_frame=camera.root,
@@ -133,6 +137,7 @@ class RayTracingContextResolver:
 
     @staticmethod
     def _select_descriptor_camera(
+        *,
         world: World,
         source: WorldDescriptorSource,
     ) -> Camera:
@@ -145,7 +150,9 @@ class RayTracingContextResolver:
         :raises CameraAnnotationMissing: If a configured camera does not exist.
         :raises CameraAnnotationAmbiguous: If automatic selection is ambiguous.
         """
-        cameras = world.get_semantic_annotations_by_type(Camera)
+        cameras = world.get_semantic_annotations_by_type(
+            semantic_annotation_type=Camera
+        )
         camera_name = source.camera_name
         if camera_name is not None:
             named_cameras = [camera for camera in cameras if camera.name == camera_name]
@@ -165,7 +172,7 @@ class RayTracingContextResolver:
             )
         raise CameraAnnotationMissing()
 
-    def _load_descriptor_world(self, source: WorldDescriptorSource) -> World:
+    def _load_descriptor_world(self, *, source: WorldDescriptorSource) -> World:
         """
         Load the standalone world described by ``source``.
 
@@ -173,13 +180,14 @@ class RayTracingContextResolver:
         :return: Newly constructed descriptor world.
         """
         world_descriptor = self.module_loader.load_world_descriptor(
-            ros_pkg_name=source.ros_package,
+            ros_package_name=source.ros_package,
             module_name=source.descriptor_name,
         )
         return world_descriptor.world
 
     @staticmethod
     def _select_runtime_robot_camera(
+        *,
         world: World,
         source: RuntimeRobotWorldSource,
     ) -> Camera:
@@ -190,7 +198,9 @@ class RayTracingContextResolver:
         :param source: Runtime source carrying the optional exact robot name.
         :return: Default camera selected through the robot's Coraplex-compatible API.
         """
-        robots = world.get_semantic_annotations_by_type(AbstractRobot)
+        robots = world.get_semantic_annotations_by_type(
+            semantic_annotation_type=AbstractRobot
+        )
         robot_name = source.robot_name
         if robot_name is not None:
             robots = [robot for robot in robots if robot.name == robot_name]

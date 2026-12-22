@@ -5,6 +5,7 @@ The GPSR subtree that detects objects and marks those in the queried room.
 from __future__ import annotations
 
 # %% Imports
+from robokudo.annotators.gpsr.filter_objects_by_region import FilterObjectsByRegionDescriptor
 import py_trees
 import robokudo.analysis_engine
 from robokudo.annotators.gpsr.belief_state import BeliefStateAnnotator
@@ -28,9 +29,9 @@ class Subtree(robokudo.analysis_engine.SubtreeInterface):
         :param name: Name of this subtree.
         :return: The sequence that answers with the objects in the queried room.
         """
-        filter_room_descriptor = FilterObjectsByRegion.Descriptor()
+        filter_room_descriptor = FilterObjectsByRegionDescriptor()
 
-        sequence = py_trees.composites.Sequence("subtree_object_in_room", memory=True)
+        sequence = py_trees.composites.Sequence(name="subtree_object_in_room", memory=True)
         sequence.add_children(
             [
                 ObjectDetectionSubtree(

@@ -1,3 +1,7 @@
+"""
+Tests of the comparators that match query values against object hypotheses.
+"""
+
 from __future__ import annotations
 
 import numpy as np
@@ -6,32 +10,35 @@ from robokudo.types.annotation import (
     BoundingBox3DAnnotation,
     Classification,
     ColorHistogram,
-    SemanticColor,
     PositionAnnotation,
+    SemanticColor,
 )
-from robokudo.types.cv import Rect, ImageROI, Point2D
+from robokudo.types.cv import ImageROI, Point2D, Rect
 from robokudo.types.tf import Pose
 from robokudo.utils.comparators import (
-    TranslationComparator,
-    BboxComparator,
-    SizeComparator,
-    HistogramComparator,
-    SemanticColorComparator,
     AdditionalDataComparator,
-    RoiComparator,
-    MaskComparator,
+    BboxComparator,
     ClassificationComparator,
+    HistogramComparator,
     ImageROIComparator,
+    MaskComparator,
     OrientationComparator,
     PoseComparator,
+    RoiComparator,
+    SemanticColorComparator,
+    SizeComparator,
+    TranslationComparator,
 )
-from typing_extensions import TYPE_CHECKING, Callable, Any
+from typing_extensions import TYPE_CHECKING, Any, Callable
 
 if TYPE_CHECKING:
     import numpy.typing as npt
 
 
 class TestUtilsComparators(object):
+    """
+    Tests of the similarity each comparator computes.
+    """
 
     @pytest.mark.parametrize(
         ["query_value", "obj_value", "expected_similarity"],
@@ -101,14 +108,15 @@ class TestUtilsComparators(object):
     )
     def test_translation_comparator(
         self,
+        *,
         query_value: tuple[float, float, float],
         obj_value: tuple[float, float, float],
         expected_similarity: float,
     ):
         comparator = TranslationComparator(weight=1.0, max_distance=1.0)
-        assert comparator.compute_similarity(query_value, obj_value) == pytest.approx(
-            expected_similarity
-        )
+        assert comparator.compute_similarity(
+            query_value=query_value, obj_value=obj_value
+        ) == pytest.approx(expected_similarity)
 
     @pytest.fixture
     def bounding_box_from_tuple(
@@ -132,6 +140,7 @@ class TestUtilsComparators(object):
     )
     def test_bbox_comparator(
         self,
+        *,
         query_value: tuple[float, float, float],
         obj_value: tuple[float, float, float],
         expected_similarity: float,
@@ -143,7 +152,9 @@ class TestUtilsComparators(object):
         obj_bbox = bounding_box_from_tuple(obj_value)
         comparator = BboxComparator(weight=1.0)
 
-        similarity = comparator.compute_similarity(query_bbox, obj_bbox)
+        similarity = comparator.compute_similarity(
+            query_value=query_bbox, obj_value=obj_bbox
+        )
         assert isinstance(similarity, float)
         assert similarity == pytest.approx(expected_similarity)
 
@@ -158,13 +169,16 @@ class TestUtilsComparators(object):
     )
     def test_size_comparator(
         self,
+        *,
         query_value: list[float],
         obj_value: list[float],
         expected_similarity: float,
     ):
         comparator = SizeComparator(weight=1.0)
 
-        similarity = comparator.compute_similarity(query_value, obj_value)
+        similarity = comparator.compute_similarity(
+            query_value=query_value, obj_value=obj_value
+        )
         assert isinstance(similarity, float)
         assert similarity == pytest.approx(expected_similarity)
 
@@ -197,6 +211,7 @@ class TestUtilsComparators(object):
     )
     def test_histogram_comparator(
         self,
+        *,
         query_value: np.ndarray,
         obj_value: np.ndarray,
         expected_similarity: pytest.approx,
@@ -212,7 +227,9 @@ class TestUtilsComparators(object):
         obj_color_hist = ColorHistogram()
         obj_color_hist.hist = obj_hist.astype(np.float32)
 
-        similarity = comparator.compute_similarity(query_color_hist, obj_color_hist)
+        similarity = comparator.compute_similarity(
+            query_value=query_color_hist, obj_value=obj_color_hist
+        )
 
         assert isinstance(similarity, float)
         assert similarity == expected_similarity
@@ -229,6 +246,7 @@ class TestUtilsComparators(object):
     )
     def test_semantic_color_comparator(
         self,
+        *,
         query_value: tuple[str, float],
         obj_value: tuple[str, float],
         expected_similarity: float,
@@ -243,7 +261,9 @@ class TestUtilsComparators(object):
         obj_color.color = obj_value[0]
         obj_color.ratio = obj_value[1]
 
-        similarity = comparator.compute_similarity(query_color, obj_color)
+        similarity = comparator.compute_similarity(
+            query_value=query_color, obj_value=obj_color
+        )
 
         assert isinstance(similarity, float)
         assert similarity == expected_similarity
@@ -264,11 +284,13 @@ class TestUtilsComparators(object):
         ],
     )
     def test_additional_data_comparator(
-        self, query_value: Any, obj_value: Any, expected_similarity: float
+        self, *, query_value: Any, obj_value: Any, expected_similarity: float
     ):
         comparator = AdditionalDataComparator(weight=1.0)
 
-        similarity = comparator.compute_similarity(query_value, obj_value)
+        similarity = comparator.compute_similarity(
+            query_value=query_value, obj_value=obj_value
+        )
 
         assert isinstance(similarity, float)
         assert similarity == pytest.approx(expected_similarity)
@@ -283,8 +305,9 @@ class TestUtilsComparators(object):
     )
     def test_roi_comparator(
         self,
-        query_value: Tuple[int, int, int, int],
-        obj_value: Tuple[int, int, int, int],
+        *,
+        query_value: tuple[int, int, int, int],
+        obj_value: tuple[int, int, int, int],
         expected_similarity: float,
     ):
         query_rect = Rect()
@@ -301,7 +324,9 @@ class TestUtilsComparators(object):
 
         comparator = RoiComparator(weight=1.0)
 
-        similarity = comparator.compute_similarity(query_rect, obj_rect)
+        similarity = comparator.compute_similarity(
+            query_value=query_rect, obj_value=obj_rect
+        )
 
         assert isinstance(similarity, float)
         assert similarity == pytest.approx(expected_similarity)
@@ -333,13 +358,16 @@ class TestUtilsComparators(object):
     )
     def test_mask_comparator(
         self,
+        *,
         query_value: npt.NDArray,
         obj_value: npt.NDArray,
         expected_similarity: float,
     ):
         comparator = MaskComparator(weight=1.0)
 
-        similarity = comparator.compute_similarity(query_value, obj_value)
+        similarity = comparator.compute_similarity(
+            query_value=query_value, obj_value=obj_value
+        )
 
         assert isinstance(similarity, float)
         assert similarity == pytest.approx(expected_similarity)
@@ -395,11 +423,13 @@ class TestUtilsComparators(object):
         ],
     )
     def test_classification_comparator(
-        self, query_value, obj_value, expected_similarity
+        self, *, query_value, obj_value, expected_similarity
     ):
         comparator = ClassificationComparator(weight=1.0)
 
-        similarity = comparator.compute_similarity(query_value, obj_value)
+        similarity = comparator.compute_similarity(
+            query_value=query_value, obj_value=obj_value
+        )
 
         assert isinstance(similarity, float)
         assert similarity == pytest.approx(expected_similarity)
@@ -476,10 +506,12 @@ class TestUtilsComparators(object):
             ),  # Positions are not identical, but roi masks are
         ],
     )
-    def test_image_roi_comparator(self, query_value, obj_value, expected_similarity):
+    def test_image_roi_comparator(self, *, query_value, obj_value, expected_similarity):
         comparator = ImageROIComparator(weight=1.0)
 
-        similarity = comparator.compute_similarity(query_value, obj_value)
+        similarity = comparator.compute_similarity(
+            query_value=query_value, obj_value=obj_value
+        )
 
         assert isinstance(similarity, float)
         assert similarity == pytest.approx(expected_similarity)
@@ -496,10 +528,14 @@ class TestUtilsComparators(object):
             ),
         ],
     )
-    def test_orientation_comparator(self, query_value, obj_value, expected_similarity):
+    def test_orientation_comparator(
+        self, *, query_value, obj_value, expected_similarity
+    ):
         comparator = OrientationComparator(weight=1.0)
 
-        similarity = comparator.compute_similarity(query_value, obj_value)
+        similarity = comparator.compute_similarity(
+            query_value=query_value, obj_value=obj_value
+        )
 
         assert isinstance(similarity, float)
         assert similarity == pytest.approx(expected_similarity)
@@ -542,10 +578,12 @@ class TestUtilsComparators(object):
             ),
         ],
     )
-    def test_pose_comparator(self, query_value, obj_value, expected_similarity):
+    def test_pose_comparator(self, *, query_value, obj_value, expected_similarity):
         comparator = PoseComparator(weight=1.0)
 
-        similarity = comparator.compute_similarity(query_value, obj_value)
+        similarity = comparator.compute_similarity(
+            query_value=query_value, obj_value=obj_value
+        )
 
         assert isinstance(similarity, float)
         assert similarity == pytest.approx(expected_similarity)

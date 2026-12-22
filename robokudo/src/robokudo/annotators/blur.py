@@ -11,23 +11,57 @@ blur exceeds a threshold.
    * Lower values indicate more blur
 """
 
+# %% Imports
 from __future__ import annotations
 
 import copy
+from dataclasses import dataclass, field
 from timeit import default_timer
 
 import cv2
+
 from py_trees.common import Status
 from typing_extensions import TYPE_CHECKING
 
 from robokudo.annotators.core import BaseAnnotator
 from robokudo.cas import CASViews
+from robokudo.datastructures.annotator_descriptor import AnnotatorDescriptor
+from robokudo.datastructures.annotator_parameters import AnnotatorParameters
 
 if TYPE_CHECKING:
     import numpy.typing as npt
 
 
-class BlurAnnotator(BaseAnnotator):
+# %% Blur parameters
+
+
+@dataclass(kw_only=True)
+class BlurParameters(AnnotatorParameters):
+    """Parameters for configuring blur detection behavior."""
+
+    blur_threshold: float = 100.0
+    """Threshold for acceptable blur level"""
+
+    return_failure_above_threshold: bool = True
+    """Let this behaviour return failure to stop the advancement of the current pipeline"""
+
+
+# %% Blur descriptor
+
+
+@dataclass(kw_only=True)
+class BlurDescriptor(AnnotatorDescriptor[BlurParameters]):
+    """Declarative configuration of :class:`BlurAnnotator`."""
+
+    parameters: BlurParameters = field(default_factory=BlurParameters.from_defaults)
+    """Effective settings initialized from application and annotator defaults."""
+
+
+# %% Blur annotator
+
+
+@dataclass(kw_only=True, eq=False)
+class BlurAnnotator(BaseAnnotator[BlurDescriptor]):
     """Annotator for calculating and visualizing image blur metrics.
 
     This annotator:
@@ -41,49 +75,14 @@ class BlurAnnotator(BaseAnnotator):
        advancement when the blur threshold is exceeded.
     """
 
-    class Descriptor(BaseAnnotator.Descriptor):
-        """Configuration descriptor for blur detection."""
-
-        class Parameters:
-            """Parameters for configuring blur detection behavior."""
-
-            def __init__(self) -> None:
-                self.blur_threshold: float = 100.0
-                """Threshold for acceptable blur level"""
-
-                self.return_failure_above_threshold: bool = True
-                """Let this behaviour return failure to stop the advancement of the current pipeline"""
-
-        # Overwrite the parameters explicitly to enable auto-completion
-        parameters = Parameters()
-
-    def __init__(
-        self,
-        name: str = "BlurAnnotator",
-        descriptor: BlurAnnotator.Descriptor | None = None,
-    ) -> None:
-        """Initialize the blur annotator. Minimal one-time init!
-
-        :param name: Name of the annotator instance
-        :param descriptor: Configuration descriptor
-        """
-        super().__init__(name, descriptor)
-        self.logger.debug("%s.__init__()" % self.__class__.__name__)
-
-    def compute_bluriness(self, img: npt.NDArray) -> float:
+    def compute_bluriness(self, *, img: npt.NDArray) -> float:
         """Compute the blur metric for an image.
-
-        Uses Laplacian variance to measure image sharpness:
-
-        * Converts image to grayscale
-        * Computes Laplacian operator
-        * Returns variance of Laplacian values
 
         :param img: Input image in BGR format
         :return: Blur metric value (higher = sharper)
         """
-        img = cv2.cvtColor(img, cv2.COLOR_BGR2GRAY)
-        return cv2.Laplacian(img, cv2.CV_64F).var()
+        grayscale_image = cv2.cvtColor(img, cv2.COLOR_BGR2GRAY)
+        return cv2.Laplacian(grayscale_image, cv2.CV_64F).var()
 
     def update(self) -> Status:
         """Update blur detection and visualization.
@@ -97,10 +96,10 @@ class BlurAnnotator(BaseAnnotator):
         """
         start_timer = default_timer()
 
-        cloud = self.get_cas().get(CASViews.CLOUD)
-        color = self.get_cas().get(CASViews.COLOR_IMAGE)
+        cloud = self.get_cas().get(view_name=CASViews.CLOUD)
+        color = self.get_cas().get(view_name=CASViews.COLOR_IMAGE)
 
-        bluriness = self.compute_bluriness(color)
+        bluriness = self.compute_bluriness(img=color)
 
         visualization_img = copy.deepcopy(color)
         font = cv2.FONT_HERSHEY_COMPLEX
@@ -120,8 +119,8 @@ class BlurAnnotator(BaseAnnotator):
             {"name": "Cloud", "geometry": cloud},
         ]
 
-        self.get_annotator_output_struct().set_geometries(vis_geometries)
-        self.get_annotator_output_struct().set_image(visualization_img)
+        self.get_annotator_output_struct().set_geometries(geometries=vis_geometries)
+        self.get_annotator_output_struct().set_image(img=visualization_img)
 
         end_timer = default_timer()
         self.feedback_message = f"Processing took {(end_timer - start_timer):.4f}s"

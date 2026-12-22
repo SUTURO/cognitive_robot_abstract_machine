@@ -18,16 +18,19 @@ The module is used for:
 * Region-based filtering
 """
 
+# %% Imports
 from __future__ import annotations
 
+from dataclasses import dataclass, field
 from timeit import default_timer
 
 from py_trees.common import Status
 from semantic_digital_twin.world_description.world_entity import Region
 from typing_extensions import TYPE_CHECKING
 
-import robokudo.world as rk_world
-from robokudo.annotators.core import BaseAnnotator, ThreadedAnnotator
+from robokudo.annotators.core import ThreadedAnnotator
+from robokudo.datastructures.annotator_descriptor import AnnotatorDescriptor
+from robokudo.datastructures.annotator_parameters import AnnotatorParameters
 from robokudo.types.annotation import LocationAnnotation
 from robokudo.types.scene import ObjectHypothesis
 from robokudo.utils.annotator_helper import get_world_to_camera_transform_matrix
@@ -40,7 +43,41 @@ if TYPE_CHECKING:
     import numpy.typing as npt
 
 
-class LocationAnnotator(ThreadedAnnotator):
+# %% Location parameters
+
+
+@dataclass(kw_only=True)
+class LocationParameters(AnnotatorParameters):
+    """Parameter container for location configuration."""
+
+    percentage: int = 50
+    """Threshold percentage for an object to be considered in a region"""
+
+    world_frame_name: str = "map"
+    """Name of the world coordinate frame"""
+
+    desired_regions: list[str] = field(default_factory=lambda: ["kitchen_island"])
+    """List of region names to consider. Leave empty to include all regions."""
+
+
+# %% Location descriptor
+
+
+@dataclass(kw_only=True)
+class LocationDescriptor(AnnotatorDescriptor[LocationParameters]):
+    """Declarative configuration of :class:`LocationAnnotator`."""
+
+    parameters: LocationParameters = field(
+        default_factory=LocationParameters.from_defaults
+    )
+    """Effective settings initialized from application and annotator defaults."""
+
+
+# %% Location annotator
+
+
+@dataclass(kw_only=True, eq=False)
+class LocationAnnotator(ThreadedAnnotator[LocationDescriptor]):
     """Determine object locations within semantic regions.
 
     The purpose of this location annotator is to receive a list of intriguing regions and incorporate the
@@ -56,39 +93,9 @@ class LocationAnnotator(ThreadedAnnotator):
     * Handles coordinate frame transformations
     """
 
-    class Descriptor(BaseAnnotator.Descriptor):
-        """Configuration descriptor for location annotator."""
-
-        class Parameters:
-            """Parameter container for location configuration."""
-
-            def __init__(self) -> None:
-                self.percentage: int = 50
-                """Threshold percentage for an object to be considered in a region"""
-
-                self.world_frame_name: str = "map"
-                """Name of the world coordinate frame"""
-
-                self.desired_regions: list[str] = ["kitchen_island"]
-                """List of region names to consider. Leave empty to include all regions."""
-
-        # overwrite the parameters explicitly to enable auto-completion
-        parameters = Parameters()
-
-    def __init__(
-        self,
-        name: str = "LocationAnnotator",
-        descriptor: LocationAnnotator.Descriptor | None = None,
-    ) -> None:
-        """Initialize the location annotator.
-
-        :param name: Annotator name
-        :param descriptor: Configuration descriptor
-        """
-        super().__init__(name=name, descriptor=descriptor)
-
     def add_location_in_object_hypotheses(
         self,
+        *,
         region: Region,
         world_to_camera_transform_matrix: npt.NDArray,
         object_hypotheses: Iterable[ObjectHypothesis],
@@ -106,9 +113,8 @@ class LocationAnnotator(ThreadedAnnotator):
         :param world_to_camera_transform_matrix: Transform from world to camera frame
         :param object_hypotheses: List of object hypotheses to check
         """
-        runtime_world = rk_world.world_instance()
         obb = region_obb_in_camera_coordinates(
-            runtime_world, region, world_to_camera_transform_matrix
+            self.world, region, world_to_camera_transform_matrix
         )
         for object_hypothesis in object_hypotheses:
             # Extract the indices of an object that lies inside the region
@@ -144,30 +150,30 @@ class LocationAnnotator(ThreadedAnnotator):
         :return: SUCCESS after processing
         """
         start_timer = default_timer()
-        runtime_world = rk_world.world_instance()
-        regions = runtime_world.get_kinematic_structure_entity_by_type(Region)
+        regions = self.world.get_kinematic_structure_entity_by_type(entity_type=Region)
         active_regions = {str(region.name): region for region in regions}
         # TODO Filter active regions by FRUSTUM CULLING
 
         world_to_camera_transform_matrix = get_world_to_camera_transform_matrix(
             self.get_cas()
         )
-        object_hypotheses = self.get_cas().filter_annotations_by_type(ObjectHypothesis)
+        object_hypotheses = self.get_cas().filter_annotations_by_type(
+            type_to_include=ObjectHypothesis
+        )
 
         for region_name, region in active_regions.items():
-
             if len(self.descriptor.parameters.desired_regions) == 0:
                 self.add_location_in_object_hypotheses(
-                    region,
-                    world_to_camera_transform_matrix,
-                    object_hypotheses,
+                    region=region,
+                    world_to_camera_transform_matrix=world_to_camera_transform_matrix,
+                    object_hypotheses=object_hypotheses,
                 )
 
             elif region_name in self.descriptor.parameters.desired_regions:
                 self.add_location_in_object_hypotheses(
-                    region,
-                    world_to_camera_transform_matrix,
-                    object_hypotheses,
+                    region=region,
+                    world_to_camera_transform_matrix=world_to_camera_transform_matrix,
+                    object_hypotheses=object_hypotheses,
                 )
 
         end_timer = default_timer()

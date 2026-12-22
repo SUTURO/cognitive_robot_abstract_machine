@@ -65,7 +65,7 @@ goal north of the island.
 
 | Value | Where | Meaning |
 |---|---|---|
-| `position_threshold = 0.3`, `timeout = 3 min` | `coraplex/src/coraplex/pumas_navigation.py` | Not measured. |
+| `position_threshold = 0.3`, `timeout = 3 min` | `giskardpy/src/giskardpy/motion_statechart/ros2_nodes/pumas_navigation.py` | Not measured. |
 | 0.01 rad for the turn on the spot | `CartesianOrientation` in giskardpy | The default threshold of Giskard's tasks, as for the `NavigateAction` it replaces; not measured on the robot. |
 | `island_clearance = 0.8` | `demo.py` | More than the 0.6 m the safety limiter of the HSR stops at; the extra 0.2 m is a margin, not measured. |
 | `robot_start = (2.3, -1.0)`, facing north | `demo.py` | Between the counter and the kitchen island. |

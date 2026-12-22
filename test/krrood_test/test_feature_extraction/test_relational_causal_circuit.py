@@ -1,6 +1,8 @@
 """
-Tests for :mod:`probabilistic_model.probabilistic_circuit.relational.causal`: the bridge
-from ``RelationalProbabilisticCircuit`` grounding to ``CausalCircuit`` construction.
+Tests for :mod:`krrood.probabilistic_models.probabilistic_circuit.relational.causal`:
+
+the bridge from ``RelationalProbabilisticCircuit`` grounding to ``CausalCircuit``
+construction.
 """
 
 from __future__ import annotations
@@ -13,42 +15,42 @@ import numpy as np
 import pytest
 
 from krrood.entity_query_language.factories import variable
-from probabilistic_model.probabilistic_circuit.causal.causal_circuit import (
+from krrood.probabilistic_models.probabilistic_circuit.causal.causal_circuit import (
     CausalCircuit,
 )
-from probabilistic_model.learning.jpt.jpt import JointProbabilityTree
-from probabilistic_model.probabilistic_circuit.causal.exceptions import (
+from krrood.probabilistic_models.learning.structure.jpt.jpt import JointProbabilityTree
+from krrood.probabilistic_models.probabilistic_circuit.causal.exceptions import (
     SupportDeterminismVerificationResult,
 )
-from probabilistic_model.learning.learning_method import StratifiedLearning
-from probabilistic_model.probabilistic_circuit.relational.part_learning_methods import (
+from krrood.probabilistic_models.learning.learning_method import StratifiedLearning
+from krrood.probabilistic_models.probabilistic_circuit.relational.part_learning_methods import (
     PartLearningMethods,
 )
-from probabilistic_model.probabilistic_circuit.relational.causal import (
+from krrood.probabilistic_models.probabilistic_circuit.relational.causal import (
     RelationalCausalCircuit,
 )
-from probabilistic_model.probabilistic_circuit.relational.exceptions import (
+from krrood.probabilistic_models.probabilistic_circuit.relational.exceptions import (
     AmbiguousVariablePathError,
     VariableNotFoundError,
 )
-from probabilistic_model.probabilistic_circuit.relational.relational_probabilistic_circuit import (
+from krrood.probabilistic_models.probabilistic_circuit.relational.relational_probabilistic_circuit import (
     GroundingMode,
     RelationalProbabilisticCircuit,
 )
-from probabilistic_model.adapters.rustworkx_tensorized.rustworkx_to_tensorized import (
+from krrood.probabilistic_models.adapters.rustworkx_tensorized.rustworkx_to_tensorized import (
     RustworkxCircuitToLayeredCircuitConverter,
 )
-from probabilistic_model.probabilistic_circuit.rx.probabilistic_circuit import (
+from krrood.probabilistic_models.probabilistic_circuit.rx.probabilistic_circuit import (
     ProbabilisticCircuit,
     SumUnit,
 )
-from probabilistic_model.probabilistic_circuit.tensorized.layered_probabilistic_circuit import (
+from krrood.probabilistic_models.probabilistic_circuit.tensorized.layered_probabilistic_circuit import (
     LayeredProbabilisticCircuit,
 )
-from random_events.product_algebra import SimpleEvent
-from random_events.variable import Variable
+from krrood.random_events.product_algebra import SimpleEvent
+from krrood.random_events.variable import Variable
 from ..dataset.example_classes import SceneRoom, SceneRoomAggregations
-from ...probabilistic_model_test.test_causal.test_causal_circuit_types import (
+from ...krrood_probabilistic_models_test.test_causal.test_causal_circuit_types import (
     events_over,
     probabilities_of,
 )
@@ -71,10 +73,10 @@ def test_resolve_variable_matches_the_full_name(
 ):
     np.random.seed(0)
     grounded = relational_probabilistic_circuit.ground(
-        room_query_4, grounding_mode=GroundingMode.SAMPLED
+        query=room_query_4, grounding_mode=GroundingMode.SAMPLED
     )
     variable = RelationalCausalCircuit.resolve_variable(
-        grounded, "SceneRoomAggregations.chair_count()"
+        circuit=grounded, path="SceneRoomAggregations.chair_count()"
     )
     assert variable.name == "SceneRoomAggregations.chair_count()"
 
@@ -84,9 +86,11 @@ def test_resolve_variable_matches_an_unambiguous_suffix(
 ):
     np.random.seed(0)
     grounded = relational_probabilistic_circuit.ground(
-        room_query_4, grounding_mode=GroundingMode.SAMPLED
+        query=room_query_4, grounding_mode=GroundingMode.SAMPLED
     )
-    variable = RelationalCausalCircuit.resolve_variable(grounded, "chair_count()")
+    variable = RelationalCausalCircuit.resolve_variable(
+        circuit=grounded, path="chair_count()"
+    )
     assert variable.name == "SceneRoomAggregations.chair_count()"
 
 
@@ -95,9 +99,11 @@ def test_resolve_variable_matches_a_relational_index_suffix(
 ):
     np.random.seed(0)
     grounded = relational_probabilistic_circuit.ground(
-        room_query_4, grounding_mode=GroundingMode.SAMPLED
+        query=room_query_4, grounding_mode=GroundingMode.SAMPLED
     )
-    variable = RelationalCausalCircuit.resolve_variable(grounded, "objects[2].type")
+    variable = RelationalCausalCircuit.resolve_variable(
+        circuit=grounded, path="objects[2].type"
+    )
     assert variable.name == "SceneRoom.objects[2].type"
 
 
@@ -106,10 +112,12 @@ def test_resolve_variable_raises_for_no_match(
 ):
     np.random.seed(0)
     grounded = relational_probabilistic_circuit.ground(
-        room_query_4, grounding_mode=GroundingMode.SAMPLED
+        query=room_query_4, grounding_mode=GroundingMode.SAMPLED
     )
     with pytest.raises(VariableNotFoundError):
-        RelationalCausalCircuit.resolve_variable(grounded, "not_a_real_variable")
+        RelationalCausalCircuit.resolve_variable(
+            circuit=grounded, path="not_a_real_variable"
+        )
 
 
 def test_resolve_variable_raises_for_ambiguous_suffix(
@@ -121,10 +129,10 @@ def test_resolve_variable_raises_for_ambiguous_suffix(
     """
     np.random.seed(0)
     grounded = relational_probabilistic_circuit.ground(
-        room_query_4, grounding_mode=GroundingMode.SAMPLED
+        query=room_query_4, grounding_mode=GroundingMode.SAMPLED
     )
     with pytest.raises(AmbiguousVariablePathError):
-        RelationalCausalCircuit.resolve_variable(grounded, "type")
+        RelationalCausalCircuit.resolve_variable(circuit=grounded, path="type")
 
 
 # %% RelationalCausalCircuit.ground
@@ -148,9 +156,12 @@ def _resolve_against_a_fresh_grounding(
     :return: The resolved Variables, in input order.
     """
     grounded = relational_probabilistic_circuit.ground(
-        query, grounding_mode=grounding_mode
+        query=query, grounding_mode=grounding_mode
     )
-    return [RelationalCausalCircuit.resolve_variable(grounded, path) for path in paths]
+    return [
+        RelationalCausalCircuit.resolve_variable(circuit=grounded, path=path)
+        for path in paths
+    ]
 
 
 def test_relational_causal_circuit_ground_returns_a_causal_circuit(
@@ -166,8 +177,8 @@ def test_relational_causal_circuit_ground_returns_a_causal_circuit(
 
     np.random.seed(0)
     causal_circuit = RelationalCausalCircuit().ground(
-        relational_probabilistic_circuit,
-        room_query_4,
+        relational_probabilistic_circuit=relational_probabilistic_circuit,
+        query=room_query_4,
         causal_variables=[chair_count_variable],
         effect_variables=[object_type_variable],
     )
@@ -191,8 +202,8 @@ def test_relational_causal_circuit_ground_defaults_to_causal_sampled(
 
     np.random.seed(0)
     causal_circuit = RelationalCausalCircuit().ground(
-        relational_probabilistic_circuit,
-        room_query_4,
+        relational_probabilistic_circuit=relational_probabilistic_circuit,
+        query=room_query_4,
         causal_variables=[chair_count_variable],
         effect_variables=[object_type_variable],
     )
@@ -213,16 +224,16 @@ def test_relational_causal_circuit_ground_backdoor_adjustment_runs(
 
     np.random.seed(0)
     causal_circuit = RelationalCausalCircuit().ground(
-        relational_probabilistic_circuit,
-        room_query_4,
+        relational_probabilistic_circuit=relational_probabilistic_circuit,
+        query=room_query_4,
         causal_variables=[chair_count_variable],
         effect_variables=[object_type_variable],
     )
     chair_count_variable = RelationalCausalCircuit.resolve_variable(
-        causal_circuit.probabilistic_circuit, "chair_count()"
+        circuit=causal_circuit.probabilistic_circuit, path="chair_count()"
     )
     object_type_variable = RelationalCausalCircuit.resolve_variable(
-        causal_circuit.probabilistic_circuit, "objects[0].type"
+        circuit=causal_circuit.probabilistic_circuit, path="objects[0].type"
     )
     interventional_circuit = causal_circuit.backdoor_adjustment(
         cause_variable=chair_count_variable, effect_variable=object_type_variable
@@ -254,8 +265,8 @@ def test_relational_causal_circuit_ground_warns_on_expensive_adjustment_set(
 
     with caplog.at_level("WARNING"):
         RelationalCausalCircuit(adjustment_region_count_warning_threshold=0).ground(
-            relational_probabilistic_circuit,
-            room_query_4,
+            relational_probabilistic_circuit=relational_probabilistic_circuit,
+            query=room_query_4,
             causal_variables=[object_type_0],
             effect_variables=[object_type_1],
             adjustment_variables=[chair_count_variable, table_count_variable],
@@ -285,8 +296,8 @@ def test_relational_causal_circuit_ground_does_not_warn_below_threshold(
         RelationalCausalCircuit(
             adjustment_region_count_warning_threshold=10_000
         ).ground(
-            relational_probabilistic_circuit,
-            room_query_4,
+            relational_probabilistic_circuit=relational_probabilistic_circuit,
+            query=room_query_4,
             causal_variables=[object_type_0],
             effect_variables=[object_type_1],
             adjustment_variables=[chair_count_variable, table_count_variable],
@@ -318,7 +329,7 @@ def test_fit_stratifies_the_class_circuit_by_the_given_variable(many_chair_count
             variables=[chair_count_variable._name_], method=JointProbabilityTree()
         ),
     )
-    model.fit(many_chair_count_rooms)
+    model.fit(instances=many_chair_count_rooms)
     resolved_chair_count = next(
         v
         for v in model.class_probabilistic_circuit.variables
@@ -327,8 +338,8 @@ def test_fit_stratifies_the_class_circuit_by_the_given_variable(many_chair_count
     for value in (1, 3):
         event = SimpleEvent.from_data({resolved_chair_count: value}).as_composite_set()
         probability = model.class_probabilistic_circuit.probability(
-            event.fill_missing_variables_pure(
-                model.class_probabilistic_circuit.variables
+            event=event.fill_missing_variables_pure(
+                variables=model.class_probabilistic_circuit.variables
             )
         )
         assert probability == pytest.approx(0.5, abs=0.01)
@@ -359,10 +370,12 @@ def test_verify_support_determinism_survives_a_stratified_partitions_own_further
         ),
     )
     relational_causal_circuit = RelationalCausalCircuit()
-    model.fit(many_chair_count_rooms)
+    model.fit(instances=many_chair_count_rooms)
 
     np.random.seed(0)
-    grounded = model.ground(correlated_room_query, grounding_mode=GroundingMode.SAMPLED)
+    grounded = model.ground(
+        query=correlated_room_query, grounding_mode=GroundingMode.SAMPLED
+    )
     resolved_chair_count = next(
         v for v in grounded.variables if v.name == "SceneRoomAggregations.chair_count()"
     )
@@ -371,7 +384,7 @@ def test_verify_support_determinism_survives_a_stratified_partitions_own_further
     )
 
     causal_circuit = relational_causal_circuit.from_grounded_circuit(
-        grounded,
+        grounded_circuit=grounded,
         causal_variables=[resolved_chair_count],
         effect_variables=[object_type_variable],
         trim_to_registered_variables=True,
@@ -406,11 +419,11 @@ def test_fit_stratifies_the_class_circuit_by_every_given_variable(
             method=JointProbabilityTree(),
         ),
     )
-    model.fit(many_chair_count_rooms)
+    model.fit(instances=many_chair_count_rooms)
     joint_values = {
         (
-            SceneRoomAggregations(role_taker=room).chair_count(),
-            SceneRoomAggregations(role_taker=room).table_count(),
+            SceneRoomAggregations(associated_object=room).chair_count(),
+            SceneRoomAggregations(associated_object=room).table_count(),
         )
         for room in many_chair_count_rooms
     }
@@ -430,21 +443,21 @@ def test_fit_stratifies_an_exchangeable_parts_template_by_the_given_variable(
             variables=[chair_count_variable._name_], method=JointProbabilityTree()
         ),
         part_learning_methods=PartLearningMethods.from_methods_and_default(
-            {
+            methods={
                 variable(SceneRoom).objects: StratifiedLearning(
                     variables=["type"], method=JointProbabilityTree()
                 )
             },
-            JointProbabilityTree(),
+            default=JointProbabilityTree(),
         ),
     )
-    model.fit(many_chair_count_rooms)
+    model.fit(instances=many_chair_count_rooms)
     object_types = {
         scene_object.type
         for room in many_chair_count_rooms
         for scene_object in room.objects
     }
-    template_circuit = model.exchangeable_distribution_templates[
+    template_circuit = model.collection_distribution_templates[
         "objects"
     ].template_distribution.class_probabilistic_circuit
     assert _root_partition_count(template_circuit) == len(object_types)
@@ -471,7 +484,7 @@ def test_plain_fit_honours_the_minimum_samples_per_leaf(many_chair_count_rooms):
             minimum_samples_per_leaf=len(many_chair_count_rooms)
         ),
     )
-    model.fit(many_chair_count_rooms)
+    model.fit(instances=many_chair_count_rooms)
 
     assert _tree_leaf_count(model.class_probabilistic_circuit.root) == 1
 
@@ -488,7 +501,7 @@ def test_stratified_fit_honours_the_minimum_samples_per_leaf(many_chair_count_ro
             method=JointProbabilityTree(minimum_samples_per_leaf=20),
         ),
     )
-    model.fit(many_chair_count_rooms)
+    model.fit(instances=many_chair_count_rooms)
 
     partitions = model.class_probabilistic_circuit.root.subcircuits
     assert [_tree_leaf_count(partition) for partition in partitions] == [1, 1]
@@ -500,17 +513,17 @@ def test_minimum_samples_per_leaf_reaches_an_exchangeable_parts_template(
     object_count = sum(len(room.objects) for room in many_chair_count_rooms)
     model = RelationalProbabilisticCircuit(
         part_learning_methods=PartLearningMethods.from_methods_and_default(
-            {
+            methods={
                 variable(SceneRoom).objects: JointProbabilityTree(
                     minimum_samples_per_leaf=object_count
                 )
             },
-            JointProbabilityTree(),
+            default=JointProbabilityTree(),
         ),
     )
-    model.fit(many_chair_count_rooms)
+    model.fit(instances=many_chair_count_rooms)
 
-    template_circuit = model.exchangeable_distribution_templates[
+    template_circuit = model.collection_distribution_templates[
         "objects"
     ].template_distribution.class_probabilistic_circuit
     assert _tree_leaf_count(template_circuit.root) == 1
@@ -536,10 +549,12 @@ def test_sampled_grounding_gives_every_stratum_its_own_latent_value(
         ),
     )
     relational_causal_circuit = RelationalCausalCircuit()
-    model.fit(many_chair_count_rooms)
+    model.fit(instances=many_chair_count_rooms)
 
     np.random.seed(0)
-    grounded = model.ground(correlated_room_query, grounding_mode=GroundingMode.SAMPLED)
+    grounded = model.ground(
+        query=correlated_room_query, grounding_mode=GroundingMode.SAMPLED
+    )
     resolved_chair_count = next(
         v for v in grounded.variables if v.name == "SceneRoomAggregations.chair_count()"
     )
@@ -548,7 +563,7 @@ def test_sampled_grounding_gives_every_stratum_its_own_latent_value(
     )
 
     causal_circuit = relational_causal_circuit.from_grounded_circuit(
-        grounded,
+        grounded_circuit=grounded,
         causal_variables=[resolved_chair_count],
         effect_variables=[object_type_variable],
         trim_to_registered_variables=True,
@@ -556,8 +571,8 @@ def test_sampled_grounding_gives_every_stratum_its_own_latent_value(
     for value in (1, 3):
         event = SimpleEvent.from_data({resolved_chair_count: value}).as_composite_set()
         probability = causal_circuit.probabilistic_circuit.probability(
-            event.fill_missing_variables_pure(
-                causal_circuit.probabilistic_circuit.variables
+            event=event.fill_missing_variables_pure(
+                variables=causal_circuit.probabilistic_circuit.variables
             )
         )
         assert probability == pytest.approx(0.5, abs=0.01)
@@ -584,19 +599,21 @@ def _part_attribute_causal_circuit(rooms, correlated_room_query) -> CausalCircui
     model = RelationalProbabilisticCircuit(
         learning_method=JointProbabilityTree(minimum_samples_per_leaf=5),
         part_learning_methods=PartLearningMethods.from_methods_and_default(
-            {
+            methods={
                 variable(SceneRoom).objects: StratifiedLearning(
                     variables=["type"],
                     method=JointProbabilityTree(minimum_samples_per_leaf=5),
                 )
             },
-            JointProbabilityTree(),
+            default=JointProbabilityTree(),
         ),
     )
-    model.fit(rooms)
+    model.fit(instances=rooms)
 
     np.random.seed(0)
-    grounded = model.ground(correlated_room_query, grounding_mode=GroundingMode.SAMPLED)
+    grounded = model.ground(
+        query=correlated_room_query, grounding_mode=GroundingMode.SAMPLED
+    )
     object_type_variable = next(
         v for v in grounded.variables if v.name == "SceneRoom.objects[0].type"
     )
@@ -604,7 +621,7 @@ def _part_attribute_causal_circuit(rooms, correlated_room_query) -> CausalCircui
         v for v in grounded.variables if v.name == "SceneRoom.position.x"
     )
     return RelationalCausalCircuit().from_grounded_circuit(
-        grounded,
+        grounded_circuit=grounded,
         causal_variables=[object_type_variable],
         effect_variables=[position_variable],
         trim_to_registered_variables=True,
@@ -692,14 +709,26 @@ def _wrapped_in_both_circuit_types(
     :return: Both causal circuits and the variables they registered.
     """
     np.random.seed(seed)
-    grounded = relational_circuit.ground(query, GroundingMode.SAMPLED)
-    cause = RelationalCausalCircuit.resolve_variable(grounded, cause_path)
-    effect = RelationalCausalCircuit.resolve_variable(grounded, effect_path)
-    layered = RustworkxCircuitToLayeredCircuitConverter.convert(grounded)
+    grounded = relational_circuit.ground(
+        query=query, grounding_mode=GroundingMode.SAMPLED
+    )
+    cause = RelationalCausalCircuit.resolve_variable(circuit=grounded, path=cause_path)
+    effect = RelationalCausalCircuit.resolve_variable(
+        circuit=grounded, path=effect_path
+    )
+    layered = RustworkxCircuitToLayeredCircuitConverter.convert(data=grounded)
     bridge = RelationalCausalCircuit()
     return GroundingInBothCircuitTypes(
-        units=bridge.from_grounded_circuit(grounded, [cause], [effect]),
-        layers=bridge.from_grounded_circuit(layered, [cause], [effect]),
+        units=bridge.from_grounded_circuit(
+            grounded_circuit=grounded,
+            causal_variables=[cause],
+            effect_variables=[effect],
+        ),
+        layers=bridge.from_grounded_circuit(
+            grounded_circuit=layered,
+            causal_variables=[cause],
+            effect_variables=[effect],
+        ),
         cause=cause,
         effect=effect,
     )
@@ -735,7 +764,9 @@ def test_the_interventional_circuit_of_a_layered_grounding_is_layered(
         "objects[0].type",
     )
     assert isinstance(
-        both.layers.backdoor_adjustment(both.cause, both.effect),
+        both.layers.backdoor_adjustment(
+            cause_variable=both.cause, effect_variable=both.effect
+        ),
         LayeredProbabilisticCircuit,
     )
 
@@ -755,10 +786,16 @@ def test_both_circuit_types_intervene_on_a_grounding_the_same(
     )
     events = events_over([both.cause, both.effect], 20)
     assert probabilities_of(
-        both.layers.backdoor_adjustment(both.cause, both.effect), events
+        both.layers.backdoor_adjustment(
+            cause_variable=both.cause, effect_variable=both.effect
+        ),
+        events,
     ) == pytest.approx(
         probabilities_of(
-            both.units.backdoor_adjustment(both.cause, both.effect), events
+            both.units.backdoor_adjustment(
+                cause_variable=both.cause, effect_variable=both.effect
+            ),
+            events,
         )
     )
 
@@ -771,14 +808,20 @@ def test_trimming_a_layered_grounding_keeps_only_the_registered_variables(
     """
     np.random.seed(0)
     grounded = relational_probabilistic_circuit.ground(
-        room_query_4, GroundingMode.SAMPLED
+        query=room_query_4, grounding_mode=GroundingMode.SAMPLED
     )
-    cause = RelationalCausalCircuit.resolve_variable(grounded, "chair_count()")
-    effect = RelationalCausalCircuit.resolve_variable(grounded, "objects[0].type")
+    cause = RelationalCausalCircuit.resolve_variable(
+        circuit=grounded, path="chair_count()"
+    )
+    effect = RelationalCausalCircuit.resolve_variable(
+        circuit=grounded, path="objects[0].type"
+    )
     trimmed = RelationalCausalCircuit().from_grounded_circuit(
-        RustworkxCircuitToLayeredCircuitConverter.convert(grounded),
-        [cause],
-        [effect],
+        grounded_circuit=RustworkxCircuitToLayeredCircuitConverter.convert(
+            data=grounded
+        ),
+        causal_variables=[cause],
+        effect_variables=[effect],
         trim_to_registered_variables=True,
     )
     assert list(trimmed.probabilistic_circuit.variables) == sorted(
@@ -794,20 +837,20 @@ def test_the_adjustment_warning_counts_the_regions_of_a_layered_grounding(
     """
     np.random.seed(0)
     grounded = relational_probabilistic_circuit.ground(
-        room_query_4, GroundingMode.EXACT
+        query=room_query_4, grounding_mode=GroundingMode.EXACT
     )
-    layered = RustworkxCircuitToLayeredCircuitConverter.convert(grounded)
+    layered = RustworkxCircuitToLayeredCircuitConverter.convert(data=grounded)
     resolve = RelationalCausalCircuit.resolve_variable
     with caplog.at_level("WARNING"):
         RelationalCausalCircuit(
             adjustment_region_count_warning_threshold=0
         ).from_grounded_circuit(
-            layered,
-            [resolve(layered, "objects[0].type")],
-            [resolve(layered, "objects[1].type")],
+            grounded_circuit=layered,
+            causal_variables=[resolve(circuit=layered, path="objects[0].type")],
+            effect_variables=[resolve(circuit=layered, path="objects[1].type")],
             adjustment_variables=[
-                resolve(layered, "chair_count()"),
-                resolve(layered, "table_count()"),
+                resolve(circuit=layered, path="chair_count()"),
+                resolve(circuit=layered, path="table_count()"),
             ],
         )
     assert any("Cartesian product" in message for message in caplog.messages)

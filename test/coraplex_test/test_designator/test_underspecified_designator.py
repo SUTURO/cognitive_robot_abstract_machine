@@ -2,13 +2,13 @@
 Grounding underspecified actions into executable ones.
 """
 
-import threading
-from dataclasses import dataclass
+from abc import ABC, abstractmethod
+from dataclasses import dataclass, field
 from enum import Enum
 from uuid import UUID, uuid4
 
 import pytest
-from typing_extensions import Callable, ClassVar, Dict, Iterator, List
+from typing_extensions import Callable, Dict, Iterator, List
 
 from krrood.entity_query_language.backends import EntityQueryLanguageGenerativeBackend
 from krrood.parametrization.probabilistic_backend import ProbabilisticBackend
@@ -20,10 +20,10 @@ from cramph.composites import (
     StatementNode,
 )
 from cramph.context import ContextExtension
-from cramph.data_types import LifeCycleValue
+from cramph.data_types import LifeCycleValue, ObservationStateValue
 from cramph.exceptions import MissingExecutorExtensionError
 from cramph.monitors import CountTicks
-from cramph.node import StatechartNode
+from cramph.node import FailsOnObservingFalse, StatechartNode, SucceedsOnObservingTrue
 
 from coraplex.datastructures.enums import ActionTrialVisualization
 from coraplex.exceptions import MotionDidNotFinish
@@ -34,7 +34,6 @@ from coraplex.plans.failures import (
     PlanFailure,
 )
 from giskardpy.motion_statechart.exceptions import CollisionViolatedError
-from cramph.threaded_nodes import FunctionCall
 from cramph.state_history import StateHistory, StateHistoryObserver
 from coraplex.plans.underspecified import (
     ActionTrial,
@@ -59,7 +58,7 @@ from semantic_digital_twin.semantic_annotations.semantic_annotations import (
     Handle,
     Milk,
 )
-from krrood_spatial_math.spatial_types import Pose2D
+from krrood_spatial_math.spatial_types_2_dimensional import Pose2Dimensional
 from semantic_digital_twin.world import World
 from semantic_digital_twin.world_description.connections import FixedConnection
 from semantic_digital_twin.world_description.world_entity import Body
@@ -70,7 +69,41 @@ from coraplex.plans.executors import KinematicallySimulatedPlanExecutor
 # %% mimics for testing candidate trials without depending on real motion physics
 
 
-@dataclass
+@dataclass(eq=False, repr=False, kw_only=True)
+class SingleAttempt(
+    SucceedsOnObservingTrue, FailsOnObservingFalse, StatechartNode, ABC
+):
+    """
+    Makes one attempt on the tick that starts it, and fails if the attempt reports a
+    failure.
+
+    The attempt does not run in a thread of its own, so it is done within the ticks a
+    timeout counts, however slow the machine running the test is.
+    """
+
+    _reported_failure: PlanFailure | None = field(init=False, default=None)
+    """
+    The failure the last attempt reported, None if it succeeded.
+    """
+
+    @abstractmethod
+    def attempt(self) -> PlanFailure | None:
+        """
+        Make the attempt.
+
+        :return: The failure the attempt reports, None if it succeeded.
+        """
+
+    def on_start(self) -> None:
+        self._reported_failure = self.attempt()
+
+    def on_tick(self) -> ObservationStateValue:
+        if self._reported_failure is None:
+            return ObservationStateValue.TRUE
+        return ObservationStateValue.FALSE
+
+
+@dataclass(kw_only=True)
 class TrialCall:
     """
     One recorded attempt of a :class:`RecordingAction`.
@@ -136,6 +169,50 @@ def register_probe() -> UUID:
 
 
 @dataclass(eq=False, repr=False, kw_only=True)
+class RecordAttempt(SingleAttempt):
+    """
+    Records the world its attempt runs against and mutates the probed degree of freedom,
+    failing on the configured attempt.
+    """
+
+    probe_key: UUID
+    """
+    Id of the :class:`TrialProbe` the attempt is recorded to.
+    """
+
+    dof_id: UUID
+    """
+    Id of the degree of freedom the attempt mutates.
+    """
+
+    fail_on_attempt_number: int | None
+    """
+    Report :attr:`reported_failure` once the probe has recorded this many calls; never
+    fail if None.
+    """
+
+    reported_failure: Callable[[], PlanFailure]
+    """
+    Builds the failure a failing attempt reports.
+    """
+
+    def attempt(self) -> PlanFailure | None:
+        world = self.context.world
+        probe = _registered_probes[self.probe_key]
+        probe.calls.append(
+            TrialCall(
+                world=world,
+                position_at_entry=world.state[self.dof_id].position,
+            )
+        )
+        world.state[self.dof_id].position = len(probe.calls)
+        world.notify_state_change()
+        if len(probe.calls) == self.fail_on_attempt_number:
+            return self.reported_failure()
+        return None
+
+
+@dataclass(eq=False, repr=False, kw_only=True)
 class RecordingAction(SequentialAction):
     """
     An action whose execution deterministically records itself and can be made to fail
@@ -167,26 +244,13 @@ class RecordingAction(SequentialAction):
 
     def create_steps(self) -> list[StatechartNode]:
         return [
-            FunctionCall(function=self._record_attempt, failure_types=(PlanFailure,))
-        ]
-
-    def _record_attempt(self) -> None:
-        """
-        Record the world this attempt runs against and mutate the probed degree of
-        freedom, failing on the configured attempt.
-        """
-        world = self.world
-        probe = _registered_probes[self.probe_key]
-        probe.calls.append(
-            TrialCall(
-                world=world,
-                position_at_entry=world.state[self.dof_id].position,
+            RecordAttempt(
+                probe_key=self.probe_key,
+                dof_id=self.dof_id,
+                fail_on_attempt_number=self.fail_on_attempt_number,
+                reported_failure=self.reported_failure,
             )
-        )
-        world.state[self.dof_id].position = len(probe.calls)
-        world.notify_state_change()
-        if len(probe.calls) == self.fail_on_attempt_number:
-            raise self.reported_failure()
+        ]
 
 
 # %% mimics claiming slots side by side
@@ -205,19 +269,13 @@ class SlotPosition(float, Enum):
 
 
 @dataclass(eq=False, repr=False, kw_only=True)
-class ClaimSlot(FunctionCall):
+class ClaimSlot(SingleAttempt):
     """
     Claims one of the slots that degrees of freedom stand for, in the world of the
     statechart it runs in, and fails if one claimed it first.
 
     It records every attempt to its probe, if it has one, and fails after claiming on
     the attempt it is told to, as a grasp knocking the object over would.
-    """
-
-    _claiming: ClassVar[threading.Lock] = threading.Lock()
-    """
-    Makes looking at a slot and claiming it one step for every instance, since the
-    nodes started on one tick run side by side in threads of their own.
     """
 
     slot: int
@@ -240,29 +298,22 @@ class ClaimSlot(FunctionCall):
     Fail after claiming once the probe has recorded this many attempts; never if None.
     """
 
-    function: Callable[[], None] | None = None
-    """
-    Unused, since :meth:`run` claims the slot.
-    """
-
-    failure_types: tuple[type[BaseException], ...] = (PlanFailure,)
-
-    def run(self) -> None:
+    def attempt(self) -> PlanFailure | None:
         world = self.context.world
         state = world.state[self.slot_dof_ids[self.slot]]
         if self.probe_key is not None:
             probe = _registered_probes[self.probe_key]
             probe.calls.append(TrialCall(world=world, position_at_entry=state.position))
-        with self._claiming:
-            if state.position == SlotPosition.CLAIMED:
-                raise PlanFailure()
-            state.position = SlotPosition.CLAIMED
-            world.notify_state_change()
+        if state.position == SlotPosition.CLAIMED:
+            return PlanFailure()
+        state.position = SlotPosition.CLAIMED
+        world.notify_state_change()
         if (
             self.probe_key is not None
             and len(probe.calls) == self.fail_on_attempt_number
         ):
-            raise PlanFailure()
+            return PlanFailure()
+        return None
 
 
 @dataclass(eq=False, repr=False, kw_only=True)
@@ -352,8 +403,8 @@ def test_underspecified_action(apartment_world_pr2_copy_with_context):
     action = a(NavigateAction)(
         planar_goal_pose=variable_from(
             [
-                Pose2D.from_xy_yaw(1, -1, reference_frame=world.root),
-                Pose2D.from_xy_yaw(2, -1, reference_frame=world.root),
+                Pose2Dimensional.from_xy_yaw(x=1, y=-1, reference_frame=world.root),
+                Pose2Dimensional.from_xy_yaw(x=2, y=-1, reference_frame=world.root),
             ]
         ),
     )
@@ -373,8 +424,8 @@ def test_underspecified_action_with_ellipsis(apartment_world_pr2_copy_with_conte
     world, robot, extensions = apartment_world_pr2_copy_with_context
     extensions = with_grounding(extensions, query_backend=ProbabilisticBackend())
     action = a(NavigateAction)(
-        planar_goal_pose=a(Pose2D.from_xy_yaw)(
-            x=..., y=..., yaw=0.0, reference_frame=robot.root
+        planar_goal_pose=a(Pose2Dimensional.from_xy_yaw)(
+            yaw=0.0, reference_frame=robot.root
         ),
     )
 
@@ -390,15 +441,19 @@ def test_underspecified_language(apartment_world_pr2_copy_with_context):
     Test that entire plans can be underspecified.
     """
     world, robot, extensions = apartment_world_pr2_copy_with_context
-    milk = world.get_semantic_annotations_by_type(Milk)[0]
+    milk = world.get_semantic_annotations_by_type(semantic_annotation_type=Milk)[0]
     plan_generator = a(Sequence)(
         nodes=[
             a(NavigateAction)(
                 planar_goal_pose=(
                     target_locations := variable_from(
                         [
-                            Pose2D.from_xy_yaw(1, 0, reference_frame=world.root),
-                            Pose2D.from_xy_yaw(2, 0, reference_frame=world.root),
+                            Pose2Dimensional.from_xy_yaw(
+                                x=1, y=0, reference_frame=world.root
+                            ),
+                            Pose2Dimensional.from_xy_yaw(
+                                x=2, y=0, reference_frame=world.root
+                            ),
                         ]
                     )
                 ),
@@ -667,15 +722,18 @@ def test_a_trial_catches_its_copy_up_with_what_the_world_gained(
         trial_executor_type=KinematicallySimulatedPlanExecutor,
     )
     copied = trial._copy()
-    body = Body(name=PrefixedName("added_after_the_copy"))
+    body = Body(name=PrefixedName(name="added_after_the_copy"))
     with world.modify_world():
-        world.add_kinematic_structure_entity(body)
-        world.add_connection(FixedConnection(parent=world.root, child=body))
+        world.add_kinematic_structure_entity(kinematic_structure_entity=body)
+        world.add_connection(connection=FixedConnection(parent=world.root, child=body))
 
     caught_up = trial._copy()
 
     assert caught_up is copied
-    assert caught_up.get_kinematic_structure_entity_by_id(body.id).name == body.name
+    assert (
+        caught_up.get_kinematic_structure_entity_by_id(entity_id=body.id).name
+        == body.name
+    )
     trial.discard()
 
 
@@ -755,6 +813,66 @@ def test_a_step_that_runs_out_of_candidates_below_its_limit_says_it_is_empty(
     assert type(failure.value) is EmptyUnderspecified
 
 
+def test_every_candidate_that_failed_its_trial_is_kept_with_its_statechart(
+    apartment_world_pr2_copy_with_context,
+):
+    """
+    Every candidate that failed its trial is kept with the statechart the trial ran.
+    """
+    world, robot, extensions = apartment_world_pr2_copy_with_context
+    failing_attempts = [1, 2]
+    plan = StatementNode(
+        statement=a(RecordingAction)(
+            probe_key=register_probe(),
+            dof_id=world.degrees_of_freedom[0].id,
+            fail_on_attempt_number=variable_from(failing_attempts),
+        )
+    )
+    executor = simulated_executor(extensions)
+
+    with pytest.raises(EmptyUnderspecified):
+        executor.compile(statechart=statechart_of(executor, plan))
+        executor.execute()
+
+    failed_trials = executor.child_chooser.trial.failed_trials
+    assert len(failed_trials) == len(failing_attempts)
+    for failed_trial in failed_trials:
+        assert plan in failed_trial.builder.candidates
+        assert len(failed_trial.statechart.state_history) > 0
+
+
+def test_a_failed_trial_records_the_statement_it_tried_and_when(
+    apartment_world_pr2_copy_with_context,
+):
+    """
+    A failed trial records the statement whose candidate it tried, at a tick of that
+    statement's run.
+    """
+    world, robot, extensions = apartment_world_pr2_copy_with_context
+    failing_attempts = [1, 2]
+    plan = StatementNode(
+        statement=a(RecordingAction)(
+            probe_key=register_probe(),
+            dof_id=world.degrees_of_freedom[0].id,
+            fail_on_attempt_number=variable_from(failing_attempts),
+        )
+    )
+    executor = simulated_executor(extensions)
+
+    with pytest.raises(EmptyUnderspecified):
+        executor.compile(statechart=statechart_of(executor, plan))
+        executor.execute()
+
+    [run] = executor.statechart.state_history.get_runs_of_node(node=plan)
+    assert [
+        (
+            failed_trial.tried_statements,
+            run.start_tick <= failed_trial.tick_in_plan <= run.last_tick,
+        )
+        for failed_trial in executor.child_chooser.trial.failed_trials
+    ] == [(frozenset({plan}), True)] * len(failing_attempts)
+
+
 # %% a trial copy is published while debugging
 
 
@@ -776,7 +894,7 @@ def _compiled_trial_executor(
         copy.
     """
     copied = trial._copy()
-    executor = trial._trial_executor(copied)
+    executor = trial._trial_executor(world=copied)
     candidate = RecordingAction(
         probe_key=register_probe(), dof_id=copied.degrees_of_freedom[0].id
     )
@@ -862,7 +980,7 @@ def test_a_trial_publishes_nothing_without_debugging(
         trial_executor_type=KinematicallySimulatedPlanExecutor,
     )
 
-    trial_executor = trial._trial_executor(trial._copy())
+    trial_executor = trial._trial_executor(world=trial._copy())
 
     with pytest.raises(MissingExecutorExtensionError):
         trial_executor.require_extension(extension_type=RvizVisualization)
@@ -882,7 +1000,7 @@ def test_a_trial_adapts_a_candidate_to_the_robot_as_its_executor_does(
         executor=executor, trial_executor_type=KinematicallySimulatedPlanExecutor
     )
 
-    trial_executor = trial._trial_executor(trial._copy())
+    trial_executor = trial._trial_executor(world=trial._copy())
 
     assert trial_executor.robot_adaptations == executor.robot_adaptations
     trial.discard()
@@ -901,7 +1019,7 @@ def test_a_trial_keeps_how_its_executor_drives_a_differentially_driven_base(
         executor=executor, trial_executor_type=KinematicallySimulatedPlanExecutor
     )
 
-    trial_executor = trial._trial_executor(trial._copy())
+    trial_executor = trial._trial_executor(world=trial._copy())
 
     assert trial_executor.robot_adaptations == executor.robot_adaptations
     trial.discard()
@@ -920,12 +1038,14 @@ def test_a_trial_puts_a_differentially_driven_base_at_its_goal(
         trial_executor_type=KinematicallySimulatedPlanExecutor,
     )
     copied = trial._copy()
-    trial_executor = trial._trial_executor(copied)
+    trial_executor = trial._trial_executor(world=copied)
     navigation = NavigateAction(
-        planar_goal_pose=Pose2D.from_xy_yaw(x=2.0, y=2.0, reference_frame=copied.root)
+        planar_goal_pose=Pose2Dimensional.from_xy_yaw(
+            x=2.0, y=2.0, reference_frame=copied.root
+        )
     )
 
-    trial_executor.prepare(statechart_of(trial_executor, navigation))
+    trial_executor.prepare(statechart=statechart_of(trial_executor, navigation))
 
     assert type(navigation.goal) is SetOdometry
     trial.discard()
@@ -944,15 +1064,17 @@ def test_a_trial_moves_the_tool_center_point_the_way_the_robot_does(
         trial_executor_type=KinematicallySimulatedPlanExecutor,
     )
     copied = trial._copy()
-    trial_executor = trial._trial_executor(copied)
+    trial_executor = trial._trial_executor(world=copied)
     reach = ReachAction(
-        grasp_candidate=copied.get_semantic_annotations_by_type(Handle)[
+        grasp_candidate=copied.get_semantic_annotations_by_type(
+            semantic_annotation_type=Handle
+        )[0].grasp_candidates()[0],
+        arm=copied.get_semantic_annotations_by_type(semantic_annotation_type=Stretch)[
             0
-        ].grasp_candidates()[0],
-        arm=copied.get_semantic_annotations_by_type(Stretch)[0].all_arms[0],
+        ].all_arms[0],
     )
 
-    trial_executor.prepare(statechart_of(trial_executor, reach))
+    trial_executor.prepare(statechart=statechart_of(trial_executor, reach))
 
     tool_frame = reach.arm.end_effector.tool_frame
     assert [
@@ -992,14 +1114,14 @@ def test_a_trial_tries_an_action_that_already_belongs_to_a_plan(
     node the run publishes through, which a trial must not try to copy.
     """
     world, robot, executor = debugging_executor
-    stand_where_it_is = Pose2D.from_pose(robot.root.global_pose)
+    stand_where_it_is = Pose2Dimensional.from_pose(pose=robot.root.global_pose)
     action = NavigateAction(planar_goal_pose=stand_where_it_is)
     statechart_of(executor, Sequence(nodes=[action]))
     trial = ActionTrial(
         executor=executor, trial_executor_type=KinematicallySimulatedPlanExecutor
     )
 
-    assert trial.succeeds(SubtreeRebuild(root=action, candidates={}))
+    assert trial.succeeds(rebuild=SubtreeRebuild(root=action, candidates={}))
     trial.discard()
 
 
@@ -1070,7 +1192,7 @@ def _prepared(
     :return: An executor that prepared `plan` without running it.
     """
     executor = simulated_executor(extensions)
-    executor.prepare(statechart_of(executor, plan))
+    executor.prepare(statechart=statechart_of(executor, plan))
     return executor
 
 
@@ -1079,7 +1201,7 @@ def _grounded_with(statement: StatementNode) -> list[StatementNode]:
     :return: The statements grounded together with `statement` once it asks for its
         child.
     """
-    return UnderspecifiedChildChooser.statements_grounded_with(statement)
+    return UnderspecifiedChildChooser.statements_grounded_with(node=statement)
 
 
 def test_the_statements_of_a_parallel_are_grounded_together(
