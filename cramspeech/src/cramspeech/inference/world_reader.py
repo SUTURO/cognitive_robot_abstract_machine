@@ -43,36 +43,19 @@ from semantic_digital_twin.world_description.world_entity import (
 )
 from typing_extensions import Self
 
-from cramspeech.inference.exceptions import (
-    NotExactlyOneRobot,
-    UnknownRoomKind,
-)
+from cramspeech.inference.exceptions import NotExactlyOneRobot
 from cramspeech.planning_core.world import (
     HouseholdItemNode,
     ObjectNode,
     PlaceCapability,
     PlaceNode,
-    RoomKind,
     RoomNode,
     WorldGraph,
     WorldSnapshot,
 )
 
 
-# %% types of rooms and household items
-def type_name_to_room_kind(*, type_name: str) -> RoomKind:
-    """
-    :param type_name: The name of a room type in camel case, such as ``LivingRoom``.
-    :return: The kind of the room.
-    :raises UnknownRoomKind: If no kind has this name.
-    """
-    words = camel_case_to_words(type_name)
-    for kind in RoomKind:
-        if kind == words:
-            return kind
-    raise UnknownRoomKind(type_name=type_name)
-
-
+# %% types of household items
 @dataclass(frozen=True, kw_only=True)
 class HouseholdItemType:
     """
@@ -174,11 +157,11 @@ class WorldGraphBuilder:
         self.label_counts[label] += 1
         return f"{label.replace(' ', '_')}_{self.label_counts[label]}"
 
-    def add_room(self, *, kind: RoomKind) -> PlaceNode:
+    def add_room(self, *, kind: str) -> PlaceNode:
         """
         Add a room together with its floor.
 
-        :param kind: What the room is for.
+        :param kind: The words for the type of the room.
         :return: The floor of the room.
         """
         room = RoomNode(identifier=self.create_identifier(label=kind), kind=kind)
@@ -293,6 +276,11 @@ class WorldGraphReader:
     """
     How far a door or drawer has to stand open for its furniture to count as open, from
     0 for closed to 1 for fully open.
+    """
+
+    undivided_world_kind: str = "apartment"
+    """
+    The words for the one room a world without rooms becomes.
     """
 
     @cached_property
@@ -448,7 +436,6 @@ class WorldGraphReader:
         """
         :return: The graph of the world, with the room the robot is
             in and the furniture that stands open.
-        :raises UnknownRoomKind: If the world has a room of no known kind.
         :raises NotExactlyOneRobot: If the world has no robot or several.
         """
         robots = self.world.get_semantic_annotations_by_type(
@@ -488,19 +475,16 @@ class WorldGraphReader:
     def read_world(self) -> ReadWorld:
         """
         :return: The rooms, places and objects of the world.
-        :raises UnknownRoomKind: If the world has a room of no known kind.
         """
         builder = WorldGraphBuilder()
         floors: dict[Room | None, PlaceNode] = {
-            room: builder.add_room(
-                kind=type_name_to_room_kind(type_name=type(room).__name__)
-            )
+            room: builder.add_room(kind=camel_case_to_words(type(room).__name__))
             for room in self.world.get_semantic_annotations_by_type(
                 semantic_annotation_type=Room
             )
         }
         if not floors:
-            floors[None] = builder.add_room(kind=RoomKind.APARTMENT)
+            floors[None] = builder.add_room(kind=self.undivided_world_kind)
         places: dict[HasRootBody, PlaceNode] = {
             furniture: builder.add_place(
                 item_type=self.read_furniture_type(furniture=furniture),

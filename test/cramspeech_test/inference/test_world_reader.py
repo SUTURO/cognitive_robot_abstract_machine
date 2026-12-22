@@ -5,7 +5,7 @@ Reading CRAM worlds into world graphs.
 from __future__ import annotations
 
 import pytest
-from cramspeech.inference.exceptions import NotExactlyOneRobot, UnknownRoomKind
+from cramspeech.inference.exceptions import NotExactlyOneRobot
 from cramspeech.inference.world_reader import (
     HouseholdItemType,
     WorldGraphReader,
@@ -14,7 +14,6 @@ from cramspeech.planning_core.world import (
     HouseholdItemNode,
     ObjectNode,
     PlaceCapability,
-    RoomKind,
     RoomNode,
     WorldGraph,
 )
@@ -533,7 +532,7 @@ def test_geometry_below_the_root_of_an_object_counts(
     assert [item.place_identifier for item in graph.objects] == [expected_place]
 
 
-@pytest.mark.parametrize("room_class", [Bathroom, Bedroom, Laundryroom])
+@pytest.mark.parametrize("room_class", [Bathroom, Bedroom, Laundryroom, Room])
 def test_every_room_has_the_kind_of_its_class(room_class: type[Room]) -> None:
     """
     The kind is the class name in the words of a person.
@@ -545,16 +544,6 @@ def test_every_room_has_the_kind_of_its_class(room_class: type[Room]) -> None:
     assert room.kind == camel_case_to_words(room_class.__name__)
 
 
-def test_room_of_no_known_kind_cannot_be_read() -> None:
-    """
-    The bare room class says nothing about what the room is for.
-    """
-    world = create_world_with_room(room_class=Room)
-
-    with pytest.raises(UnknownRoomKind):
-        WorldGraphReader(world=world).read_world()
-
-
 def test_world_without_rooms_is_one_apartment() -> None:
     """
     An object without geometry is at no furniture, so it lies on the floor.
@@ -564,7 +553,7 @@ def test_world_without_rooms_is_one_apartment() -> None:
 
     graph = read_graph(world=world)
 
-    assert graph.rooms == (RoomNode(identifier="apartment_1", kind=RoomKind.APARTMENT),)
+    assert graph.rooms == (RoomNode(identifier="apartment_1", kind="apartment"),)
     assert [item.place_identifier for item in graph.objects] == ["floor_1"]
 
 

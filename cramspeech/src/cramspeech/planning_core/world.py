@@ -10,42 +10,6 @@ from enum import StrEnum
 
 
 # %% vocabulary
-class RoomKind(StrEnum):
-    """
-    What a room is for, in the words a person uses for it.
-    """
-
-    KITCHEN = "kitchen"
-    """
-    A room to cook in.
-    """
-
-    LIVING_ROOM = "living room"
-    """
-    A room to sit together in.
-    """
-
-    BEDROOM = "bedroom"
-    """
-    A room to sleep in.
-    """
-
-    BATHROOM = "bathroom"
-    """
-    A room to wash in.
-    """
-
-    LAUNDRY_ROOM = "laundryroom"
-    """
-    A room to wash clothes in.
-    """
-
-    APARTMENT = "apartment"
-    """
-    All of a world that is not divided into rooms.
-    """
-
-
 class PlaceCapability(StrEnum):
     """
     What a place can be used for.
@@ -89,9 +53,9 @@ class RoomNode:
     The name plans use for the room, such as ``living_room_1``.
     """
 
-    kind: RoomKind
+    kind: str
     """
-    What the room is for.
+    The words for its type, such as ``living room``.
     """
 
 
