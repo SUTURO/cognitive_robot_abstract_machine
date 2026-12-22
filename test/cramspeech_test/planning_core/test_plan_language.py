@@ -149,6 +149,8 @@ def test_every_action_and_every_step_class_has_a_line() -> None:
         'say(text="<the time>")',
         'say(text="There are <result> apples")',
         'say(text="result>")',
+        'say(text="<result")',
+        'place(object="apple_1",location="table_1")',
         "navigate(location=kitchen_1)",
         "navigate(location='kitchen_1')",
         'navigate(location="kitchen_1"',
@@ -211,21 +213,25 @@ def test_every_character_in_a_value_is_read_back() -> None:
 
 
 @pytest.mark.parametrize(
-    "text",
+    ("text", "unreadable_line"),
     [
-        pytest.param("", id="no text"),
+        pytest.param("", "", id="no text"),
         pytest.param(
-            'navigate(location="kitchen_1")\n\n',
-            id="command without steps",
+            'navigate(location="kitchen_1")\n\n', "", id="command without steps"
         ),
         pytest.param(
-            'navigate(location="kitchen_1")\ndance(location="kitchen_1")',
-            id="line that calls no step",
+            'navigate(location="kitchen_1")\ndance(person="alice")\nsing()',
+            'dance(person="alice")',
+            id="lines that call no step",
         ),
     ],
 )
-def test_text_that_is_no_plan_is_read_as_its_error(text: str) -> None:
+def test_text_that_is_no_plan_is_read_as_its_error(
+    text: str, unreadable_line: str
+) -> None:
     """
     Text that is no plan is read as the error of its first unreadable part.
     """
-    assert type(InstructionPlan.read_python_text(text=text)) is MalformedPlanStatement
+    error = MalformedPlanStatement(statement_text=unreadable_line)
+
+    assert InstructionPlan.read_python_text(text=text) == error

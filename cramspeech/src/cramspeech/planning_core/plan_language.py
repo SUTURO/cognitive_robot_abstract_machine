@@ -2,8 +2,8 @@
 The plan language: one Python call per line, with double-quoted keyword
 arguments, and a blank line between the commands of one instruction.
 
-Only the form :meth:`PlanStep.render_call` writes is read: keywords in the order of the
-step's fields, one space after each comma and none elsewhere outside the quotes.
+Keywords stand in the order of the step's fields, with one space after each comma and
+none elsewhere outside the quotes. A value is a JSON string without an escaped slash.
 """
 
 from __future__ import annotations
@@ -366,8 +366,8 @@ class PlanStep(ABC):
     @classproperty
     def quoted_value_pattern(cls) -> str:
         """
-        A regular expression for an argument value as :meth:`render_call` writes it: a
-        double-quoted JSON string.
+        A regular expression for an argument value: a double-quoted JSON string without
+        an escaped slash.
         """
         return r'"(?:[^"\\\x00-\x1f]|\\["\\bfnrt]|\\u[0-9a-fA-F]{4})*"'
 
