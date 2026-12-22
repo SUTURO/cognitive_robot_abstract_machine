@@ -5,33 +5,79 @@ gripper to take them by after a fold.
 
 from __future__ import annotations
 
+from dataclasses import dataclass, field
+
 import cv2
 import numpy as np
 import numpy.typing as npt
 from krrood.patterns.classproperty import classproperty
 from krrood_spatial_math.spatial_types import (
-    HomogeneousTransformationMatrix,
-    Point3,
-    Vector3,
+    HomogeneousTransformationMatrix3Dimensional,
+    Point3Dimensional,
+    Vector3Dimensional,
 )
 from py_trees.common import Status
 from semantic_digital_twin.datastructures.camera_resolution import CameraResolution
-from semantic_digital_twin.world_description.geometry import Color
+from krrood_image.color import Color
 
 from robokudo.annotators.core import BaseAnnotator
 from robokudo.annotators.laundry.cloth_edge_finder import ClothEdgeFinder, SurfaceEdge
 from robokudo.annotators.laundry.exceptions import ClothMaskMissing, SurfacePlaneMissing
 from robokudo.cas import CAS, CASViews
+from robokudo.datastructures.annotator_descriptor import AnnotatorDescriptor
+from robokudo.datastructures.annotator_parameters import AnnotatorParameters
 from robokudo.types.annotation import Plane
 from robokudo.types.camera import RegisteredDepthImage
 from robokudo.types.cloth_edges import ClothEdge, ClothEdgeAnnotation
 from robokudo.types.scene import ObjectHypothesis
 from robokudo.types.tshirt_keypoints import TShirtClassName
 
+# %% configuration
+
+
+@dataclass(kw_only=True)
+class ClothEdgeParameters(AnnotatorParameters):
+    """
+    Parameters for the ClothEdgeAnnotator.
+    """
+
+    edge_finder: ClothEdgeFinder = field(default_factory=ClothEdgeFinder)
+    """
+    Splits the outline of a cloth into straight edges.
+    """
+
+    occluder_distance: float = 0.05
+    """
+    How much nearer to the camera than the cloth beside it something has to be to count
+    as hiding the cloth, in metres.
+    """
+
+    occluder_search_width: int = 5
+    """
+    The width in color image pixels of the neighbourhood of a cloth's pixel that is
+    searched for something hiding the cloth.
+    """
+
+
+@dataclass(kw_only=True)
+class ClothEdgeDescriptor(AnnotatorDescriptor[ClothEdgeParameters]):
+    """
+    Declarative configuration of :class:`ClothEdgeAnnotator`.
+    """
+
+    parameters: ClothEdgeParameters = field(
+        default_factory=ClothEdgeParameters.from_defaults
+    )
+    """
+    Effective settings initialized from application and annotator defaults.
+    """
+
+
 # %% annotator
 
 
-class ClothEdgeAnnotator(BaseAnnotator):
+@dataclass(kw_only=True, eq=False)
+class ClothEdgeAnnotator(BaseAnnotator[ClothEdgeDescriptor]):
     """
     Annotates each segmented T-shirt hypothesis with the straight edges of its outline
     on the surface it lies on, and draws them into the color image.
@@ -40,61 +86,19 @@ class ClothEdgeAnnotator(BaseAnnotator):
        Lens distortion is ignored.
     """
 
-    class Descriptor(BaseAnnotator.Descriptor):
-        """
-        Descriptor for the ClothEdgeAnnotator.
-        """
-
-        class Parameters:
-            """
-            Parameters for the ClothEdgeAnnotator.
-            """
-
-            def __init__(self) -> None:
-                """
-                Set the default parameters.
-                """
-                self.edge_finder: ClothEdgeFinder = ClothEdgeFinder()
-                """
-                Splits the outline of a cloth into straight edges.
-                """
-                self.occluder_distance: float = 0.05
-                """
-                How much nearer to the camera than the cloth beside it something has to
-                be to count as hiding the cloth, in metres.
-                """
-                self.occluder_search_width: int = 5
-                """
-                The width in color image pixels of the neighbourhood of a cloth's pixel
-                that is searched for something hiding the cloth.
-                """
-
-        parameters = Parameters()
-
     @classproperty
     def visible_edge_color(cls) -> Color:
         """
         The color the visible edges and their grasp points are drawn in.
         """
-        return Color.from_rgba(red=0.0, green=1.0, blue=0.0)
+        return Color.from_red_green_blue(red=0.0, green=1.0, blue=0.0)
 
     @classproperty
     def hidden_edge_color(cls) -> Color:
         """
         The color the hidden edges are drawn in.
         """
-        return Color.from_rgba(red=1.0, green=0.0, blue=1.0)
-
-    def __init__(
-        self,
-        name: str = "ClothEdgeAnnotator",
-        descriptor: ClothEdgeAnnotator.Descriptor | None = None,
-    ) -> None:
-        """
-        :param name: The name of the behaviour.
-        :param descriptor: The annotator's configuration, the default one if ``None``.
-        """
-        super().__init__(name, descriptor)
+        return Color.from_red_green_blue(red=1.0, green=0.0, blue=1.0)
 
     def update(self) -> Status:
         """
@@ -104,13 +108,15 @@ class ClothEdgeAnnotator(BaseAnnotator):
         :raises ClothMaskMissing: If a T-shirt was detected but not segmented.
         """
         cas = self.get_cas()
-        planes = CAS.filter_by_type(Plane, cas.annotations)
+        planes = CAS.filter_by_type(type_to_include=Plane, input_list=cas.annotations)
         if len(planes) == 0:
             raise SurfacePlaneMissing()
         depth = RegisteredDepthImage.from_cas(cas=cas)
         camera_T_surface = self.surface_frame(plane=planes[-1])
-        visualization_image = cas.get_copy(CASViews.COLOR_IMAGE)
-        for hypothesis in cas.filter_annotations_by_type(ObjectHypothesis):
+        visualization_image = cas.get_copy(view_name=CASViews.COLOR_IMAGE)
+        for hypothesis in cas.filter_annotations_by_type(
+            type_to_include=ObjectHypothesis
+        ):
             if not TShirtClassName.classifies(hypothesis=hypothesis):
                 continue
             annotation = self.edge_annotation(
@@ -123,7 +129,7 @@ class ClothEdgeAnnotator(BaseAnnotator):
             self.draw_edges(
                 image=visualization_image, edges=annotation.edges, depth=depth
             )
-        self.get_annotator_output_struct().set_image(visualization_image)
+        self.get_annotator_output_struct().set_image(img=visualization_image)
         return Status.SUCCESS
 
     @staticmethod
@@ -227,7 +233,7 @@ class ClothEdgeAnnotator(BaseAnnotator):
         *,
         edge: SurfaceEdge,
         world_T_surface: npt.NDArray[np.float64],
-        world_T_camera: HomogeneousTransformationMatrix,
+        world_T_camera: HomogeneousTransformationMatrix3Dimensional,
     ) -> ClothEdge:
         """
         :param edge: An edge on the surface.
@@ -237,7 +243,7 @@ class ClothEdgeAnnotator(BaseAnnotator):
         """
         frame = world_T_camera.reference_frame
         start, end, grasp_point = (
-            Point3(
+            Point3Dimensional(
                 *(world_T_surface @ np.array([*point, 0.0, 1.0]))[:3],
                 reference_frame=frame,
             )
@@ -246,7 +252,7 @@ class ClothEdgeAnnotator(BaseAnnotator):
         return ClothEdge(
             start=start,
             end=end,
-            outward=Vector3(
+            outward=Vector3Dimensional(
                 *(world_T_surface[:3, :3] @ np.array([*edge.outward, 0.0])),
                 reference_frame=frame,
             ),
@@ -272,7 +278,7 @@ class ClothEdgeAnnotator(BaseAnnotator):
         for edge in edges:
             red, green, blue = (
                 self.hidden_edge_color if edge.is_hidden else self.visible_edge_color
-            ).to_rgb()
+            ).to_red_green_blue()
             color = tuple(
                 round(channel * np.iinfo(np.uint8).max)
                 for channel in (blue, green, red)
@@ -286,7 +292,9 @@ class ClothEdgeAnnotator(BaseAnnotator):
                 cv2.circle(image, grasp_point, 5, color, -1)
 
     @staticmethod
-    def color_pixel(*, point: Point3, depth: RegisteredDepthImage) -> tuple[int, int]:
+    def color_pixel(
+        *, point: Point3Dimensional, depth: RegisteredDepthImage
+    ) -> tuple[int, int]:
         """
         :param point: A point in the world, in front of the camera.
         :param depth: The depth image whose camera sees the point.

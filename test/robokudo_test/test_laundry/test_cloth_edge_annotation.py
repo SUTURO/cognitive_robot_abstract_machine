@@ -8,7 +8,7 @@ from __future__ import annotations
 import numpy as np
 import numpy.typing as npt
 import pytest
-from krrood_spatial_math.spatial_types import Point3, Vector3
+from krrood_spatial_math.spatial_types import Point3Dimensional, Vector3Dimensional
 from robokudo.annotators.laundry.cloth_edge_finder import ClothEdgeFinder
 from robokudo.annotators.laundry.cloth_edges import ClothEdgeAnnotator
 from robokudo.annotators.laundry.exceptions import ClothMaskMissing, SurfacePlaneMissing
@@ -33,18 +33,18 @@ pytestmark = pytest.mark.usefixtures("annotator_output_buffer")
 # %% fixtures and directions
 
 
-def to_the_left() -> Vector3:
+def to_the_left() -> Vector3Dimensional:
     """
     :return: The world's direction towards the left of the image.
     """
-    return Vector3(-1.0, 0.0, 0.0)
+    return Vector3Dimensional(-1.0, 0.0, 0.0)
 
 
-def to_the_right() -> Vector3:
+def to_the_right() -> Vector3Dimensional:
     """
     :return: The world's direction towards the right of the image.
     """
-    return Vector3(1.0, 0.0, 0.0)
+    return Vector3Dimensional(1.0, 0.0, 0.0)
 
 
 @pytest.fixture
@@ -72,7 +72,7 @@ def cas_with_t_shirt(
     cas.annotations.append(table_plane())
     hypothesis = ObjectHypothesis()
     hypothesis.roi.roi = Rect.from_corner_points(
-        0, 0, scene.image_size, scene.image_size
+        x1=0, y1=0, x2=scene.image_size, y2=scene.image_size
     )
     hypothesis.roi.mask = scene.cloth_mask()
     hypothesis.annotations.append(Classification(classname=classname, confidence=0.9))
@@ -87,9 +87,11 @@ def annotated_edges(*, cas: CAS) -> list[ClothEdgeAnnotation]:
     update_in_pipeline(ClothEdgeAnnotator(), cas)
     return [
         annotation
-        for hypothesis in cas.filter_annotations_by_type(ObjectHypothesis)
+        for hypothesis in cas.filter_annotations_by_type(
+            type_to_include=ObjectHypothesis
+        )
         for annotation in CAS.filter_by_type(
-            ClothEdgeAnnotation, hypothesis.annotations
+            type_to_include=ClothEdgeAnnotation, input_list=hypothesis.annotations
         )
     ]
 
@@ -144,7 +146,7 @@ def test_an_edge_behind_the_arm_is_not_offered(perception_world: World) -> None:
     """
     scene = FoldedClothScene(
         world_frame=perception_world.root,
-        arm_region=Rect.from_corner_points(140, 0, 185, 400),
+        arm_region=Rect.from_corner_points(x1=140, y1=0, x2=185, y2=400),
     )
     [annotation] = annotated_edges(cas=cas_with_t_shirt(scene=scene))
 
@@ -172,7 +174,7 @@ def test_edges_need_a_segmented_t_shirt(scene: FoldedClothScene) -> None:
     A T-shirt that was detected but not segmented has no outline to trace.
     """
     cas = cas_with_t_shirt(scene=scene)
-    [hypothesis] = cas.filter_annotations_by_type(ObjectHypothesis)
+    [hypothesis] = cas.filter_annotations_by_type(type_to_include=ObjectHypothesis)
     hypothesis.roi.mask = None
 
     with pytest.raises(ClothMaskMissing):
@@ -187,15 +189,17 @@ def test_the_edges_are_drawn_into_the_color_image(scene: FoldedClothScene) -> No
     annotator = ClothEdgeAnnotator()
     place_in_pipeline(annotator, cas)
     annotator.update()
-    [hypothesis] = cas.filter_annotations_by_type(ObjectHypothesis)
-    [annotation] = CAS.filter_by_type(ClothEdgeAnnotation, hypothesis.annotations)
+    [hypothesis] = cas.filter_annotations_by_type(type_to_include=ObjectHypothesis)
+    [annotation] = CAS.filter_by_type(
+        type_to_include=ClothEdgeAnnotation, input_list=hypothesis.annotations
+    )
     edge = annotation.outermost_edge(direction=to_the_left())
 
     column, row = annotator.color_pixel(
         point=edge.grasp_point, depth=RegisteredDepthImage.from_cas(cas=cas)
     )
 
-    red, green, blue = annotator.visible_edge_color.to_rgb()
+    red, green, blue = annotator.visible_edge_color.to_red_green_blue()
     image = annotator.get_annotator_output_struct().image
     assert image[row, column].tolist() == [
         round(channel * 255) for channel in (blue, green, red)
@@ -211,9 +215,10 @@ def test_a_point_is_drawn_at_the_pixel_it_was_seen_at(scene: FoldedClothScene) -
     depth image is half the size of the color image.
     """
     cas = scene.cas()
-    cas.set(CASViews.DEPTH_IMAGE, scene.depth_image()[::2, ::2])
+    cas.set(view_name=CASViews.DEPTH_IMAGE, value=scene.depth_image()[::2, ::2])
     cas.set(
-        CASViews.COLOR_TO_DEPTH_RATIO, ColorToDepthRatio(horizontal=0.5, vertical=0.5)
+        view_name=CASViews.COLOR_TO_DEPTH_RATIO,
+        value=ColorToDepthRatio(horizontal=0.5, vertical=0.5),
     )
     depth = RegisteredDepthImage.from_cas(cas=cas)
     point = depth.world_point(color_pixel=Point2D(x=184, y=196))
@@ -306,7 +311,9 @@ def test_the_query_answer_holds_a_pose_per_visible_edge(
     annotation.edges[0].is_hidden = True
     object_designator = ObjectDesignator()
 
-    ClothEdges2ODConverter().convert(annotation, cas, object_designator)
+    ClothEdges2ODConverter().convert(
+        annotation=annotation, cas=cas, object_designator=object_designator
+    )
 
     visible_edges = annotation.edges[1:]
     assert object_designator.pose_source == [ClothEdge.__name__] * len(visible_edges)
@@ -341,10 +348,10 @@ def edge_facing_left(*, x: float, is_hidden: bool = False) -> ClothEdge:
     :return: An edge at `x` that faces left.
     """
     return ClothEdge(
-        start=Point3(x, 0.0, 0.0),
-        end=Point3(x, 0.1, 0.0),
+        start=Point3Dimensional(x, 0.0, 0.0),
+        end=Point3Dimensional(x, 0.1, 0.0),
         outward=to_the_left(),
-        grasp_point=Point3(x, 0.05, 0.0),
+        grasp_point=Point3Dimensional(x, 0.05, 0.0),
         thickness=0.01,
         is_hidden=is_hidden,
     )

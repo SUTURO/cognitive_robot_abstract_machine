@@ -44,7 +44,7 @@ def sofa(kitchen_world: World) -> Sofa:
     """
     The sofa of the kitchen.
     """
-    [sofa] = kitchen_world.get_semantic_annotations_by_type(Sofa)
+    [sofa] = kitchen_world.get_semantic_annotations_by_type(semantic_annotation_type=Sofa)
     return sofa
 
 
@@ -79,9 +79,9 @@ def replayed(world: World) -> World:
     )
     copy = World()
     WorldModelSnapshot.apply_to_json_snapshot_to_world(
-        copy,
-        json.loads(json.dumps(snapshot.to_json())),
-        **WorldEntityWithIDKwargsTracker.from_world(copy).create_kwargs(),
+        world=copy,
+        json_data=json.loads(json.dumps(snapshot.to_json())),
+        **WorldEntityWithIDKwargsTracker.from_world(world=copy).create_kwargs(),
     )
     return copy
 
@@ -92,7 +92,7 @@ def test_the_seat_places_of_the_sofa_reach_a_copy_of_the_world(kitchen_world: Wo
     """
     copy = replayed(kitchen_world)
 
-    [sofa_in_copy] = copy.get_semantic_annotations_by_type(Sofa)
+    [sofa_in_copy] = copy.get_semantic_annotations_by_type(semantic_annotation_type=Sofa)
     assert sofa_in_copy.seat_places == [seat.region_in(copy) for seat in SofaSeat]
 
 
@@ -103,7 +103,7 @@ def test_each_seat_rises_from_the_top_of_its_cushion(kitchen_world: World, sofa:
     for seat in SofaSeat:
         seat_box = (
             seat.region_in(kitchen_world)
-            .area.as_bounding_box_collection_in_frame(sofa.root)
+            .area.bounding_box_collection_in_frame(reference_frame=sofa.root)
             .bounding_box()
         )
         assert seat_box.min_z == pytest.approx(cushion_top - sofa_shape.origin_height)
@@ -122,7 +122,7 @@ def test_the_seats_lie_side_by_side_between_the_armrests(
     inner_width = sofa_shape.width / 2 - sofa_shape.arm_width
     left_box, right_box = (
         seat.region_in(kitchen_world)
-        .area.as_bounding_box_collection_in_frame(sofa.root)
+        .area.bounding_box_collection_in_frame(reference_frame=sofa.root)
         .bounding_box()
         for seat in (SofaSeat.LEFT, SofaSeat.RIGHT)
     )
@@ -133,9 +133,9 @@ def test_the_seats_lie_side_by_side_between_the_armrests(
 
 
 def test_the_sofa_faces_the_coffee_table(kitchen_world: World, sofa: Sofa):
-    coffee_table = kitchen_world.get_kinematic_structure_entity_by_name("coffee_table")
+    coffee_table = kitchen_world.get_kinematic_structure_entity_by_name(name="coffee_table")
     sofa_T_coffee_table = kitchen_world.compute_forward_kinematics(
-        sofa.root, coffee_table
+        root=sofa.root, tip=coffee_table
     ).pose
 
     assert sofa_T_coffee_table.x < 0
@@ -149,8 +149,8 @@ def test_every_seat_of_an_empty_sofa_is_free(kitchen_world: World):
 
 
 def test_a_seat_with_a_person_on_it_is_taken(kitchen_world: World):
-    Human.get_annotation_specification("sitter", BodySpecification("sitter")).spawn(
-        kitchen_world, parent=SofaSeat.RIGHT.region_in(kitchen_world)
+    Human.get_annotation_specification(name="sitter", root_specification=BodySpecification(name="sitter")).spawn(
+        world=kitchen_world, parent=SofaSeat.RIGHT.region_in(kitchen_world)
     )
 
     assert SofaSeat.free_in(kitchen_world) == [SofaSeat.LEFT]
@@ -165,7 +165,7 @@ def person() -> SemanticAnnotationWithRootSpecification[Human]:
     A person shaped like a box, small enough to sit on one seat place.
     """
     return Human.get_annotation_specification(
-        "person", BodySpecification.box("person", Scale(0.4, 0.4, 0.8))
+        name="person", root_specification=BodySpecification.box(name="person", scale=Scale(x=0.4, y=0.4, z=0.8))
     )
 
 

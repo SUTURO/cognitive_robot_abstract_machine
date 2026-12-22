@@ -1,13 +1,18 @@
-"""Shape-specific adapters for fitted primitive results."""
+"""
+Shape-specific adapters for fitted primitive results.
+"""
 
 from __future__ import annotations
 
+# %% Imports
 from abc import ABC, abstractmethod
 from dataclasses import dataclass
 
 import numpy as np
 import open3d as o3d
-from krrood_spatial_math.spatial_types import HomogeneousTransformationMatrix
+from krrood_spatial_math.spatial_types import (
+    HomogeneousTransformationMatrix3Dimensional,
+)
 from semantic_digital_twin.world_description.geometry import (
     Box as SemDTBox,
 )
@@ -20,7 +25,6 @@ from semantic_digital_twin.world_description.geometry import (
 from semantic_digital_twin.world_description.geometry import (
     Sphere as SemDTSphere,
 )
-from typing_extensions import Union
 
 from robokudo.types.annotation import Cuboid, Cylinder, Shape, Sphere
 from robokudo.utils.shape_fitting import (
@@ -35,76 +39,173 @@ from robokudo.utils.shape_fitting import (
 from robokudo.utils.transform import get_quaternion_from_rotation_matrix
 
 
-@dataclass(frozen=True)
+@dataclass(frozen=True, kw_only=True)
 class SphereFitParameters:
-    """Parameters for fitting one sphere candidate."""
+    """
+    Parameters for fitting one sphere candidate.
+    """
 
     distance_threshold: float
+    """
+    Maximum point-to-surface distance for accepting an inlier.
+    """
+
     robust_loss: str
-    max_radius: float
-    max_radius_to_bbox_diagonal_ratio: float
-    max_radius_to_observed_extent_ratio: float
-    max_center_distance_to_bbox_diagonal_ratio: float
-    min_inlier_ratio: float
+    """
+    Loss applied to surface residuals during numerical fitting.
+    """
+
+    maximum_radius: float
+    """
+    Largest accepted radius of a fitted primitive.
+    """
+
+    maximum_radius_to_bounding_box_diagonal_ratio: float
+    """
+    Largest accepted radius relative to the observed bounding-box diagonal.
+    """
+
+    maximum_radius_to_observed_extent_ratio: float
+    """
+    Largest accepted sphere radius relative to the observed extent.
+    """
+
+    maximum_center_distance_to_bounding_box_diagonal_ratio: float
+    """
+    Largest accepted sphere-center offset relative to the bounding-box diagonal.
+    """
+
+    minimum_inlier_ratio: float
+    """
+    Smallest fraction of observed points a candidate must explain.
+    """
 
 
-@dataclass(frozen=True)
+@dataclass(frozen=True, kw_only=True)
 class CylinderFitParameters:
-    """Parameters for fitting one cylinder candidate."""
+    """
+    Parameters for fitting one cylinder candidate.
+    """
 
     distance_threshold: float
+    """
+    Maximum point-to-surface distance for accepting an inlier.
+    """
+
     robust_loss: str
-    max_radius: float
-    max_height: float
-    max_radius_to_bbox_diagonal_ratio: float
-    max_radius_to_cross_section_extent_ratio: float
-    max_axis_center_distance_to_bbox_diagonal_ratio: float
-    min_inlier_ratio: float
-    max_initializations: int
+    """
+    Loss applied to surface residuals during numerical fitting.
+    """
+
+    maximum_radius: float
+    """
+    Largest accepted radius of a fitted primitive.
+    """
+
+    maximum_height: float
+    """
+    Largest accepted cylinder height.
+    """
+
+    maximum_radius_to_bounding_box_diagonal_ratio: float
+    """
+    Largest accepted radius relative to the observed bounding-box diagonal.
+    """
+
+    maximum_radius_to_cross_section_extent_ratio: float
+    """
+    Largest accepted cylinder radius relative to the observed cross section.
+    """
+
+    maximum_axis_center_distance_to_bounding_box_diagonal_ratio: float
+    """
+    Largest accepted cylinder-axis offset relative to the bounding-box diagonal.
+    """
+
+    minimum_inlier_ratio: float
+    """
+    Smallest fraction of observed points a candidate must explain.
+    """
+
+    maximum_initializations: int
+    """
+    Upper limit on initial cylinder models considered during fitting.
+    """
+
     consensus_trials: int
+    """
+    Number of point subsets considered for cylinder consensus fitting.
+    """
+
     inlier_polishing_iterations: int
+    """
+    Number of refinements using the currently accepted cylinder inliers.
+    """
 
 
-@dataclass(frozen=True)
+@dataclass(frozen=True, kw_only=True)
 class CuboidFitParameters:
-    """Parameters for fitting one cuboid candidate."""
+    """
+    Parameters for fitting one cuboid candidate.
+    """
 
     distance_threshold: float
-    max_extent: float
-    min_inlier_ratio: float
+    """
+    Maximum point-to-surface distance for accepting an inlier.
+    """
+
+    maximum_extent: float
+    """
+    Largest accepted side length of a fitted cuboid.
+    """
+
+    minimum_inlier_ratio: float
+    """
+    Smallest fraction of observed points a candidate must explain.
+    """
 
 
-ShapeFitParameters = Union[
-    SphereFitParameters,
-    CylinderFitParameters,
-    CuboidFitParameters,
-]
+ShapeFitParameters = SphereFitParameters | CylinderFitParameters | CuboidFitParameters
 
 
-@dataclass(frozen=True)
+@dataclass(frozen=True, kw_only=True)
 class ShapeFitSummary(ABC):
-    """Shared compact metrics for one fitted shape candidate."""
+    """
+    Shared compact metrics for one fitted shape candidate.
+    """
 
     score: float
-    """Fit quality score."""
+    """
+    Fit quality score.
+    """
 
     inlier_ratio: float
-    """Ratio of input points explained by the fitted shape."""
+    """
+    Ratio of input points explained by the fitted shape.
+    """
 
     root_mean_square_error: float
-    """Root mean square distance error of inlier points."""
+    """
+    Root mean square distance error of inlier points.
+    """
 
     @property
     @abstractmethod
     def shape_name(self) -> str:
-        """Name of the fitted shape."""
+        """
+        Name of the fitted shape.
+        """
 
     @abstractmethod
     def shape_specific_fields(self) -> tuple[tuple[str, object, str | None], ...]:
-        """Return fields that only apply to this fitted shape."""
+        """
+        Return fields that only apply to this fitted shape.
+        """
 
     def __str__(self) -> str:
-        """Return the compact log representation."""
+        """
+        Return the compact log representation.
+        """
         common_fields = (
             ("score", self.score, ".3f"),
             ("inlier_ratio", self.inlier_ratio, ".3f"),
@@ -118,12 +219,16 @@ class ShapeFitSummary(ABC):
         return f"{self.shape_name}({', '.join(formatted_fields)})"
 
 
-@dataclass(frozen=True)
+@dataclass(frozen=True, kw_only=True)
 class SphereFitSummary(ShapeFitSummary):
-    """Compact metrics for one fitted sphere candidate."""
+    """
+    Compact metrics for one fitted sphere candidate.
+    """
 
     radius: float
-    """Fitted sphere radius."""
+    """
+    Fitted sphere radius.
+    """
 
     @property
     def shape_name(self) -> str:
@@ -133,15 +238,21 @@ class SphereFitSummary(ShapeFitSummary):
         return (("radius", self.radius, ".3f"),)
 
 
-@dataclass(frozen=True)
+@dataclass(frozen=True, kw_only=True)
 class CylinderFitSummary(ShapeFitSummary):
-    """Compact metrics for one fitted cylinder candidate."""
+    """
+    Compact metrics for one fitted cylinder candidate.
+    """
 
     radius: float
-    """Fitted cylinder radius."""
+    """
+    Fitted cylinder radius.
+    """
 
     height: float
-    """Fitted cylinder height."""
+    """
+    Fitted cylinder height.
+    """
 
     @property
     def shape_name(self) -> str:
@@ -154,12 +265,16 @@ class CylinderFitSummary(ShapeFitSummary):
         )
 
 
-@dataclass(frozen=True)
+@dataclass(frozen=True, kw_only=True)
 class CuboidFitSummary(ShapeFitSummary):
-    """Compact metrics for one fitted cuboid candidate."""
+    """
+    Compact metrics for one fitted cuboid candidate.
+    """
 
     extents: list[float]
-    """Fitted cuboid side lengths."""
+    """
+    Fitted cuboid side lengths.
+    """
 
     @property
     def shape_name(self) -> str:
@@ -169,73 +284,98 @@ class CuboidFitSummary(ShapeFitSummary):
         return (("extents", self.extents, None),)
 
 
+# %% Shape adapters
 class ShapeFitAdapter(ABC):
-    """Shape-specific behavior for one fitted primitive type."""
+    """
+    Shape-specific behavior for one fitted primitive type.
+    """
 
     shape_name: str
 
     @abstractmethod
-    def matches(self, fit_result: FittedShape) -> bool:
-        """Return whether this adapter handles the fit result."""
+    def matches(self, *, fit_result: FittedShape) -> bool:
+        """
+        Return whether this adapter handles the fit result.
+        """
 
     @abstractmethod
     def fit(
-        self, points: np.ndarray, parameters: ShapeFitParameters
+        self, *, points: np.ndarray, parameters: ShapeFitParameters
     ) -> FittedShape | None:
-        """Fit this primitive using shape-specific fit parameters."""
+        """
+        Fit this primitive using shape-specific fit parameters.
+        """
 
     @abstractmethod
-    def to_annotation(self, fit_result: FittedShape) -> Shape:
-        """Convert a fit result into a RoboKudo shape annotation."""
+    def to_annotation(self, *, fit_result: FittedShape) -> Shape:
+        """
+        Convert a fit result into a RoboKudo shape annotation.
+        """
 
     @abstractmethod
-    def to_o3d_geometry(self, fit_result: FittedShape) -> o3d.geometry.Geometry:
-        """Convert a fitted primitive into an Open3D geometry."""
+    def to_o3d_geometry(self, *, fit_result: FittedShape) -> o3d.geometry.Geometry:
+        """
+        Convert a fitted primitive into an Open3D geometry.
+        """
 
     @abstractmethod
-    def to_coordinate_frame(self, fit_result: FittedShape) -> o3d.geometry.TriangleMesh:
-        """Create a coordinate frame located at the fitted primitive center."""
+    def to_coordinate_frame(
+        self, *, fit_result: FittedShape
+    ) -> o3d.geometry.TriangleMesh:
+        """
+        Create a coordinate frame located at the fitted primitive center.
+        """
 
     @abstractmethod
-    def summary(self, fit_result: FittedShape) -> ShapeFitSummary:
-        """Return compact metrics for one fitted candidate."""
+    def summary(self, *, fit_result: FittedShape) -> ShapeFitSummary:
+        """
+        Return compact metrics for one fitted candidate.
+        """
 
 
 class SphereFitAdapter(ShapeFitAdapter):
-    """Adapter for sphere fit results."""
+    """
+    Adapter for sphere fit results.
+    """
 
     shape_name = "Sphere"
 
-    def matches(self, fit_result: FittedShape) -> bool:
-        """Return whether this adapter handles the fit result."""
+    def matches(self, *, fit_result: FittedShape) -> bool:
+        """
+        Return whether this adapter handles the fit result.
+        """
         return isinstance(fit_result, SphereFit)
 
     def fit(
-        self, points: np.ndarray, parameters: ShapeFitParameters
+        self, *, points: np.ndarray, parameters: ShapeFitParameters
     ) -> SphereFit | None:
-        """Fit one sphere candidate."""
+        """
+        Fit one sphere candidate.
+        """
         fit_parameters = _as_sphere_fit_parameters(parameters)
         return fit_sphere(
             points=points,
             distance_threshold=fit_parameters.distance_threshold,
             robust_loss=fit_parameters.robust_loss,
-            max_radius=fit_parameters.max_radius,
+            max_radius=fit_parameters.maximum_radius,
             max_radius_to_bbox_diagonal_ratio=(
-                fit_parameters.max_radius_to_bbox_diagonal_ratio
+                fit_parameters.maximum_radius_to_bounding_box_diagonal_ratio
             ),
             max_radius_to_observed_extent_ratio=(
-                fit_parameters.max_radius_to_observed_extent_ratio
+                fit_parameters.maximum_radius_to_observed_extent_ratio
             ),
             max_center_distance_to_bbox_diagonal_ratio=(
-                fit_parameters.max_center_distance_to_bbox_diagonal_ratio
+                fit_parameters.maximum_center_distance_to_bounding_box_diagonal_ratio
             ),
-            min_inlier_ratio=fit_parameters.min_inlier_ratio,
+            min_inlier_ratio=fit_parameters.minimum_inlier_ratio,
         )
 
-    def to_annotation(self, fit_result: FittedShape) -> Sphere:
-        """Create a sphere annotation from a sphere fit."""
+    def to_annotation(self, *, fit_result: FittedShape) -> Sphere:
+        """
+        Create a sphere annotation from a sphere fit.
+        """
         sphere_fit = _as_sphere_fit(fit_result)
-        origin = HomogeneousTransformationMatrix.from_xyz_quaternion(
+        origin = HomogeneousTransformationMatrix3Dimensional.from_xyz_quaternion(
             pos_x=float(sphere_fit.center[0]),
             pos_y=float(sphere_fit.center[1]),
             pos_z=float(sphere_fit.center[2]),
@@ -251,16 +391,22 @@ class SphereFitAdapter(ShapeFitAdapter):
             )
         )
 
-    def to_o3d_geometry(self, fit_result: FittedShape) -> o3d.geometry.Geometry:
-        """Convert a fitted sphere into an Open3D geometry."""
+    def to_o3d_geometry(self, *, fit_result: FittedShape) -> o3d.geometry.Geometry:
+        """
+        Convert a fitted sphere into an Open3D geometry.
+        """
         sphere_fit = _as_sphere_fit(fit_result)
         sphere = o3d.geometry.TriangleMesh.create_sphere(radius=sphere_fit.radius)
         sphere.translate(sphere_fit.center)
         sphere.paint_uniform_color([0.2, 0.4, 1.0])
         return sphere
 
-    def to_coordinate_frame(self, fit_result: FittedShape) -> o3d.geometry.TriangleMesh:
-        """Create a coordinate frame at the fitted sphere center."""
+    def to_coordinate_frame(
+        self, *, fit_result: FittedShape
+    ) -> o3d.geometry.TriangleMesh:
+        """
+        Create a coordinate frame at the fitted sphere center.
+        """
         sphere_fit = _as_sphere_fit(fit_result)
         frame_size = max(float(sphere_fit.radius * 1.5), 0.01)
         return _coordinate_frame(
@@ -269,8 +415,10 @@ class SphereFitAdapter(ShapeFitAdapter):
             frame_size=frame_size,
         )
 
-    def summary(self, fit_result: FittedShape) -> SphereFitSummary:
-        """Return compact metrics for one sphere fit."""
+    def summary(self, *, fit_result: FittedShape) -> SphereFitSummary:
+        """
+        Return compact metrics for one sphere fit.
+        """
         sphere_fit = _as_sphere_fit(fit_result)
         return SphereFitSummary(
             score=float(sphere_fit.score),
@@ -281,46 +429,54 @@ class SphereFitAdapter(ShapeFitAdapter):
 
 
 class CylinderFitAdapter(ShapeFitAdapter):
-    """Adapter for cylinder fit results."""
+    """
+    Adapter for cylinder fit results.
+    """
 
     shape_name = "Cylinder"
 
-    def matches(self, fit_result: FittedShape) -> bool:
-        """Return whether this adapter handles the fit result."""
+    def matches(self, *, fit_result: FittedShape) -> bool:
+        """
+        Return whether this adapter handles the fit result.
+        """
         return isinstance(fit_result, CylinderFit)
 
     def fit(
-        self, points: np.ndarray, parameters: ShapeFitParameters
+        self, *, points: np.ndarray, parameters: ShapeFitParameters
     ) -> CylinderFit | None:
-        """Fit one cylinder candidate."""
+        """
+        Fit one cylinder candidate.
+        """
         fit_parameters = _as_cylinder_fit_parameters(parameters)
         return fit_cylinder(
             points=points,
             distance_threshold=fit_parameters.distance_threshold,
             robust_loss=fit_parameters.robust_loss,
-            max_radius=fit_parameters.max_radius,
-            max_height=fit_parameters.max_height,
+            max_radius=fit_parameters.maximum_radius,
+            max_height=fit_parameters.maximum_height,
             max_radius_to_bbox_diagonal_ratio=(
-                fit_parameters.max_radius_to_bbox_diagonal_ratio
+                fit_parameters.maximum_radius_to_bounding_box_diagonal_ratio
             ),
             max_radius_to_cross_section_extent_ratio=(
-                fit_parameters.max_radius_to_cross_section_extent_ratio
+                fit_parameters.maximum_radius_to_cross_section_extent_ratio
             ),
             max_axis_center_distance_to_bbox_diagonal_ratio=(
-                fit_parameters.max_axis_center_distance_to_bbox_diagonal_ratio
+                fit_parameters.maximum_axis_center_distance_to_bounding_box_diagonal_ratio
             ),
-            min_inlier_ratio=fit_parameters.min_inlier_ratio,
-            max_initializations=fit_parameters.max_initializations,
+            min_inlier_ratio=fit_parameters.minimum_inlier_ratio,
+            max_initializations=fit_parameters.maximum_initializations,
             consensus_trials=fit_parameters.consensus_trials,
             inlier_polishing_iterations=(fit_parameters.inlier_polishing_iterations),
         )
 
-    def to_annotation(self, fit_result: FittedShape) -> Cylinder:
-        """Create a cylinder annotation from a cylinder fit."""
+    def to_annotation(self, *, fit_result: FittedShape) -> Cylinder:
+        """
+        Create a cylinder annotation from a cylinder fit.
+        """
         cylinder_fit = _as_cylinder_fit(fit_result)
         rotation_matrix = rotation_matrix_from_axis(cylinder_fit.axis_direction)
         quaternion = get_quaternion_from_rotation_matrix(rotation_matrix)
-        origin = HomogeneousTransformationMatrix.from_xyz_quaternion(
+        origin = HomogeneousTransformationMatrix3Dimensional.from_xyz_quaternion(
             pos_x=float(cylinder_fit.axis_center[0]),
             pos_y=float(cylinder_fit.axis_center[1]),
             pos_z=float(cylinder_fit.axis_center[2]),
@@ -337,8 +493,10 @@ class CylinderFitAdapter(ShapeFitAdapter):
             )
         )
 
-    def to_o3d_geometry(self, fit_result: FittedShape) -> o3d.geometry.Geometry:
-        """Convert a fitted cylinder into an Open3D geometry."""
+    def to_o3d_geometry(self, *, fit_result: FittedShape) -> o3d.geometry.Geometry:
+        """
+        Convert a fitted cylinder into an Open3D geometry.
+        """
         cylinder_fit = _as_cylinder_fit(fit_result)
         cylinder = o3d.geometry.TriangleMesh.create_cylinder(
             radius=cylinder_fit.radius, height=cylinder_fit.height
@@ -350,8 +508,12 @@ class CylinderFitAdapter(ShapeFitAdapter):
         cylinder.paint_uniform_color([0.95, 0.6, 0.2])
         return cylinder
 
-    def to_coordinate_frame(self, fit_result: FittedShape) -> o3d.geometry.TriangleMesh:
-        """Create a coordinate frame at the fitted cylinder center."""
+    def to_coordinate_frame(
+        self, *, fit_result: FittedShape
+    ) -> o3d.geometry.TriangleMesh:
+        """
+        Create a coordinate frame at the fitted cylinder center.
+        """
         cylinder_fit = _as_cylinder_fit(fit_result)
         frame_size = max(float(cylinder_fit.radius * 1.8), 0.01)
         return _coordinate_frame(
@@ -360,8 +522,10 @@ class CylinderFitAdapter(ShapeFitAdapter):
             frame_size=frame_size,
         )
 
-    def summary(self, fit_result: FittedShape) -> CylinderFitSummary:
-        """Return compact metrics for one cylinder fit."""
+    def summary(self, *, fit_result: FittedShape) -> CylinderFitSummary:
+        """
+        Return compact metrics for one cylinder fit.
+        """
         cylinder_fit = _as_cylinder_fit(fit_result)
         return CylinderFitSummary(
             score=float(cylinder_fit.score),
@@ -373,31 +537,39 @@ class CylinderFitAdapter(ShapeFitAdapter):
 
 
 class CuboidFitAdapter(ShapeFitAdapter):
-    """Adapter for cuboid fit results."""
+    """
+    Adapter for cuboid fit results.
+    """
 
     shape_name = "Cuboid"
 
-    def matches(self, fit_result: FittedShape) -> bool:
-        """Return whether this adapter handles the fit result."""
+    def matches(self, *, fit_result: FittedShape) -> bool:
+        """
+        Return whether this adapter handles the fit result.
+        """
         return isinstance(fit_result, CuboidFit)
 
     def fit(
-        self, points: np.ndarray, parameters: ShapeFitParameters
+        self, *, points: np.ndarray, parameters: ShapeFitParameters
     ) -> CuboidFit | None:
-        """Fit one cuboid candidate."""
+        """
+        Fit one cuboid candidate.
+        """
         fit_parameters = _as_cuboid_fit_parameters(parameters)
         return fit_cuboid(
             points=points,
             distance_threshold=fit_parameters.distance_threshold,
-            max_extent=fit_parameters.max_extent,
-            min_inlier_ratio=fit_parameters.min_inlier_ratio,
+            max_extent=fit_parameters.maximum_extent,
+            min_inlier_ratio=fit_parameters.minimum_inlier_ratio,
         )
 
-    def to_annotation(self, fit_result: FittedShape) -> Cuboid:
-        """Create a cuboid annotation from a cuboid fit."""
+    def to_annotation(self, *, fit_result: FittedShape) -> Cuboid:
+        """
+        Create a cuboid annotation from a cuboid fit.
+        """
         cuboid_fit = _as_cuboid_fit(fit_result)
         quaternion = get_quaternion_from_rotation_matrix(cuboid_fit.rotation_matrix)
-        origin = HomogeneousTransformationMatrix.from_xyz_quaternion(
+        origin = HomogeneousTransformationMatrix3Dimensional.from_xyz_quaternion(
             pos_x=float(cuboid_fit.center[0]),
             pos_y=float(cuboid_fit.center[1]),
             pos_z=float(cuboid_fit.center[2]),
@@ -417,8 +589,10 @@ class CuboidFitAdapter(ShapeFitAdapter):
             )
         )
 
-    def to_o3d_geometry(self, fit_result: FittedShape) -> o3d.geometry.Geometry:
-        """Convert a fitted cuboid into an Open3D geometry."""
+    def to_o3d_geometry(self, *, fit_result: FittedShape) -> o3d.geometry.Geometry:
+        """
+        Convert a fitted cuboid into an Open3D geometry.
+        """
         cuboid_fit = _as_cuboid_fit(fit_result)
         oriented_box = o3d.geometry.OrientedBoundingBox(
             center=cuboid_fit.center,
@@ -429,8 +603,12 @@ class CuboidFitAdapter(ShapeFitAdapter):
         line_set.paint_uniform_color([0.2, 0.4, 1.0])
         return line_set
 
-    def to_coordinate_frame(self, fit_result: FittedShape) -> o3d.geometry.TriangleMesh:
-        """Create a coordinate frame at the fitted cuboid center."""
+    def to_coordinate_frame(
+        self, *, fit_result: FittedShape
+    ) -> o3d.geometry.TriangleMesh:
+        """
+        Create a coordinate frame at the fitted cuboid center.
+        """
         cuboid_fit = _as_cuboid_fit(fit_result)
         frame_size = max(float(np.max(cuboid_fit.extents) * 0.35), 0.01)
         return _coordinate_frame(
@@ -439,8 +617,10 @@ class CuboidFitAdapter(ShapeFitAdapter):
             frame_size=frame_size,
         )
 
-    def summary(self, fit_result: FittedShape) -> CuboidFitSummary:
-        """Return compact metrics for one cuboid fit."""
+    def summary(self, *, fit_result: FittedShape) -> CuboidFitSummary:
+        """
+        Return compact metrics for one cuboid fit.
+        """
         cuboid_fit = _as_cuboid_fit(fit_result)
         return CuboidFitSummary(
             score=float(cuboid_fit.score),
@@ -462,15 +642,19 @@ SHAPE_FIT_ADAPTERS = (
 
 
 def adapter_for_fit(fit_result: FittedShape) -> ShapeFitAdapter:
-    """Return the adapter for a fitted primitive."""
+    """
+    Return the adapter for a fitted primitive.
+    """
     for adapter in SHAPE_FIT_ADAPTERS:
-        if adapter.matches(fit_result):
+        if adapter.matches(fit_result=fit_result):
             return adapter
     raise TypeError(f"Unsupported fitted shape type: {type(fit_result)!r}")
 
 
 def rotation_matrix_from_axis(axis_direction: np.ndarray) -> np.ndarray:
-    """Create an orthonormal rotation matrix with z aligned to the axis."""
+    """
+    Create an orthonormal rotation matrix with z aligned to the axis.
+    """
     normalized_axis = np.asarray(axis_direction, dtype=np.float64)
     axis_norm = np.linalg.norm(normalized_axis)
     if axis_norm < 1e-9:
@@ -495,7 +679,9 @@ def rotation_matrix_from_axis(axis_direction: np.ndarray) -> np.ndarray:
 
 
 def _format_summary_value(value: object, format_spec: str | None) -> str:
-    """Format one summary value for compact log output."""
+    """
+    Format one summary value for compact log output.
+    """
     if format_spec is None:
         return str(value)
     return f"{value:{format_spec}}"
@@ -506,7 +692,9 @@ def _coordinate_frame(
     rotation_matrix: np.ndarray,
     frame_size: float,
 ) -> o3d.geometry.TriangleMesh:
-    """Create a transformed Open3D coordinate frame."""
+    """
+    Create a transformed Open3D coordinate frame.
+    """
     frame = o3d.geometry.TriangleMesh.create_coordinate_frame(size=frame_size)
     transform = np.eye(4, dtype=np.float64)
     transform[:3, :3] = rotation_matrix

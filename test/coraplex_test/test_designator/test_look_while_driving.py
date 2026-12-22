@@ -19,7 +19,8 @@ from cramph.data_types import LifeCycleValue
 from cramph.executor import StatechartExecutor, TickingExecutorExtension
 from giskardpy.motion_statechart.tasks.cartesian_tasks import HoldPose
 from giskardpy.motion_statechart.tasks.pointing import Pointing
-from krrood_spatial_math.spatial_types import Pose, Pose2D
+from krrood_spatial_math.spatial_types import Pose3Dimensional
+from krrood_spatial_math.spatial_types_2_dimensional import Pose2Dimensional
 from semantic_digital_twin.robots.robot_parts import AbstractRobot
 from ..conftest import nodes_of_type
 from ...plan_running import expand, run_plan
@@ -39,7 +40,7 @@ class ViewingErrorRecorder(TickingExecutorExtension):
     The robot whose default camera looks.
     """
 
-    look_target: Pose
+    look_target: Pose3Dimensional
     """
     What the camera should look at.
     """
@@ -64,7 +65,7 @@ class ViewingErrorRecorder(TickingExecutorExtension):
             return
         camera = self.robot.get_default_camera()
         world = executor.context.world
-        camera_P_target = world.transform(self.look_target, camera.root).position
+        camera_P_target = world.transform(spatial_object=self.look_target, target_frame=camera.root).position
         direction = camera_P_target.to_np()[:3]
         viewing_direction = camera.viewing_direction.to_np()[:3]
         cosine = direction @ viewing_direction / np.linalg.norm(direction)
@@ -76,7 +77,7 @@ class ViewingErrorRecorder(TickingExecutorExtension):
 
 
 def drive_past_target(
-    robot: AbstractRobot, look_target: Pose
+    robot: AbstractRobot, look_target: Pose3Dimensional
 ) -> NavigateAndLookAtAction:
     """
     :param robot: The robot that drives.
@@ -85,7 +86,7 @@ def drive_past_target(
     """
     return NavigateAndLookAtAction(
         navigate=NavigateAction(
-            planar_goal_pose=Pose2D.from_xy_yaw(
+            planar_goal_pose=Pose2Dimensional.from_xy_yaw(
                 x=1.5, y=3.0, reference_frame=robot._world.root
             )
         ),
@@ -99,7 +100,7 @@ def test_camera_stays_on_the_target_during_the_drive(hsr_apartment_context):
     arrived.
     """
     world, robot, extensions = hsr_apartment_context
-    look_target = Pose.from_xyz_rpy(3.5, 2.0, 0.7, reference_frame=world.root)
+    look_target = Pose3Dimensional.from_xyz_rpy(x=3.5, y=2.0, z=0.7, reference_frame=world.root)
     action = drive_past_target(robot, look_target)
     recorder = ViewingErrorRecorder(robot=robot, look_target=look_target, action=action)
 
@@ -121,7 +122,7 @@ def test_look_while_driving_leaves_the_base_free(hsr_apartment_context):
     """
     world, robot, extensions = hsr_apartment_context
     robot.mobile_base.full_body_controlled = False
-    look_target = Pose.from_xyz_rpy(3.5, 2.0, 0.7, reference_frame=world.root)
+    look_target = Pose3Dimensional.from_xyz_rpy(x=3.5, y=2.0, z=0.7, reference_frame=world.root)
     action = drive_past_target(robot, look_target)
 
     expand(action, extensions)

@@ -10,7 +10,10 @@ from dataclasses import dataclass, field
 
 import numpy as np
 import numpy.typing as npt
-from krrood_spatial_math.spatial_types import HomogeneousTransformationMatrix, Point2
+from krrood_spatial_math.spatial_types_2_dimensional import Point2Dimensional
+from krrood_spatial_math.spatial_types import (
+    HomogeneousTransformationMatrix3Dimensional,
+)
 from robokudo.cas import CAS, CASViews
 from robokudo.types.camera import CameraObservation
 from robokudo.types.cv import ColorToDepthRatio
@@ -46,7 +49,9 @@ class TableFromAboveScene(ABC):
     Brightness of the empty table.
     """
 
-    world_frame: Body = field(default_factory=lambda: Body(name=PrefixedName("world")))
+    world_frame: Body = field(
+        default_factory=lambda: Body(name=PrefixedName(name="world"))
+    )
     """
     The frame the camera's pose is given in.
     """
@@ -62,7 +67,9 @@ class TableFromAboveScene(ABC):
             ),
             focal_length_x=100.0,
             focal_length_y=100.0,
-            principal_point=Point2(x=self.image_size / 2, y=self.image_size / 2),
+            principal_point=Point2Dimensional(
+                x=self.image_size / 2, y=self.image_size / 2
+            ),
         )
 
     def table_image(self) -> npt.NDArray[np.uint8]:
@@ -99,15 +106,15 @@ class TableFromAboveScene(ABC):
         """
         :return: The camera one metre above the table's surface, looking down.
         """
-        camera_body = Body(name=PrefixedName("camera"))
+        camera_body = Body(name=PrefixedName(name="camera"))
         return CameraObservation(
             camera=Camera(
-                name=PrefixedName("camera"),
+                name=PrefixedName(name="camera"),
                 root=camera_body,
                 camera_model=self.camera_model,
             ),
             effective_camera_model=self.camera_model,
-            world_T_camera=HomogeneousTransformationMatrix.from_xyz_rpy(
+            world_T_camera=HomogeneousTransformationMatrix3Dimensional.from_xyz_rpy(
                 z=self.table_depth / 1000,
                 roll=math.pi,
                 reference_frame=self.world_frame,
@@ -121,8 +128,8 @@ class TableFromAboveScene(ABC):
         :return: A CAS holding the camera frame.
         """
         cas = CAS()
-        cas.set(CASViews.COLOR_IMAGE, self.color_image())
-        cas.set(CASViews.DEPTH_IMAGE, self.depth_image())
-        cas.set(CASViews.COLOR_TO_DEPTH_RATIO, ColorToDepthRatio())
+        cas.set(view_name=CASViews.COLOR_IMAGE, value=self.color_image())
+        cas.set(view_name=CASViews.DEPTH_IMAGE, value=self.depth_image())
+        cas.set(view_name=CASViews.COLOR_TO_DEPTH_RATIO, value=ColorToDepthRatio())
         cas.camera_observation = self.camera_observation()
         return cas

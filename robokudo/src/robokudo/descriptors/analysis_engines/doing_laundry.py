@@ -14,7 +14,6 @@ from robokudo.analysis_engine import AnalysisEngineInterface
 from robokudo.annotators.collection_reader import CollectionReaderAnnotator
 from robokudo.annotators.image_preprocessor import ImagePreprocessorAnnotator
 from robokudo.annotators.query import QueryAnnotator
-from robokudo.behaviours.shared_world import JoinSharedWorld
 from robokudo.descriptors.analysis_engines.subtree_find_basket import (
     Subtree as FindBasketSubtree,
 )
@@ -74,9 +73,8 @@ class AnalysisEngine(AnalysisEngineInterface):
 
     def implementation(self) -> Pipeline:
         """
-        :return: A pipeline that joins the world the robot's other processes share,
-            takes up the next query, reads and preprocesses a frame and
-            runs the query's subtree on it, aborting a query whose name it does not
+        :return: A pipeline that takes up the next query, reads and preprocesses a frame
+            and runs the query's subtree on it, aborting a query whose name it does not
             know.
         """
         next_query = Sequence("Next Query", memory=True)
@@ -84,32 +82,31 @@ class AnalysisEngine(AnalysisEngineInterface):
 
         task_scheduling = Sequence("Task Scheduling", memory=True)
         task_scheduling.add_child(
-            QueryBasedScheduler(
+            child=QueryBasedScheduler(
                 tasks={
                     DoingLaundryQuery.TSHIRT_PILE: TShirtPileSubtree().implementation(),
                     DoingLaundryQuery.FIND_BASKET: FindBasketSubtree().implementation(),
                     DoingLaundryQuery.FOLDING_KEYPOINTS: TShirtKeypointsSubtree(
                         keypoint_model_directory=FileLoader.get_path_to_file_in_ros_package(
-                            ros_pkg_name="robokudo_suturo",
+                            ros_package_name="robokudo_suturo",
                             relative_path="weights/garment_keypoints_2fold",
                         )
                     ).implementation(),
                 },
-                filter_fn=lambda query: query.query,
+                filter_function=lambda query: query.query,
             )
         )
 
         pipeline = Pipeline("DoingLaundryPipeline")
         pipeline.add_children(
             [
-                JoinSharedWorld(),
                 next_query,
                 CollectionReaderAnnotator(
                     descriptor=CollectionReaderDescriptorFactory.create_descriptor(
-                        "hsr_ros2"
+                        camera="hsr_ros2"
                     )
                 ),
-                ImagePreprocessorAnnotator("ImagePreprocessor"),
+                ImagePreprocessorAnnotator(name="ImagePreprocessor"),
                 task_scheduling,
             ]
         )

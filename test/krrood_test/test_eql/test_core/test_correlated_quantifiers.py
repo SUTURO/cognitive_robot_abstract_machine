@@ -42,6 +42,8 @@ from krrood.entity_query_language.rules.conclusion import Add
 from krrood.patterns.role import Role
 from krrood.symbol_graph.symbol_graph import Symbol
 
+from ...dataset.rule_tree_domains import Birth, Voter
+
 
 @dataclass(kw_only=True, eq=False)
 class Academic(Symbol):
@@ -100,14 +102,17 @@ def university() -> University:
     databases = QuantifiedCourse(name="Databases", taught_by={codd})
     students = [
         Student(
-            role_taker=Academic(name="Alice"),
+            associated_object=Academic(name="Alice"),
             takes_course={logic, artificial_intelligence},
         ),
         Student(
-            role_taker=Academic(name="Bob"), takes_course={artificial_intelligence}
+            associated_object=Academic(name="Bob"),
+            takes_course={artificial_intelligence},
         ),
-        Student(role_taker=Academic(name="Carol"), takes_course={logic, databases}),
-        Student(role_taker=Academic(name="Dave"), takes_course=set()),
+        Student(
+            associated_object=Academic(name="Carol"), takes_course={logic, databases}
+        ),
+        Student(associated_object=Academic(name="Dave"), takes_course=set()),
     ]
     return University(
         turing=turing,
@@ -662,3 +667,26 @@ def test_correlated_for_all_in_an_alternative_condition(university):
         ("Carol", "alternative"),
         ("Dave", "alternative"),
     }
+
+
+# %% one variable quantified by two quantifiers
+
+
+def test_a_variable_quantified_by_two_exists_is_local_to_each_of_them():
+    """
+    A variable two quantifiers quantify occurs outside neither of them.
+    """
+    alice = Voter(name="alice")
+    voter = variable(Voter, domain=[alice])
+    birth = variable(Birth, domain=[])
+
+    query = an(
+        entity(voter).where(
+            or_(
+                exists(birth, birth.voter == voter),
+                not_(exists(birth, birth.voter == voter)),
+            )
+        )
+    )
+
+    assert query.tolist() == [alice]

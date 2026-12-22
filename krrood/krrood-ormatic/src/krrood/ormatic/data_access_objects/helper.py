@@ -11,9 +11,13 @@ from typing_extensions import get_origin, Any, TYPE_CHECKING
 
 from krrood.ormatic.exceptions import NoDAOFoundError
 from krrood.patterns.exceptions import NoGenericError
+from krrood.patterns.one_class_per_domain_class import OneClassPerDomainClass
 from krrood.utils import recursive_subclasses
 
 if TYPE_CHECKING:
+    from krrood.patterns.dataclass_association_with_delegation import (
+        DerivedAssociation,
+    )
     from krrood.ormatic.data_access_objects.alternative_mappings import (
         AlternativeMapping,
     )
@@ -21,54 +25,25 @@ if TYPE_CHECKING:
     from krrood.ormatic.data_access_objects.to_dao import ToDataAccessObjectState
 
 
-def _same_domain_class(candidate: type, original_clazz: type) -> bool:
-    """
-    Whether *candidate* is the domain class a DAO subclass was mapped against, allowing
-    for one of the two to have been loaded as a process's entry point.
-
-    A module run as a script's or ``-m``'s entry point executes under the name
-    ``__main__``. The ``spawn`` multiprocessing start method then re-executes that same
-    module in every worker it starts, under the name ``__mp_main__`` -- a synthetic name
-    CPython uses precisely to keep this reload from colliding with a worker's own,
-    separate ``__main__``. Either way, a class the module defines is a distinct object
-    there from the one obtained by importing the module normally elsewhere in the same
-    process, even though both come from the same class body. Plain identity comparison
-    would then treat whichever one is not *original_clazz* as an unmapped class, so this
-    falls back to matching by defining file and qualified name -- but only when one side
-    was loaded under one of those two entry-point names, so two classes that merely
-    share a name in genuinely different modules are never conflated.
-
-    :param candidate: A candidate class found while searching DAO subclasses.
-    :param original_clazz: The domain class being resolved.
-    :return: Whether they are the same domain class.
-    """
-    if candidate == original_clazz:
-        return True
-    if not {"__main__", "__mp_main__"} & {
-        candidate.__module__,
-        original_clazz.__module__,
-    }:
-        return False
-    if candidate.__qualname__ != original_clazz.__qualname__:
-        return False
-    try:
-        return inspect.getfile(candidate) == inspect.getfile(original_clazz)
-    except TypeError:
-        return False
-
-
 @lru_cache(maxsize=None)
-def _get_clazz_by_original_clazz(base_clazz: type, original_clazz: type) -> type | None:
+def _get_clazz_by_original_clazz(
+    base_clazz: type, original_clazz: type, excluded_clazz: type | None = None
+) -> type | None:
     """
     Find a subclass that maps to a specific domain class.
 
     :param base_clazz: The base class to search from.
     :param original_clazz: The domain class to match.
+    :param excluded_clazz: A subclass of *base_clazz* whose subclasses never match.
     :return: The matching subclass or None.
     """
     for subclass in recursive_subclasses(base_clazz):
+        if excluded_clazz is not None and issubclass(subclass, excluded_clazz):
+            continue
         try:
-            if _same_domain_class(subclass.original_class(), original_clazz):
+            if OneClassPerDomainClass.is_same_domain_class(
+                candidate=subclass.original_class(), domain_class=original_clazz
+            ):
                 return subclass
         except (AttributeError, TypeError, NoGenericError):
             continue
@@ -134,6 +109,45 @@ def _get_concrete_generic_subclass(
 
 
 @lru_cache(maxsize=None)
+def get_mapping_data_access_object_class(
+    original_clazz: type,
+) -> type[DataAccessObject] | None:
+    """
+    Retrieve the DAO class that maps a domain class itself.
+
+    Its table holds the rows of the objects of the domain class and of all its mapped
+    subclasses, so a query for the domain class selects from it.
+
+    :param original_clazz: The domain class.
+    :return: The DAO class mapping the domain class, or None.
+    """
+    from krrood.ormatic.data_access_objects.dao import (
+        DataAccessObject,
+        PartDataAccessObject,
+    )
+
+    if issubclass(original_clazz, DataAccessObject):
+        return original_clazz
+    return _get_clazz_by_original_clazz(
+        DataAccessObject,
+        _resolve_alternative_mapping(original_clazz),
+        PartDataAccessObject,
+    )
+
+
+def _resolve_alternative_mapping(original_clazz: type) -> type:
+    """
+    :param original_clazz: A domain class.
+    :return: The alternative mapping that stores the domain class, if one does, and the
+        domain class otherwise.
+    """
+    alternative_mapping = get_alternative_mapping(original_clazz)
+    if alternative_mapping is None:
+        return original_clazz
+    return alternative_mapping
+
+
+@lru_cache(maxsize=None)
 def get_data_access_object_class(
     original_clazz: type, expected_type: type | None = None
 ) -> type[DataAccessObject] | None:
@@ -144,37 +158,49 @@ def get_data_access_object_class(
     :param expected_type: The expected domain type (from relationship).
     :return: The corresponding DAO class or None.
     """
-    from krrood.ormatic.data_access_objects.dao import DataAccessObject
+    from krrood.ormatic.data_access_objects.dao import (
+        DataAccessObject,
+        PartDataAccessObject,
+    )
 
-    if issubclass(original_clazz, DataAccessObject):
-        return original_clazz
-
-    alternative_mapping = get_alternative_mapping(original_clazz)
-    if alternative_mapping is not None:
-        original_clazz = alternative_mapping
+    mapping_dao = get_mapping_data_access_object_class(original_clazz)
+    if mapping_dao is original_clazz:
+        return mapping_dao
+    mapped_clazz = _resolve_alternative_mapping(original_clazz)
+    expected_dao = (
+        None
+        if expected_type is None
+        else _get_clazz_by_original_clazz(
+            DataAccessObject, expected_type, PartDataAccessObject
+        )
+    )
 
     # If the actual class is the same as the origin of the expected type,
     # the expected type is more specific (likely a parametrized generic)
     # and we should prefer it.
-    if expected_type is not None and original_clazz == get_origin(expected_type):
-        dao = _get_clazz_by_original_clazz(DataAccessObject, expected_type)
-        if dao is not None:
-            return dao
+    if expected_dao is not None and mapped_clazz == get_origin(expected_type):
+        return expected_dao
 
     # Try the actual class first.
     # This is important for polymorphic inheritance to get the most specific DAO.
-    dao = _get_clazz_by_original_clazz(DataAccessObject, original_clazz)
-    if dao is not None:
-        concrete_dao = _get_concrete_generic_subclass(dao, original_clazz)
-        return concrete_dao if concrete_dao is not None else dao
+    if mapping_dao is not None:
+        concrete_dao = _get_concrete_generic_subclass(mapping_dao, mapped_clazz)
+        return concrete_dao if concrete_dao is not None else mapping_dao
 
     # Fallback to the expected type if provided.
-    if expected_type is not None:
-        dao = _get_clazz_by_original_clazz(DataAccessObject, expected_type)
-        if dao is not None:
-            return dao
+    return expected_dao
 
-    return None
+
+@lru_cache(maxsize=None)
+def get_part_class(original_clazz: type) -> type | None:
+    """
+    :param original_clazz: A domain class.
+    :return: The part class holding rows of the domain class's table for objects of
+        other classes, which only an open class has; None for a closed class.
+    """
+    from krrood.ormatic.data_access_objects.dao import PartDataAccessObject
+
+    return _get_clazz_by_original_clazz(PartDataAccessObject, original_clazz)
 
 
 def clear_dao_lookup_caches() -> None:
@@ -187,8 +213,10 @@ def clear_dao_lookup_caches() -> None:
     """
     _get_clazz_by_original_clazz.cache_clear()
     _get_concrete_generic_subclass.cache_clear()
+    get_mapping_data_access_object_class.cache_clear()
     get_data_access_object_class.cache_clear()
     get_alternative_mapping.cache_clear()
+    get_part_class.cache_clear()
 
 
 @lru_cache(maxsize=None)
@@ -205,23 +233,32 @@ def get_alternative_mapping(
         AlternativeMapping,
     )
 
-    return _get_clazz_by_original_clazz(AlternativeMapping, original_clazz)
+    return AlternativeMapping.class_bound_to(domain_class=original_clazz)
 
 
-def to_dao(
-    source_object: Any, state: ToDataAccessObjectState | None = None
+def to_data_access_object(
+    *,
+    source_object: Any,
+    state: ToDataAccessObjectState | None = None,
+    stored_alongside: tuple[type[DerivedAssociation], ...] = (),
 ) -> DataAccessObject:
     """
     Convert an object to its corresponding DAO.
 
     :param source_object: The object to convert.
     :param state: The conversion state.
+    :param stored_alongside: The families of derived associations whose class of each
+        converted object is built from that object and stored with it; ignored when a
+        state is given, which carries its own.
     :return: The converted DAO instance.
+    :raises NoDAOFoundError: If no DAO maps the class of the object.
     """
     from krrood.ormatic.data_access_objects.to_dao import ToDataAccessObjectState
 
-    dao_clazz = get_data_access_object_class(type(source_object))
-    if dao_clazz is None:
+    data_access_object_class = get_data_access_object_class(type(source_object))
+    if data_access_object_class is None:
         raise NoDAOFoundError(obj=source_object)
-    state = state or ToDataAccessObjectState()
-    return dao_clazz.to_dao(source_object=source_object, state=state)
+    state = state or ToDataAccessObjectState(stored_alongside=stored_alongside)
+    return data_access_object_class.to_data_access_object(
+        source_object=source_object, state=state
+    )

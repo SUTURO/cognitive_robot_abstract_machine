@@ -37,6 +37,6 @@ class CheckForHumanHypothesis(CASCheckAnnotationTypeExists):
         """
         status = super().update()
         if status == Status.FAILURE:
-            QueryHandler.send_answer(Query.Result())
+            QueryHandler.send_answer(result=Query.Result())
             self.feedback_message = "No human detected, answered with nobody"
         return status

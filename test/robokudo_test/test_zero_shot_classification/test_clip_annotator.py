@@ -8,20 +8,21 @@ without downloading model weights.
 
 from __future__ import annotations
 
+# %% Imports
 import math
 from dataclasses import dataclass, field
 
 import numpy as np
 import pytest
+import robokudo.annotators.clip_annotator
 import torch
+from krrood.patterns.called_positionally import called_positionally
 from PIL import Image
+from robokudo.annotators.clip_annotator import CLIPAnnotator, CLIPDescriptor
+from robokudo.types.annotation import Classification
 from transformers import BatchEncoding
 from transformers.modeling_outputs import BaseModelOutputWithPooling
 from typing_extensions import Sequence
-
-import robokudo.annotators.clip_annotator
-from robokudo.annotators.clip_annotator import CLIPAnnotator
-from robokudo.types.annotation import Classification
 
 from ._color_scenes import COLOR_BY_WORD, COLOR_VOCABULARY, rgb, solid_image
 
@@ -61,6 +62,7 @@ class DeviceRecordingEncoding(BatchEncoding):
     def __init__(self, colors: torch.Tensor) -> None:
         super().__init__({"colors": colors, "device": torch.device("cpu")})
 
+    @called_positionally
     def to(
         self, device: str | torch.device | int, *, non_blocking: bool = False
     ) -> DeviceRecordingEncoding:
@@ -68,7 +70,7 @@ class DeviceRecordingEncoding(BatchEncoding):
         return self
 
 
-@dataclass
+@dataclass(kw_only=True)
 class ColorTokenizer:
     """
     Tokenizer stand-in that encodes each text as the color it names.
@@ -87,7 +89,7 @@ class ColorTokenizer:
         return DeviceRecordingEncoding(torch.tensor(colors, dtype=torch.float32))
 
 
-@dataclass
+@dataclass(kw_only=True)
 class ColorProcessor:
     """
     CLIP processor stand-in that encodes each image as its mean color.
@@ -110,7 +112,7 @@ class ColorProcessor:
         return DeviceRecordingEncoding(torch.tensor(mean_colors, dtype=torch.float32))
 
 
-@dataclass
+@dataclass(kw_only=True)
 class ColorModelConfiguration:
     """
     Model configuration stand-in exposing the embedding size.
@@ -122,7 +124,7 @@ class ColorModelConfiguration:
     """
 
 
-@dataclass
+@dataclass(kw_only=True)
 class ColorEmbeddingModel:
     """
     CLIP model stand-in whose image and text embeddings are the encoded colors.
@@ -145,22 +147,23 @@ class ColorEmbeddingModel:
     Logarithm of the temperature the similarity logits are scaled with.
     """
 
+    @called_positionally
     def to(self, device: torch.device) -> ColorEmbeddingModel:
         self.device = device
         return self
 
     def get_text_features(
-        self, colors: torch.Tensor, device: torch.device
+        self, *, colors: torch.Tensor, device: torch.device
     ) -> BaseModelOutputWithPooling:
-        return self._embed(colors, device)
+        return self._embed(colors=colors, device=device)
 
     def get_image_features(
-        self, colors: torch.Tensor, device: torch.device
+        self, *, colors: torch.Tensor, device: torch.device
     ) -> BaseModelOutputWithPooling:
-        return self._embed(colors, device)
+        return self._embed(colors=colors, device=device)
 
     def _embed(
-        self, colors: torch.Tensor, device: torch.device
+        self, *, colors: torch.Tensor, device: torch.device
     ) -> BaseModelOutputWithPooling:
         """
         :return: The encoded colors as embeddings.
@@ -174,7 +177,7 @@ class ColorEmbeddingModel:
         return BaseModelOutputWithPooling(pooler_output=colors.clone())
 
 
-@dataclass
+@dataclass(kw_only=True)
 class ColorEmbeddingClip:
     """
     The stand-in model and processor handed out in place of pretrained CLIP weights.
@@ -213,14 +216,14 @@ def color_embedding_clip(monkeypatch) -> ColorEmbeddingClip:
 # %% classification setup
 
 
-def _color_descriptor() -> CLIPAnnotator.Descriptor:
+def _color_descriptor() -> CLIPDescriptor:
     """
     :return: A descriptor classifying against the color vocabulary on the CPU.
     """
-    descriptor = CLIPAnnotator.Descriptor()
+    descriptor = CLIPAnnotator.descriptor_type()
     descriptor.parameters.device = torch.device("cpu")
     descriptor.parameters.vocabulary = COLOR_VOCABULARY
-    descriptor.parameters.save_top_k = len(COLOR_VOCABULARY)
+    descriptor.parameters.maximum_saved_classifications = len(COLOR_VOCABULARY)
     return descriptor
 
 
@@ -230,7 +233,7 @@ def _classify_solid_image(
     """
     :return: The classifications of an image filled with the given CAS color.
     """
-    return annotator.classify([Image.fromarray(solid_image(rgb(color)))])[0]
+    return annotator.classify(images=[Image.fromarray(solid_image(rgb(color)))])[0]
 
 
 # %% construction
@@ -242,7 +245,7 @@ def test_annotator_without_descriptor_indexes_default_vocabulary(
     """
     An annotator built without a descriptor falls back to the default parameters.
     """
-    default_vocabulary = CLIPAnnotator.Descriptor().parameters.vocabulary
+    default_vocabulary = CLIPAnnotator.descriptor_type().parameters.vocabulary
 
     annotator = CLIPAnnotator()
 
@@ -283,13 +286,16 @@ def test_word_naming_image_color_ranks_first(color_embedding_clip):
 
 
 def test_each_image_of_a_batch_is_classified_by_its_own_color(color_embedding_clip):
+    """
+    Classifying a batch of a red and a blue image ranks each image's own color first.
+    """
     annotator = CLIPAnnotator(descriptor=_color_descriptor())
     images = [
         Image.fromarray(solid_image(rgb(COLOR_BY_WORD["red"]))),
         Image.fromarray(solid_image(rgb(COLOR_BY_WORD["blue"]))),
     ]
 
-    classifications = annotator.classify(images)
+    classifications = annotator.classify(images=images)
 
     assert [
         image_classifications[0].classname for image_classifications in classifications
@@ -297,22 +303,32 @@ def test_each_image_of_a_batch_is_classified_by_its_own_color(color_embedding_cl
 
 
 def test_classification_keeps_save_top_k_classifications(color_embedding_clip):
+    """
+    Each hypothesis retains only the configured number of highest-ranked labels.
+    """
     descriptor = _color_descriptor()
-    descriptor.parameters.save_top_k = 2
+    descriptor.parameters.maximum_saved_classifications = 2
     annotator = CLIPAnnotator(descriptor=descriptor)
 
     classifications = _classify_solid_image(annotator, COLOR_BY_WORD["red"])
 
-    assert len(classifications) == descriptor.parameters.save_top_k
+    assert len(classifications) == descriptor.parameters.maximum_saved_classifications
 
 
-def test_classifications_name_the_annotator_as_source(color_embedding_clip):
-    annotator = CLIPAnnotator(descriptor=_color_descriptor())
+def test_classifications_name_the_annotator_class_as_source(
+    color_embedding_clip, renamed_annotator_name: str
+):
+    """
+    Classifications record the annotator class, not its instance name.
+    """
+    annotator = CLIPAnnotator(
+        name=renamed_annotator_name, descriptor=_color_descriptor()
+    )
 
     classifications = _classify_solid_image(annotator, COLOR_BY_WORD["red"])
 
     assert {classification.source for classification in classifications} == {
-        annotator.name
+        CLIPAnnotator.get_class_name()
     }
 
 
@@ -357,9 +373,12 @@ def test_confidence_without_softmax_is_rescaled_cosine_similarity(
 def test_save_top_k_beyond_vocabulary_without_softmax_reports_each_word_once(
     color_embedding_clip,
 ):
+    """
+    A limit beyond the vocabulary emits each label once without softmax.
+    """
     descriptor = _color_descriptor()
     descriptor.parameters.use_softmax = False
-    descriptor.parameters.save_top_k = len(COLOR_VOCABULARY) + 2
+    descriptor.parameters.maximum_saved_classifications = len(COLOR_VOCABULARY) + 2
     annotator = CLIPAnnotator(descriptor=descriptor)
 
     classifications = _classify_solid_image(annotator, COLOR_BY_WORD["blue"])

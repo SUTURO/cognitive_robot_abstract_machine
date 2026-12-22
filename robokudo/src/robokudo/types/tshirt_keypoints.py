@@ -8,7 +8,7 @@ from __future__ import annotations
 from dataclasses import dataclass, field
 from enum import StrEnum
 
-from krrood_spatial_math.spatial_types import Point3
+from krrood_spatial_math.spatial_types import Point3Dimensional
 
 from robokudo.types.core import Annotation
 from robokudo.types.cv import Point2D
@@ -147,7 +147,7 @@ class TShirtKeypointPosition:
     The keypoint.
     """
 
-    point: Point3
+    point: Point3Dimensional
     """
     The keypoint on the T-shirt's surface.
     """

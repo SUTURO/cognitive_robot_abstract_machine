@@ -7,7 +7,7 @@ from __future__ import annotations
 # %% Imports
 import numpy as np
 import pytest
-from krrood_spatial_math.spatial_types import Pose
+from krrood_spatial_math.spatial_types import Pose3Dimensional
 from py_trees.blackboard import Blackboard
 from py_trees.common import Status
 from robokudo.annotators.laundry.laundry_grasp_result import LaundryGraspResultAnnotator
@@ -43,7 +43,7 @@ def laundry_grasp(*, world: World, x: float, height: float) -> LaundryGraspAnnot
     return LaundryGraspAnnotation(
         pixel=Point2D(x=10, y=20),
         height_above_floor=height,
-        grasp_pose=Pose.from_xyz_rpy(
+        grasp_pose=Pose3Dimensional.from_xyz_rpy(
             x=x, y=0.5, z=height, pitch=np.pi / 2, yaw=0.3, reference_frame=world.root
         ),
     )
@@ -85,7 +85,7 @@ def test_the_query_is_answered_with_the_latest_grasp_of_each_basket(
 
     (designator,) = Blackboard().get(BBIdentifier.QUERY_ANSWER).res
     assert status == Status.SUCCESS
-    assert designator.pose == [SemDTToRos2Converter.convert(latest.grasp_pose)]
+    assert designator.pose == [SemDTToRos2Converter.convert(data=latest.grasp_pose)]
 
 
 def test_a_frame_without_a_grasp_answers_the_query_with_no_designators(

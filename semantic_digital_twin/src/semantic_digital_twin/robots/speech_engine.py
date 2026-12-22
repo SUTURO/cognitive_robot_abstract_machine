@@ -58,7 +58,7 @@ class SpeechEngine(ABC):
     @abstractmethod
     def action_type(cls) -> str:
         """
-        The ROS action type, such as ``example_interfaces/action/Fibonacci``.
+        The ROS action type, such as ``tmc_voice_msgs/action/TalkRequest``.
         """
 
     @classmethod

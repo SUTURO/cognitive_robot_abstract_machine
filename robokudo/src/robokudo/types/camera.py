@@ -7,21 +7,19 @@ from __future__ import annotations
 # %% Imports
 from dataclasses import dataclass, replace
 
-import cv2
 import numpy as np
-import open3d
 from krrood.patterns.classproperty import classproperty
-from krrood_spatial_math.spatial_types import HomogeneousTransformationMatrix, Point3
+from krrood_spatial_math.spatial_types import (
+    HomogeneousTransformationMatrix3Dimensional,
+    Point3Dimensional,
+)
 from semantic_digital_twin.datastructures.camera_model import PinholeCameraModel
 from semantic_digital_twin.robots.robot_parts import Camera
 from semantic_digital_twin.world_description.world_entity import Body
 from typing_extensions import TYPE_CHECKING
 
-from robokudo.cas import CASViews
 from robokudo.exceptions import CameraPoseMissing, InvalidCameraObservation
-from robokudo.types.cv import ColorToDepthRatio, Point2D, Rect
-from robokudo.utils.cv_helper import get_scaled_color_image_for_depth_image
-from robokudo.utils.o3d_helper import get_cloud_from_rgb_depth_and_mask
+from robokudo.types.cv import ColorToDepthRatio, Point2D
 from robokudo.utils.ros_frames import normalize_ros_frame_id
 
 if TYPE_CHECKING:
@@ -36,7 +34,7 @@ if TYPE_CHECKING:
 # %% Camera definitions
 
 
-@dataclass(frozen=True)
+@dataclass(frozen=True, kw_only=True)
 class CameraObservation:
     """
     Describe the camera state used to produce one perception frame.
@@ -45,7 +43,7 @@ class CameraObservation:
     The camera root is the optical frame; its sampled pose is also its replay pose. A
     supplied pose must have a reference frame and identify this camera's optical root.
     Frame metadata and the camera root must remain unchanged after construction; use
-    :meth:`with_world_T_camera` to replace the sampled pose.
+    :meth:`copy_with_world_T_camera` to replace the sampled pose.
     """
 
     camera: Camera
@@ -58,7 +56,7 @@ class CameraObservation:
     Effective projection model of the delivered image.
     """
 
-    world_T_camera: HomogeneousTransformationMatrix | None
+    world_T_camera: HomogeneousTransformationMatrix3Dimensional | None
     """
     Sampled optical-frame pose in world coordinates, if available.
 
@@ -128,7 +126,7 @@ class CameraObservation:
         """
         return self.effective_camera_model.field_of_view
 
-    def world_T_camera_or_raise(self) -> HomogeneousTransformationMatrix:
+    def world_T_camera_or_raise(self) -> HomogeneousTransformationMatrix3Dimensional:
         """
         Return the sampled pose or raise when the producer had none.
 
@@ -140,7 +138,7 @@ class CameraObservation:
         return self.world_T_camera
 
     @property
-    def camera_T_world(self) -> HomogeneousTransformationMatrix:
+    def camera_T_world(self) -> HomogeneousTransformationMatrix3Dimensional:
         """
         Return the inverse sampled camera pose.
 
@@ -148,8 +146,8 @@ class CameraObservation:
         """
         return self.world_T_camera_or_raise().inverse()
 
-    def with_world_T_camera(
-        self, world_T_camera: HomogeneousTransformationMatrix
+    def copy_with_world_T_camera(
+        self, *, world_T_camera: HomogeneousTransformationMatrix3Dimensional
     ) -> CameraObservation:
         """
         Return a copy carrying the supplied sampled camera pose.
@@ -191,7 +189,7 @@ class RegisteredDepthImage:
     Size of the depth image relative to the color image.
     """
 
-    world_T_camera: HomogeneousTransformationMatrix
+    world_T_camera: HomogeneousTransformationMatrix3Dimensional
     """
     Transform from the optical frame into the world frame.
     """
@@ -283,7 +281,7 @@ class RegisteredDepthImage:
         homogeneous = np.column_stack([camera_points, np.ones(len(camera_points))])
         return (homogeneous @ self.world_T_camera.to_np().T)[:, :3]
 
-    def world_point(self, *, color_pixel: Point2D) -> Point3 | None:
+    def world_point(self, *, color_pixel: Point2D) -> Point3Dimensional | None:
         """
         :param color_pixel: A color image pixel.
         :return: The world point the camera saw at the pixel, or ``None`` if it
@@ -294,121 +292,6 @@ class RegisteredDepthImage:
         )[0]
         if np.isnan(coordinates).any():
             return None
-        return Point3(*coordinates, reference_frame=self.world_T_camera.reference_frame)
-
-
-@dataclass(kw_only=True)
-class DepthFrame:
-    """
-    The depth measurements point clouds are built from, with matching color.
-    """
-
-    depth_image: npt.NDArray[np.uint16]
-    """
-    The depth image.
-    """
-
-    rgb_image: npt.NDArray[np.uint8]
-    """
-    The color image in RGB order, scaled to the depth image resolution.
-    """
-
-    color_to_depth_ratio: ColorToDepthRatio
-    """
-    Size of the depth image relative to the color image.
-    """
-
-    camera_model: PinholeCameraModel
-    """
-    Projection model at the depth image resolution.
-    """
-
-    @classproperty
-    def mask_foreground(cls) -> int:
-        """
-        Value of the pixels a point cloud is built from in a depth mask.
-        """
-        return 255
-
-    @classmethod
-    def from_cas(cls, *, cas: CAS) -> DepthFrame:
-        """
-        :param cas: A CAS holding a color image, a depth image and a camera observation.
-        :return: The CAS's depth image with its color image and camera model scaled to
-            the depth image's resolution.
-        :raises CameraObservationMissing: If the CAS has no camera observation.
-        """
-        color_to_depth_ratio = cas.color_to_depth_ratio
-        scaled_color = get_scaled_color_image_for_depth_image(
-            cas, cas.get(CASViews.COLOR_IMAGE)
-        )
-        return cls(
-            depth_image=cas.get(CASViews.DEPTH_IMAGE),
-            rgb_image=cv2.cvtColor(scaled_color, cv2.COLOR_BGR2RGB),
-            color_to_depth_ratio=color_to_depth_ratio,
-            camera_model=cas.require_camera_observation().effective_camera_model.scaled(
-                scale_x=color_to_depth_ratio.horizontal,
-                scale_y=color_to_depth_ratio.vertical,
-            ),
-        )
-
-    def box_cloud(
-        self, *, box: Rect, depth_truncate: float
-    ) -> open3d.geometry.PointCloud:
-        """
-        Build the point cloud of the depth measurements inside a box.
-
-        :param box: The box in color image pixels.
-        :param depth_truncate: Distance in meters beyond which measurements are left
-            out.
-        :return: The colored point cloud of the depth measurements inside the box.
-        """
-        left, top, right, bottom = self.color_to_depth_ratio.depth_region(
-            box
-        ).get_corner_points()
-        mask = np.zeros_like(self.depth_image, dtype=np.uint8)
-        mask[top:bottom, left:right] = self.mask_foreground
-        return self.masked_cloud(mask=mask, depth_truncate=depth_truncate)
-
-    def disc_cloud(
-        self, *, x: float, y: float, radius: int
-    ) -> open3d.geometry.PointCloud:
-        """
-        Build the point cloud of the depth measurements inside a disc.
-
-        :param x: Horizontal disc center in color image pixels.
-        :param y: Vertical disc center in color image pixels.
-        :param radius: Disc radius in depth image pixels.
-        :return: The colored point cloud of the depth measurements inside the disc.
-        """
-        center = self.color_to_depth_ratio.depth_pixel(x, y)
-        mask = np.zeros_like(self.depth_image, dtype=np.uint8)
-        cv2.circle(
-            mask,
-            (center.x, center.y),
-            radius,
-            self.mask_foreground,
-            thickness=cv2.FILLED,
-        )
-        return self.masked_cloud(mask=mask)
-
-    def masked_cloud(
-        self, *, mask: npt.NDArray[np.uint8], **cloud_settings: float
-    ) -> open3d.geometry.PointCloud:
-        """
-        Build the point cloud of the depth measurements a mask marks.
-
-        :param mask: Mask on the depth image whose pixels with value
-            :attr:`mask_foreground` the cloud is built from.
-        :param cloud_settings: Further settings of
-            :func:`~robokudo.utils.o3d_helper.get_cloud_from_rgb_depth_and_mask`.
-        :return: The colored point cloud of the depth measurements inside the mask.
-        """
-        return get_cloud_from_rgb_depth_and_mask(
-            rgb_image=self.rgb_image,
-            depth_image=self.depth_image,
-            mask=mask,
-            camera_model=self.camera_model,
-            mask_true_value=self.mask_foreground,
-            **cloud_settings,
+        return Point3Dimensional(
+            *coordinates, reference_frame=self.world_T_camera.reference_frame
         )

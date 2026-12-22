@@ -1,5 +1,6 @@
 """
-Queries over the semantic annotations of a world.
+Queries over a world's semantic annotations: what lies on which surface, which object is
+nearest, and filtering and sorting annotations by colour, label and volume.
 """
 
 from __future__ import annotations
@@ -22,7 +23,7 @@ from krrood.entity_query_language.factories import (
 from krrood.entity_query_language.query.query import Entity
 from krrood.entity_query_language.predicate import symbolic_function, length
 from krrood.utils import recursive_subclasses
-from krrood_spatial_math.spatial_types import Vector3
+from krrood_spatial_math.spatial_types import Vector3Dimensional
 from semantic_digital_twin.predefined_maps.kitchen_environment import KitchenEnvironment
 
 from semantic_digital_twin.reasoning.predicates import (
@@ -39,7 +40,7 @@ from semantic_digital_twin.semantic_annotations.mixins import (
 from semantic_digital_twin.semantic_annotations.semantic_annotations import Room, Sofa, Table, Shelf, CounterTop, Wall, \
     Bedroom, LivingRoom
 from semantic_digital_twin.world import World
-from semantic_digital_twin.world_description.geometry import Color
+from krrood_image.color import Color
 
 from semantic_digital_twin.world_description.world_entity import (
     Body,
@@ -247,7 +248,7 @@ def find_objects_in_room(
     :param world: The world holding the room and the annotations.
     :return: The annotations of the given type inside the room.
     """
-    [room] = world.get_semantic_annotations_by_type(room_type)
+    [room] = world.get_semantic_annotations_by_type(semantic_annotation_type=room_type)
     annotation = variable(object_type, world.semantic_annotations)
     query = entity(annotation).where(
         OverFloorPlan(pose=annotation.root.global_pose, floor=room.floor.root)
@@ -275,7 +276,7 @@ def find_the_room_of_an_object(semantic_annotation: SemanticAnnotation) -> Room 
 def closest_object_in_a_room(
     main_body: Body,
     object_type: HasRootBody,
-    ignore_dimension: Vector3=Vector3.Z(),
+    ignore_dimension: Vector3Dimensional=Vector3Dimensional.Z(),
     *,
     room_type: type[Room] | None = None,
 ) -> Entity[SemanticAnnotation]:
@@ -291,7 +292,7 @@ def closest_object_in_a_room(
         body.
     """
     world = main_body._world
-    objects = variable_from(world.get_semantic_annotations_by_type(object_type))
+    objects = variable_from(world.get_semantic_annotations_by_type(semantic_annotation_type=object_type))
 
     query = entity(objects)
     if room_type is not None:

@@ -11,7 +11,7 @@ from enum import StrEnum
 
 import numpy as np
 import numpy.typing as npt
-from krrood_spatial_math.spatial_types import Point2
+from krrood_spatial_math.spatial_types_2_dimensional import Point2Dimensional
 
 from experiments.garment_keypoint_dataset.appearance import Light
 from experiments.garment_keypoint_dataset.garment import GarmentMesh
@@ -201,7 +201,7 @@ class HSRHeadCamera:
             image_resolution=CameraResolution(width=640, height=480),
             focal_length_x=537.9904068824313,
             focal_length_y=539.0912280416167,
-            principal_point=Point2(x=321.2409937918118, y=237.1101447873549),
+            principal_point=Point2Dimensional(x=321.2409937918118, y=237.1101447873549),
         )
     )
     """

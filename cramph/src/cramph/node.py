@@ -10,6 +10,7 @@ import logging
 import threading
 import uuid
 from abc import ABC, ABCMeta, abstractmethod
+from copy import deepcopy
 from dataclasses import MISSING, field, dataclass, fields
 from enum import StrEnum
 
@@ -24,6 +25,7 @@ from typing_extensions import (
 import krrood.symbolic_math.symbolic_math as sm
 from cramph.context import ContextExtension, StatechartContext
 from cramph.data_types import (
+    Framework,
     LifeCycleValue,
     LifeCyclePredicate,
     ObservationPredicate,
@@ -32,6 +34,7 @@ from cramph.data_types import (
     TransitionKind,
 )
 from cramph.exceptions import (
+    ChildrenOwnedByAnotherFrameworkError,
     CancelledByNodeFailing,
     CancelledByNodeReachingItsGoal,
     ChildTransitionAlreadyWiredError,
@@ -43,7 +46,9 @@ from cramph.exceptions import (
     UnsupportedConditionVariableError,
     NodeAlreadyBelongsToDifferentNodeError,
     NodeNotBuiltError,
+    NodeWithoutTickingFrameworkError,
     TerminalNodeInConditionError,
+    TerminalNodeTickedByAFrameworkError,
     UnknownConditionVariableError,
     UnsupportedConditionSyntaxError,
     NodeStateVariableNotSerializableError,
@@ -51,12 +56,16 @@ from cramph.exceptions import (
     UnknownTransitionKindError,
 )
 from cramph.plotters.plot_specs import NodePlotSpec, plot_specification_field
+from cramph.world_access import WorldAccess
 from krrood.adapters.deserialized_object_tracker import DeserializedObjectTracker
 from krrood.adapters.exceptions import UntrackedObjectError
 from krrood.adapters.json_serializer import (
     DataclassJSONSerializer,
+    JSONField,
     SubclassJSONSerializer,
+    from_json,
 )
+from krrood.adapters.keyword_argument import SerializationKeywordArgument
 from krrood.exceptions import DataclassException
 from krrood.patterns.classproperty import classproperty
 from krrood.patterns.field_metadata import JSONMetadata
@@ -65,9 +74,15 @@ from krrood.symbolic_math.symbolic_math import (
     GenericSymbolicType,
     Scalar,
 )
+from krrood.utils import get_full_class_name
+from cramph.structure_change_recorder import (
+    StructureChangeRecorder,
+    StructureChangeRecorderOutsideStatechart,
+)
 from semantic_digital_twin.datastructures.prefixed_name import PrefixedName
 
 if TYPE_CHECKING:
+    from cramph.state_history import StateHistory
     from cramph.statechart import Statechart
     from semantic_digital_twin.world import World
 
@@ -83,8 +98,20 @@ class NodeJSONKey(StrEnum):
 
     NODE_ID = "node_id"
     """
-    Tells apart the nodes of one JSON document, so every place referring to the same node
-    deserializes to the same instance.
+    Tells apart the nodes of one JSON document, so every place referring to the same
+    node deserializes to the same instance.
+    """
+
+    TICKING_FRAMEWORK = "ticking_framework"
+    """
+    The key of :attr:`StatechartNode.ticking_framework`, which a reader looks at before
+    deciding which node to build.
+    """
+
+    TICKED_NODE = "ticked_node"
+    """
+    The document of a node that a framework ticks, carried by the document of its stand-
+    in, which every other framework reads instead.
     """
 
 
@@ -126,6 +153,7 @@ class TransitionCondition(SubclassJSONSerializer):
     """
     The type of transition associated with this condition.
     """
+
     expression: Scalar = field(default_factory=Scalar.const_false)
     """
     The two-valued expression deciding when the transition happens.
@@ -180,6 +208,10 @@ class TransitionCondition(SubclassJSONSerializer):
         self._sanity_check(new_expression=new_expression)
         self.expression = new_expression
         self._child = child
+        if self.owner is not None:
+            self.owner._structure_change_recorder._record_changed_condition(
+                node=self.owner, transition_kind=self.kind
+            )
 
     def _sanity_check(self, *, new_expression: Scalar) -> None:
         """
@@ -221,8 +253,8 @@ class TransitionCondition(SubclassJSONSerializer):
     @staticmethod
     def _check_is_two_valued_logic(*, new_expression: Scalar) -> None:
         """
-        Rejects expressions built from anything but the two-valued logic operators, which
-        could not be rendered and parsed back.
+        Rejects expressions built from anything but the two-valued logic operators,
+        which could not be rendered and parsed back.
 
         :param new_expression: The expression to validate.
         :raises CannotConvertToStringError: If `new_expression` has no rendered form.
@@ -274,6 +306,24 @@ class TransitionCondition(SubclassJSONSerializer):
             for variable in self.expression.free_variables()
             if isinstance(variable, ConditionVariable)
         ]
+
+    def was_true_at_tick(self, *, history: StateHistory, tick: int) -> bool:
+        """
+        :param history: The history of the statechart the condition's nodes run in.
+        :param tick: A tick the history covers.
+        :return: Whether the condition was true in the state recorded at `tick`.
+        """
+        variables: list[DerivedConditionVariable] = self.expression.free_variables()
+        if not variables:
+            return self.expression.is_constant_true()
+        value = self.expression.substitute(
+            old_variables=variables,
+            new_variables=[
+                Scalar(float(variable.truth_value_at_tick(history=history, tick=tick)))
+                for variable in variables
+            ],
+        )
+        return value.is_constant_true()
 
     @property
     def node_dependencies(self) -> list[StatechartNode]:
@@ -588,6 +638,16 @@ class DerivedConditionVariable(ConditionVariable, ABC):
         """
 
     @abstractmethod
+    def truth_value_at_tick(
+        self, *, history: StateHistory, tick: int
+    ) -> ObservationStateValue:
+        """
+        :param history: The history of the statechart this variable's node runs in.
+        :param tick: A tick the history covers.
+        :return: The value this variable held in the state recorded at `tick`.
+        """
+
+    @abstractmethod
     def for_node(self, *, node: StatechartNode) -> Self:
         """
         :param node: The node to apply this variable's test to.
@@ -601,7 +661,7 @@ class DerivedConditionVariable(ConditionVariable, ABC):
         for, which is what the compiled statechart evaluates.
 
         :param expression: The expression to replace them in.
-        :return: `expression` with every such variable replaced.
+        :return:`expression` with every such variable replaced.
         """
         variables = [
             variable
@@ -676,6 +736,15 @@ class LifeCyclePredicateVariable(DerivedConditionVariable):
     def for_node(self, *, node: StatechartNode) -> Self:
         return node._life_cycle_predicate(predicate=self.predicate)
 
+    def truth_value_at_tick(
+        self, *, history: StateHistory, tick: int
+    ) -> ObservationStateValue:
+        return self.predicate.truth_value(
+            life_cycle_value=history.snapshot_at_tick(tick=tick).life_cycle_state_of(
+                node=self.statechart_node
+            )
+        )
+
     def expression(self) -> Scalar:
         """
         :return: The truth table of this predicate over the life cycle state of its node.
@@ -727,6 +796,20 @@ class ObservationPredicateVariable(DerivedConditionVariable):
 
     def for_node(self, *, node: StatechartNode) -> Self:
         return node._observation_predicate(predicate=self.predicate)
+
+    def truth_value_at_tick(
+        self, *, history: StateHistory, tick: int
+    ) -> ObservationStateValue:
+        match self.predicate.reading:
+            case ObservationReading.CURRENT:
+                observation = history.snapshot_at_tick(tick=tick).observation_state_of(
+                    node=self.statechart_node
+                )
+            case ObservationReading.LAST:
+                observation = history.last_known_observation_of(
+                    node=self.statechart_node, tick=tick
+                )
+        return self.predicate.truth_value(observation=observation)
 
     def expression(self) -> Scalar:
         """
@@ -793,15 +876,17 @@ class ConditionVariableReference:
 class NodeArtifacts:
     """
     Represents the artifacts produced by the `build_artifacts` method of a node.
+
     It makes explicit what artifacts are produced by a node.
     """
 
     observation: Scalar | None = field(default=None)
     """
     A symbolic expression that describes the observation state of this node.
-    Instead of setting this attribute directly, you may also implement the `on_tick` method of a node.
-    The advantage of using observation is that you can reuse expressions the node builds
-    anyway.
+
+    Instead of setting it, you may implement :meth:`on_tick`; setting it lets you reuse
+    expressions the node builds anyway.
+
     .. warning:: the result of `on_tick` takes precedence over the observation expression.
     """
 
@@ -816,18 +901,22 @@ class LifeCycleTransitions:
     """
     Where the node goes while it has not started.
     """
+
     running: sm.Scalar
     """
     Where the node goes while it is running.
     """
+
     paused: sm.Scalar
     """
     Where the node goes while it is paused.
     """
+
     terminal: sm.Scalar
     """
-    Where the node goes while it has ended. Shared by every terminal state, because a
-    outcome is only left by a reset.
+    Where the node goes while it has ended.
+
+    Shared by every terminal state, because a outcome is only left by a reset.
     """
 
     def as_cases(self) -> list[tuple[LifeCycleValue, sm.Scalar]]:
@@ -850,20 +939,32 @@ class StatechartNode(SubclassJSONSerializer, metaclass=ABCMeta):
     """
     A node of a statechart.
 
-    Every node class says how it succeeds by inheriting :class:`EndedByOwner` or
-    :class:`SucceedsOnObservingTrue`, and may inherit :class:`FailsOnObservingFalse`.
+    Every node class says how it succeeds by inheriting
+    :class:`EndedByOwner` or :class:`SucceedsOnObservingTrue`, and may
+    inherit :class:`FailsOnObservingFalse`.
     """
 
     name: str = None
     """
     A name for the node within a statechart.
+
     The name is not unique, use :attr:`unique_name`, if you need a unique identifier.
+    """
+
+    ticking_framework: Framework | None = None
+    """
+    The framework that ticks this node, None if every framework that reads it builds it.
+
+    Any other framework reads it as a stand-in, see :class:`ReadingFramework`.
+    A node whose class names none takes the framework of its parent when it joins a
+    statechart, see :attr:`~cramph.statechart.Statechart.ticking_framework`.
     """
 
     _statechart: Statechart = field(init=False, default=None)
     """
     Back reference to the statechart that owns this node.
     """
+
     index: int | None = field(default=None, init=False)
     """
     The index of this node in the statechart.
@@ -871,28 +972,31 @@ class StatechartNode(SubclassJSONSerializer, metaclass=ABCMeta):
 
     _node_id: str = field(init=False, default=None)
     """
-    Process-unique identifier assigned at construction and used to name this node's state
-    variables. Unlike :attr:`index` it exists before the node is added to a statechart,
-    so variable names are unique from construction time. A deserialized node gets a new one:
-    the serialized identifier only tells apart the nodes of one JSON document, which is
-    also how a serialized condition names its nodes.
+    Process-unique identifier assigned at construction, which names this node's state
+    variables.
+
+    Unlike :attr:`index` it exists before the node joins a statechart. A deserialized
+    node gets a new one.
     """
 
     parent_node_index: int | None = field(
         default=None, init=False, metadata=JSONMetadata(serialize=True).as_dict()
     )
     """
-    The index of the parent node in the statechart, if None, it is on the top layer of a statechart.
+    The index of the parent node in the statechart, if None, it is on the top layer of a
+    statechart.
     """
 
     _life_cycle_variable: LifeCycleVariable = field(init=False, default=None)
     """
     A variable referring to the life cycle state of this node.
     """
+
     _observation_variable: ObservationVariable = field(init=False, default=None)
     """
     A variable referring to the observation state of this node.
     """
+
     _last_observation_variable: LastObservationVariable = field(
         init=False, default=None
     )
@@ -904,52 +1008,72 @@ class StatechartNode(SubclassJSONSerializer, metaclass=ABCMeta):
     """
     What :meth:`build` returned, set by :meth:`apply_artifacts`.
     """
+
     _set_up_context: StatechartContext | None = field(
         init=False, repr=False, default=None
     )
     """
-    The context :meth:`set_up` last ran in, which it does once per context, on the
-    first :meth:`build` in it.
+    The context :meth:`set_up` last ran in, which it does once per context, on the first
+    :meth:`build` in it.
     """
+
+    _written_variables_set_from_elsewhere: sm.Vector | None = field(
+        init=False, repr=False, default=None
+    )
+    """
+    :attr:`written_variables`, registered by :meth:`set_up_ticked_elsewhere`, through
+    which :meth:`take_over_written_variable_values` sets them.
+    """
+
     _observation_expression: Scalar = field(init=False, repr=False)
-    """The parameter is set after build() using its NodeArtifacts."""
+    """
+    The parameter is set after build() using its NodeArtifacts.
+    """
 
     _start_condition: TransitionCondition = field(init=False, default=None)
     """
     Decides when this node transitions from life cycle state NOT_STARTED to RUNNING.
     """
+
     _pause_condition: TransitionCondition = field(init=False, default=None)
     """
     Decides when this node transitions from RUNNING to PAUSED or back.
     """
+
     _success_condition: TransitionCondition = field(init=False, default=None)
     """
     Decides when this node ends as SUCCEEDED.
     """
+
     _interrupt_condition: TransitionCondition = field(init=False, default=None)
     """
     Decides when this node ends as INTERRUPTED.
     """
+
     _reset_condition: TransitionCondition = field(init=False, default=None)
     """
     Decides when this transitions to NOT_STARTED.
     """
+
     _fail_condition: TransitionCondition = field(init=False, default=None)
     """
     Decides when this node declares that it cannot continue and transitions to FAILED.
     """
+
     _life_cycle_predicate_variables: dict[
         LifeCyclePredicate, LifeCyclePredicateVariable
     ] = field(init=False, default_factory=dict, repr=False)
     """
     The predicate variables handed out so far, so each one is created only once.
     """
+
     _life_cycle_predicate_expression_cache: dict[LifeCyclePredicate, Scalar] = field(
         init=False, default_factory=dict, repr=False
     )
     """
     The expressions handed out by :meth:`life_cycle_predicate_expression` so far.
     """
+
     _observation_predicate_variables: dict[
         ObservationPredicate, ObservationPredicateVariable
     ] = field(init=False, default_factory=dict, repr=False)
@@ -962,7 +1086,8 @@ class StatechartNode(SubclassJSONSerializer, metaclass=ABCMeta):
         NodePlotSpec.create_monitor_style
     )
     """
-    Describes how this node is plotted during a Statechart.draw call or in a statechart inspector.
+    Describes how this node is plotted during a Statechart.draw call or in a statechart
+    inspector.
     """
 
     def __post_init__(self) -> None:
@@ -991,22 +1116,24 @@ class StatechartNode(SubclassJSONSerializer, metaclass=ABCMeta):
 
     def _create_state_variables(self) -> None:
         """
-        Creates the observation, life cycle and last observation variables for this node,
-        named from :attr:`_node_id` so they are available before the node is added to a
-        statechart.
+        Creates the observation, life cycle and last observation variables for this
+        node, named from :attr:`_node_id` so they are available before the node is added
+        to a statechart.
         """
         name = f"{self.name}#{self._node_id}"
         self._life_cycle_predicate_expression_cache = {}
         self._observation_variable = ObservationVariable(
-            name=str(PrefixedName("observation", name)),
+            name=str(PrefixedName(name="observation", prefix=name)),
             statechart_node=self,
         )
         self._life_cycle_variable = LifeCycleVariable(
-            name=str(PrefixedName("life_cycle", name)),
+            name=str(PrefixedName(name="life_cycle", prefix=name)),
             statechart_node=self,
         )
         self._last_observation_variable = LastObservationVariable(
-            name=str(PrefixedName(LastObservationVariable.attribute_name, name)),
+            name=str(
+                PrefixedName(name=LastObservationVariable.attribute_name, prefix=name)
+            ),
             statechart_node=self,
         )
 
@@ -1029,12 +1156,20 @@ class StatechartNode(SubclassJSONSerializer, metaclass=ABCMeta):
             raise NodeNotBuiltError(node=self)
         return self._artifacts
 
+    @property
+    def is_built(self) -> bool:
+        """
+        :return: Whether this node was built, which a copy of the statechart does only
+            for the nodes its framework ticks, see :meth:`is_ticked_by`.
+        """
+        return self._artifacts is not None
+
     def apply_artifacts(self, *, artifacts: NodeArtifacts) -> None:
         """
         Keeps what :meth:`build` returned, reading the observation from it.
 
-        A node without an observation expression keeps the observation of its last
-        tick, unless :meth:`on_tick` overwrites it.
+        A node without an observation expression keeps the observation of its last tick,
+        unless :meth:`on_tick` overwrites it.
 
         :param artifacts: What :meth:`build` returned.
         """
@@ -1065,7 +1200,6 @@ class StatechartNode(SubclassJSONSerializer, metaclass=ABCMeta):
             self.parent_node_index = parent_node.index
 
     # %% tree navigation
-
     @property
     def children(self) -> list[StatechartNode]:
         """
@@ -1092,6 +1226,13 @@ class StatechartNode(SubclassJSONSerializer, metaclass=ABCMeta):
             ancestors.append(ancestor)
             ancestor = ancestor.parent_node
         return ancestors
+
+    def is_ancestor_or_descendant_of(self, *, other: StatechartNode) -> bool:
+        """
+        :param other: Another node.
+        :return: Whether this node is `other`, holds it or is held by it.
+        """
+        return self is other or self in other.path or other in self.path
 
     def find_upwards(
         self, *, predicate: Callable[[StatechartNode], bool]
@@ -1165,8 +1306,9 @@ class StatechartNode(SubclassJSONSerializer, metaclass=ABCMeta):
     @property
     def _siblings_including_self(self) -> list[StatechartNode]:
         """
-        The nodes this one shares a parent with, itself among them. A node on the top
-        layer shares it with the other top level nodes, which is the same scope a
+        The nodes this one shares a parent with, itself among them.
+
+        A node on the top layer shares it with the other top level nodes, which is the same scope a
         transition condition may read.
 
         .. note:: Membership is decided by identity, because a name is not unique.
@@ -1178,9 +1320,30 @@ class StatechartNode(SubclassJSONSerializer, metaclass=ABCMeta):
         return self.statechart.top_level_nodes
 
     def to_json(self, **kwargs: Any) -> dict[str, Any]:
-        return {
+        """
+        A node that a framework ticks is written as the document of its stand-in, which
+        carries the document of the node, see :class:`ReadingFramework`.
+
+        .. warning:: A stand-in written again carries only itself, so even the framework
+            that ticks its node reads a stand-in from that document.
+        """
+        identification = {NodeJSONKey.NODE_ID: self._node_id}
+        serialized_node = {
             **DataclassJSONSerializer.to_json(instance=self, **kwargs),
-            NodeJSONKey.NODE_ID: self._node_id,
+            JSONField.TYPE: get_full_class_name(self.deserialized_type),
+            **identification,
+        }
+        if self.ticking_framework is None:
+            return serialized_node
+        stand_in = self.stand_in_type(name=self.name)
+        stand_in.ticking_framework = self.ticking_framework
+        stand_in.plot_specifications = deepcopy(self.plot_specifications)
+        stand_in.parent_node_index = self.parent_node_index
+        stand_in.variables_written_by_node = self.written_variables
+        return {
+            **DataclassJSONSerializer.to_json(instance=stand_in, **kwargs),
+            **identification,
+            NodeJSONKey.TICKED_NODE: serialized_node,
         }
 
     @classmethod
@@ -1188,11 +1351,20 @@ class StatechartNode(SubclassJSONSerializer, metaclass=ABCMeta):
         """
         Deserializes the node, or returns the instance already deserialized for the same
         node of the document, so that nodes referring to it share it.
+
+        A stand-in becomes the node it stands in for only if the reading framework ticks
+        that node.
         """
         tracker = DeserializedNodeTracker.from_kwargs(from_json_kwargs=kwargs)
         node_id = data[NodeJSONKey.NODE_ID]
         if tracker.has(key=node_id):
             return tracker.get(key=node_id)
+        serialized_ticked_node = data.get(NodeJSONKey.TICKED_NODE)
+        if serialized_ticked_node is not None and ReadingFramework.is_ticked_by_reader(
+            ticking_framework=from_json(data[NodeJSONKey.TICKING_FRAMEWORK]),
+            from_json_kwargs=kwargs,
+        ):
+            return from_json(serialized_ticked_node, **kwargs)
         node = DataclassJSONSerializer.from_json(data=data, clazz=cls, **kwargs)
         node._take_over_node_id(node_id=node_id)
         tracker.add(key=node_id, tracked_object=node)
@@ -1210,10 +1382,11 @@ class StatechartNode(SubclassJSONSerializer, metaclass=ABCMeta):
 
     def _set_transition(self, *, transition: TransitionCondition) -> None:
         """
-        Sets the transition condition for this node, depending on its kind.
-        Used in json parsing.
+        Sets the transition condition for this node, depending on its kind. Used in json
+        parsing.
 
-        :param transition: The condition to set, whose kind decides which transition it replaces.
+        :param transition: The condition to set, whose kind decides which transition it
+            replaces.
         """
         match transition.kind:
             case TransitionKind.START:
@@ -1230,6 +1403,9 @@ class StatechartNode(SubclassJSONSerializer, metaclass=ABCMeta):
                 self._interrupt_condition = transition
             case _:
                 raise UnknownTransitionKindError(transition_kind=transition.kind)
+        self._structure_change_recorder._record_changed_condition(
+            node=self, transition_kind=transition.kind
+        )
 
     def create_lifecycle_transitions(
         self, *, own_transitions_allowed: sm.Scalar
@@ -1442,6 +1618,7 @@ class StatechartNode(SubclassJSONSerializer, metaclass=ABCMeta):
     def get_condition(self, *, transition_kind: TransitionKind) -> Scalar:
         """
         Get the condition for the given transition kind.
+
         :param transition_kind: The kind of transition whose condition to get.
         :return: The condition for the given transition kind.
         """
@@ -1532,6 +1709,26 @@ class StatechartNode(SubclassJSONSerializer, metaclass=ABCMeta):
         self._statechart = statechart
 
     @property
+    def _structure_change_recorder(self) -> StructureChangeRecorder:
+        """
+        :return: The recorder of the statechart this node belongs to, or a recorder
+            that records nothing if it belongs to none.
+        """
+        if self._statechart is None:
+            return StructureChangeRecorderOutsideStatechart()
+        return self._statechart.structure_change_recorder
+
+    def _record_structure(self, *, recorder: StructureChangeRecorder) -> None:
+        """
+        Records with `recorder` every part of the structure of this node that a copy of
+        its statechart has to repeat: the condition of every transition.
+        """
+        for transition_kind in TransitionKind:
+            recorder._record_changed_condition(
+                node=self, transition_kind=transition_kind
+            )
+
+    @property
     def context(self) -> StatechartContext:
         """
         :return: The context of the statechart this node belongs to.
@@ -1548,6 +1745,41 @@ class StatechartNode(SubclassJSONSerializer, metaclass=ABCMeta):
         return self.context.world
 
     @classproperty
+    def is_ticked_by_every_framework(cls) -> bool:
+        """
+        :return: Whether every framework reading a node of this class ticks it, so that
+            it never takes the :attr:`ticking_framework` of its parent.
+        """
+        return False
+
+    @classproperty
+    def inherits_ticking_framework(cls) -> bool:
+        """
+        :return: Whether a node of this class naming no :attr:`ticking_framework` ticks
+            with its parent. A node of a class that does not names its framework where
+            it is added, since otherwise a framework compiling it cannot tell whether it
+            ticks the node.
+        """
+        return True
+
+    def is_ticked_by(self, *, framework: Framework | None) -> bool:
+        """
+        :param framework: The framework ticking a copy of the statechart, None if that
+            copy ticks every node.
+        :return: Whether that copy ticks this node rather than taking its states over
+            from the copy of :attr:`ticking_framework`.
+        :raises NodeWithoutTickingFrameworkError: If `framework` is given and this node
+            names none.
+        """
+        if framework is None or self.is_ticked_by_every_framework:
+            return True
+        if self.ticking_framework is None:
+            raise NodeWithoutTickingFrameworkError(
+                node_name=self.name, framework=framework
+            )
+        return self.ticking_framework == framework
+
+    @classproperty
     def required_context_extensions(cls) -> tuple[type[ContextExtension], ...]:
         """
         :return: The types of the context extensions a node of this class reads once
@@ -1556,26 +1788,103 @@ class StatechartNode(SubclassJSONSerializer, metaclass=ABCMeta):
         """
         return ()
 
+    @classproperty
+    def deserialized_type(cls) -> type[StatechartNode]:
+        """
+        :return: The class a reader builds from the document of a node of this class.
+        """
+        return cls
+
+    @classproperty
+    def stand_in_type(cls) -> type[StatechartNode]:
+        """
+        :return: The class of the node read in place of a node of this class, which every
+            framework can import, see :class:`ReadingFramework`.
+        """
+        return StructureCopyNode
+
     def create_structure_copy(self) -> StatechartNode:
         """
-        :return: A node of the base class of this node's kind, with the same name, see
-            :meth:`~cramph.statechart.Statechart.create_structure_copy`.
+        :return: A node of the base class of this node's kind, with the same name and
+            ticking framework, see :meth:`~cramph.statechart.Statechart.create_structure_copy`.
         """
-        return StructureCopyNode(name=self.name)
+        structure_copy = self.stand_in_type(name=self.name)
+        structure_copy.ticking_framework = self.ticking_framework
+        return structure_copy
+
+    def create_structure_counterpart(self) -> StatechartNode:
+        """
+        :return: The structure copy of this node, see :meth:`create_structure_copy`,
+            with the id and the plot specifications of this node, so that a document
+            naming this node by its id names the copy too.
+        """
+        counterpart = self.create_structure_copy()
+        counterpart._take_over_node_id(node_id=self._node_id)
+        counterpart.plot_specifications = deepcopy(self.plot_specifications)
+        return counterpart
 
     def set_up(self) -> None:
         """
         Called once per context, when this node is first built in it, before
-        :meth:`build_artifacts`. Register what this node reads from :attr:`context`
-        here, such as float variables, because :meth:`build` may run more than once.
+        :meth:`build_artifacts`.
+
+        Register what this node reads from :attr:`context` here, such as float
+        variables, because :meth:`build` may run more than once.
         """
         return None
+
+    @property
+    def written_variables(self) -> list[FloatVariable]:
+        """
+        The float variables this node sets in :attr:`context` that nodes of other
+        frameworks may read, such as a goal it measures.
+
+        The copy ticking this node publishes their values with its state, see
+        :meth:`set_up_ticked_elsewhere`.
+        """
+        return []
+
+    @property
+    def written_variable_values(self) -> list[float]:
+        """
+        :return: The current value of each of :attr:`written_variables`, in order.
+        """
+        return [float(variable.resolve()) for variable in self.written_variables]
+
+    def set_up_ticked_elsewhere(self) -> None:
+        """
+        Called once, when a statechart whose framework does not tick this node compiles
+        it, in place of :meth:`build`: registers :attr:`written_variables` in
+        :attr:`context`, so that the nodes this framework ticks can read them.
+        """
+        written_variables = self.written_variables
+        if not written_variables:
+            return
+        self._written_variables_set_from_elsewhere = sm.Vector(data=written_variables)
+        self.context.float_variable_data.register_expression(
+            expression=self._written_variables_set_from_elsewhere
+        )
+
+    def take_over_written_variable_values(self, *, values: list[float]) -> None:
+        """
+        Sets :attr:`written_variables` to the values the copy ticking this node
+        published, see :meth:`set_up_ticked_elsewhere`.
+
+        :param values: The value of each of :attr:`written_variables`, in order.
+        """
+        if not values:
+            return
+        self.context.float_variable_data.set_value(
+            expression=self._written_variables_set_from_elsewhere, value=values
+        )
 
     def build(self) -> NodeArtifacts:
         """
         Called when the statechart compiles this node, and again every time the
         kinematic structure of the world changes, so that expressions reading the
-        structure follow it. Anything registered in :attr:`context` belongs in
+        structure follow it.
+
+        Anything registered in :attr:`context` belongs in
         :meth:`set_up`.
         .. warning:: Don't create other nodes within this function.
         .. warning:: An override must return ``super().build()``, otherwise
@@ -1597,13 +1906,26 @@ class StatechartNode(SubclassJSONSerializer, metaclass=ABCMeta):
     def build_artifacts(self) -> NodeArtifacts:
         """
         Describe this node in terms of its observation.
+
         :return: A NodeArtifacts instance that describes this node.
         """
         return NodeArtifacts()
 
+    def compute_world_access(self) -> WorldAccess:
+        """
+        :return: What this built node changes and reads in the world: here, the degrees
+            of freedom its observation reads.
+        """
+        return WorldAccess(
+            read_degrees_of_freedom=WorldAccess.degrees_of_freedom_in_expression(
+                expression=self.artifacts.observation
+            )
+        )
+
     def on_tick(self) -> ObservationStateValue | None:
         """
         Triggered when the node is ticked.
+
         .. warning:: This method is called inside a control loop, make sure it is fast.
         .. warning:: Only happens while the node is in state RUNNING.
         .. warning:: The result of this method takes precedence over the observation expression created in build().
@@ -1614,6 +1936,7 @@ class StatechartNode(SubclassJSONSerializer, metaclass=ABCMeta):
     def on_start(self) -> None:
         """
         Triggered when the node transitions from NOT_STARTED to RUNNING.
+
         .. warning:: This method is called inside a control loop, make sure it is fast.
         """
         return None
@@ -1621,6 +1944,7 @@ class StatechartNode(SubclassJSONSerializer, metaclass=ABCMeta):
     def on_pause(self) -> None:
         """
         Triggered when the node transitions from RUNNING to PAUSED.
+
         .. warning:: This method is called inside a control loop, make sure it is fast.
         """
         return None
@@ -1628,6 +1952,7 @@ class StatechartNode(SubclassJSONSerializer, metaclass=ABCMeta):
     def on_unpause(self) -> None:
         """
         Triggered when the node transitions from PAUSED to RUNNING.
+
         .. warning:: This method is called inside a control loop, make sure it is fast.
         """
         return None
@@ -1635,7 +1960,9 @@ class StatechartNode(SubclassJSONSerializer, metaclass=ABCMeta):
     def on_end(self) -> None:
         """
         Triggered when the node transitions from RUNNING or PAUSED into any terminal
-        state. Read :attr:`life_cycle_state` for the outcome.
+        state.
+
+        Read :attr:`life_cycle_state` for the outcome.
         .. warning:: This method is called inside a control loop, make sure it is fast.
         """
         return None
@@ -1643,6 +1970,7 @@ class StatechartNode(SubclassJSONSerializer, metaclass=ABCMeta):
     def on_reset(self) -> None:
         """
         Triggered when the node transitions from any state to NOT_STARTED.
+
         .. warning:: This method is called inside a control loop, make sure it is fast.
         """
         return None
@@ -1650,6 +1978,7 @@ class StatechartNode(SubclassJSONSerializer, metaclass=ABCMeta):
     def cleanup(self) -> None:
         """
         Triggered after an EndStatechart or CancelStatechart was triggered.
+
         Place code here to clean up after execution.
         """
         return None
@@ -1680,9 +2009,9 @@ class StatechartNode(SubclassJSONSerializer, metaclass=ABCMeta):
     @property
     def last_observation(self) -> LastObservationVariable:
         """
-        Unlike :attr:`observation_variable`, which turns unknown on the tick after
-        this node ended, this keeps the reading the transition that ended it saw, until
-        the tick after a reset clears it.
+        Unlike :attr:`observation_variable`, which turns unknown on the tick after this
+        node ended, this keeps the reading the transition that ended it saw, until the
+        tick after a reset clears it.
 
         :return: A variable holding the observation this node took most recently.
         """
@@ -1902,7 +2231,8 @@ class StatechartNode(SubclassJSONSerializer, metaclass=ABCMeta):
                 LifeCyclePredicateVariable(
                     name=str(
                         PrefixedName(
-                            predicate.attribute_name, f"{self.name}#{self._node_id}"
+                            name=predicate.attribute_name,
+                            prefix=f"{self.name}#{self._node_id}",
                         )
                     ),
                     statechart_node=self,
@@ -1917,7 +2247,8 @@ class StatechartNode(SubclassJSONSerializer, metaclass=ABCMeta):
         Creates the variables not handed out yet, so that a condition read from a string
         can refer to any of them.
 
-        :return: Every life cycle predicate and every observation predicate of this node.
+        :return: Every life cycle predicate and every observation predicate of this
+            node.
         """
         return [
             *(
@@ -1977,7 +2308,8 @@ class StatechartNode(SubclassJSONSerializer, metaclass=ABCMeta):
                 ObservationPredicateVariable(
                     name=str(
                         PrefixedName(
-                            predicate.attribute_name, f"{self.name}#{self._node_id}"
+                            name=predicate.attribute_name,
+                            prefix=f"{self.name}#{self._node_id}",
                         )
                     ),
                     statechart_node=self,
@@ -2070,20 +2402,10 @@ class StatechartNode(SubclassJSONSerializer, metaclass=ABCMeta):
     @property
     def is_failed_or_interrupted(self) -> sm.Scalar:
         """
-        Whether this node ended any way but by succeeding. A node that was interrupted is
-        of no more use than one that failed.
+        Whether this node failed or was interrupted, so it ended without succeeding.
 
         .. note:: This is not a :class:`~cramph.data_types.LifeCyclePredicate`
             but the disjunction of :attr:`is_failed` and :attr:`is_interrupted`.
-
-        ================  =====
-        life cycle state  this
-        ================  =====
-        before it ends    false
-        succeeded         false
-        failed            true
-        interrupted       true
-        ================  =====
 
         :return: True once this node ended without succeeding, false before that.
         """
@@ -2185,7 +2507,51 @@ class StatechartNode(SubclassJSONSerializer, metaclass=ABCMeta):
             if name not in held_nodes and name not in held_node_lists
         }
         return type(self)(
-            **rebuild.rebound(value=other_arguments), **held_nodes, **held_node_lists
+            **rebuild.rebound(
+                value=self.replace_statechart_variables(value=other_arguments)
+            ),
+            **held_nodes,
+            **held_node_lists,
+        )
+
+    def replace_statechart_variables(self, *, value: Any) -> Any:
+        """
+        .. warning:: Every float variable of the statechart is replaced, including those
+            that change on every tick, such as the tick count or a forward kinematics
+            binding: a constructor argument over such a variable is frozen at its value
+            now instead of following it.
+
+        :param value: A constructor argument of this node, or a mapping or list of them.
+        :return: `value` with every float variable of this node's statechart replaced by
+            the value the statechart holds for it now; `value` itself if this node
+            belongs to no statechart.
+        """
+        if isinstance(value, dict):
+            return {
+                key: self.replace_statechart_variables(value=element)
+                for key, element in value.items()
+            }
+        if isinstance(value, list):
+            return [
+                self.replace_statechart_variables(value=element) for element in value
+            ]
+        if not (
+            isinstance(value, sm.SymbolicMathType) and self.belongs_to_statechart()
+        ):
+            return value
+        statechart_values = self.context.float_variable_data.mapping
+        statechart_variables = [
+            variable
+            for variable in value.free_variables()
+            if variable in statechart_values
+        ]
+        if not statechart_variables:
+            return value
+        return value.substitute(
+            old_variables=statechart_variables,
+            new_variables=[
+                statechart_values[variable] for variable in statechart_variables
+            ],
         )
 
     def __repr__(self) -> str:
@@ -2193,8 +2559,6 @@ class StatechartNode(SubclassJSONSerializer, metaclass=ABCMeta):
 
 
 GenericStatechartNode = TypeVar("GenericStatechartNode", bound=StatechartNode)
-
-
 # %% building nodes anew
 
 
@@ -2271,7 +2635,28 @@ class FailsOnObservingFalse(StatechartNode):
 
 
 @dataclass(eq=False, repr=False, kw_only=True)
-class StructureCopyNode(EndedByOwner, StatechartNode):
+class StandIn(StatechartNode):
+    """
+    A node read in place of a node whose class the reader does not import, see
+    :class:`ReadingFramework`.
+    """
+
+    variables_written_by_node: list[FloatVariable] = field(default_factory=list)
+    """
+    The :attr:`~StatechartNode.written_variables` of the node this one stands in for.
+    """
+
+    @property
+    def written_variables(self) -> list[FloatVariable]:
+        """
+        :attr:`variables_written_by_node`, see
+        :attr:`~StatechartNode.written_variables`.
+        """
+        return self.variables_written_by_node
+
+
+@dataclass(eq=False, repr=False, kw_only=True)
+class StructureCopyNode(StandIn, EndedByOwner, StatechartNode):
     """
     Stands in for a node in a structure copy, see
     :meth:`~cramph.statechart.Statechart.create_structure_copy`.
@@ -2295,8 +2680,7 @@ class DeserializedNodeTracker(DeserializedObjectTracker[str, StatechartNode]):
 
     _statechart: Statechart | None = field(init=False, default=None)
     """
-    The statechart to look up the nodes in that were not deserialized from the
-    document.
+    The statechart to look up the nodes in that were not deserialized from the document.
     """
 
     @classmethod
@@ -2327,10 +2711,39 @@ class DeserializedNodeTracker(DeserializedObjectTracker[str, StatechartNode]):
         """
         if self._statechart is None:
             return None
-        for node in self._statechart.nodes:
-            if node._node_id == node_id:
-                return node
-        return None
+        return self._statechart.find_node_by_id(node_id=node_id)
+
+
+@dataclass(kw_only=True)
+class ReadingFramework(SerializationKeywordArgument):
+    """
+    The framework a document of nodes is read by.
+
+    It builds the nodes it ticks, and reads a stand-in for every node another framework
+    ticks, without importing the class of that node. A document read without one builds
+    every node.
+    """
+
+    reader: Framework | None
+    """
+    The framework that reads the document; ``None`` for a reader that ticks no node,
+    such as an inspector, which reads a stand-in for every node a framework ticks.
+    """
+
+    @classmethod
+    def is_ticked_by_reader(
+        cls, *, ticking_framework: Framework | None, from_json_kwargs: dict[str, Any]
+    ) -> bool:
+        """
+        :param ticking_framework: The framework that ticks a node.
+        :param from_json_kwargs: The keyword arguments of a ``from_json`` call.
+        :return: Whether the framework reading the document ticks that node, which a
+            document read without a :class:`ReadingFramework` does for every node.
+        """
+        reading_framework = from_json_kwargs.get(cls._keyword())
+        return (
+            reading_framework is None or reading_framework.reader == ticking_framework
+        )
 
 
 def expanded_child_field(default: Any = MISSING) -> Any:
@@ -2366,6 +2779,12 @@ class CompositeNode(StatechartNode):
     The children of this node.
     """
 
+    expansion_copied: bool = field(default=False, init=False, repr=False)
+    """
+    Whether this node was built anew holding the children another node created when it
+    expanded, so that it does not expand itself, see :meth:`StatechartNode.rebuilt_by`.
+    """
+
     plot_specifications: NodePlotSpec = plot_specification_field(
         NodePlotSpec.create_composite_node_style
     )
@@ -2376,6 +2795,125 @@ class CompositeNode(StatechartNode):
         :return: The children of this node, which is what :attr:`nodes` holds.
         """
         return list(self.nodes)
+
+    def set_children(self, *, children: list[StatechartNode]) -> None:
+        """
+        Holds `children` as the children of this node from now on, in that order, and
+        records the change in the statechart this node belongs to.
+
+        .. warning:: Changing :attr:`nodes` in place goes unrecorded once the
+            :meth:`~cramph.statechart.Statechart.modify` block this node joined in has
+            ended, so a copy of the statechart repeating its changes misses it.
+
+        :param children: The nodes to hold as children.
+        :raises ChildrenOwnedByAnotherFrameworkError: If another framework than the one
+            running the statechart ticks this node, see
+            :meth:`check_may_change_children`.
+        """
+        self.check_may_change_children()
+        self._hold_children(children=children)
+
+    @property
+    def may_change_children(self) -> bool:
+        """
+        Whether the framework running the statechart may change the children of this
+        node: its :attr:`ticking_framework` may, every framework may before the
+        statechart :attr:`~cramph.statechart.Statechart.is_shared`, and for a node that
+        joined in the open :meth:`~cramph.statechart.Statechart.modify` block.
+        """
+        if (
+            self.ticking_framework is None
+            or not self.belongs_to_statechart()
+            or not self.statechart.is_shared
+        ):
+            return True
+        framework = self.statechart.context.framework
+        if framework is None or self.ticking_framework == framework:
+            return True
+        return self.statechart.structure_change_recorder.has_joined_since_latest_block(
+            node=self
+        )
+
+    def check_may_change_children(self) -> None:
+        """
+        :raises ChildrenOwnedByAnotherFrameworkError: If the framework running the
+            statechart of this node may not change its children, see
+            :attr:`may_change_children`.
+        """
+        if self.may_change_children:
+            return
+        raise ChildrenOwnedByAnotherFrameworkError(
+            node_name=self.name,
+            ticking_framework=self.ticking_framework,
+            framework=self.statechart.context.framework,
+        )
+
+    def _hold_children(self, *, children: list[StatechartNode]) -> None:
+        """
+        Does what :meth:`set_children` does, without checking which framework ticks this
+        node.
+
+        :param children: The nodes to hold as children.
+        """
+        self.nodes = list(children)
+        self._structure_change_recorder._record_changed_children(node=self)
+
+    def _hold_children_of_owner(self, *, children: list[StatechartNode]) -> None:
+        """
+        Holds `children` as the framework that ticks this node set them, wherever this
+        node runs, and becomes their parent.
+
+        :param children: Nodes of the statechart of this node, in the order the owner
+            set them.
+        """
+        self._hold_children(children=children)
+        for child in children:
+            child.parent_node = self
+
+    def _record_structure(self, *, recorder: StructureChangeRecorder) -> None:
+        """
+        Also records the children, see :meth:`StatechartNode._record_structure`.
+        """
+        super()._record_structure(recorder=recorder)
+        recorder._record_changed_children(node=self)
+
+    def insert_child(self, *, position: int, node: StatechartNode) -> None:
+        """
+        Lists `node` among the children at `position`, without adding it to the
+        statechart, and records the change like :meth:`set_children`. See
+        :meth:`_add_listed_child_to_statechart` for adding it.
+
+        :param position: The index among the children `node` takes.
+        :param node: The node to list as a child.
+        """
+        self.set_children(
+            children=[*self.nodes[:position], node, *self.nodes[position:]]
+        )
+
+    def remove_child(self, *, child: StatechartNode) -> None:
+        """
+        Stops listing `child` itself among the children, whatever other child it
+        compares equal to, without removing it from the statechart, and records the
+        change like :meth:`set_children`.
+
+        :param child: One of :attr:`nodes`.
+        :raises ChildrenOwnedByAnotherFrameworkError: If another framework than the one
+            running the statechart ticks this node, see
+            :meth:`check_may_change_children`.
+        """
+        self.check_may_change_children()
+        self._stop_listing_child(child=child)
+
+    def _stop_listing_child(self, *, child: StatechartNode) -> None:
+        """
+        Does what :meth:`remove_child` does, without checking which framework ticks this
+        node.
+
+        :param child: One of :attr:`nodes`.
+        """
+        self._hold_children(
+            children=[listed for listed in self.nodes if listed is not child]
+        )
 
     @classproperty
     def context_extensions_required_to_expand(
@@ -2388,21 +2926,39 @@ class CompositeNode(StatechartNode):
         """
         return ()
 
-    def create_structure_copy(self) -> CompositeNode:
-        return StructureCopyCompositeNode(name=self.name)
+    @classproperty
+    def stand_in_type(cls) -> type[StructureCopyCompositeNode]:
+        """
+        :return: A composite node class, see :meth:`StatechartNode.stand_in_type`.
+        """
+        return StructureCopyCompositeNode
 
     def adopt_handed_children(self) -> None:
         """
-        Puts the children this node was handed below it in its statechart. Puts none
-        unless overridden.
+        Puts the children this node was handed below it in its statechart.
+
+        Puts none unless overridden.
 
         Called once, when this node joins a statechart, right before :meth:`expand`.
         """
         return None
 
+    def check_handed_children(
+        self, *, taken_over: StatechartNode | None = None
+    ) -> None:
+        """
+        Rejects the children this node was handed that it cannot adopt, see
+        :meth:`adopt_handed_children`. Rejects none unless overridden.
+
+        :param taken_over: A handed child this node takes over before it adopts its
+            children, see :meth:`take_over`, which it can adopt then.
+        """
+        return None
+
     def expand(self) -> None:
         """
-        Instantiate child nodes, add them to this node, and wire their life cycle transition conditions.
+        Instantiate child nodes, add them to this node, and wire their life cycle
+        transition conditions.
 
         Called once, when this node joins a statechart, after
         :meth:`adopt_handed_children`.
@@ -2429,13 +2985,13 @@ class CompositeNode(StatechartNode):
         self._add_node_sanity_check(node=node)
         self._check_accepts_children()
         if node not in self.nodes:
-            self.nodes.append(node)
-        self._place_child_in_statechart(node=node)
+            self.insert_child(position=len(self.nodes), node=node)
+        self._add_listed_child_to_statechart(node=node)
 
-    def _place_child_in_statechart(self, *, node: StatechartNode) -> None:
+    def _add_listed_child_to_statechart(self, *, node: StatechartNode) -> None:
         """
-        Makes `node` a child of this node in the statechart this node belongs to,
-        without touching :attr:`nodes`.
+        Adds `node`, which :attr:`nodes` lists already, to the statechart this node
+        belongs to, as a child of this node, without touching :attr:`nodes`.
 
         .. note:: It does not check :meth:`_check_accepts_children`; check that before
             changing :attr:`nodes`, so a rejected node leaves this node as it was.
@@ -2501,10 +3057,11 @@ class CompositeNode(StatechartNode):
         :param child: One of :attr:`nodes`.
         :param substitute: The node to list in its place.
         """
-        position = next(
-            index for index, listed in enumerate(self.nodes) if listed is child
+        self.set_children(
+            children=[
+                substitute if listed is child else listed for listed in self.nodes
+            ]
         )
-        self.nodes[position] = substitute
 
     def take_over(self, *, node: StatechartNode) -> None:
         """
@@ -2573,8 +3130,8 @@ class CompositeNode(StatechartNode):
 
     def _add_children_to_statechart(self, *, nodes: list[StatechartNode]) -> None:
         """
-        Adds multiple nodes to this node and to the statechart this node belongs
-        to, see :meth:`_add_child_to_statechart`.
+        Adds multiple nodes to this node and to the statechart this node belongs to, see
+        :meth:`_add_child_to_statechart`.
 
         :param nodes: The nodes to add as children of this node.
         """
@@ -2583,7 +3140,7 @@ class CompositeNode(StatechartNode):
 
 
 @dataclass(eq=False, repr=False, kw_only=True)
-class StructureCopyCompositeNode(EndedByOwner, CompositeNode):
+class StructureCopyCompositeNode(StandIn, EndedByOwner, CompositeNode):
     """
     Stands in for a composite node in a structure copy, see
     :meth:`~cramph.statechart.Statechart.create_structure_copy`.
@@ -2646,7 +3203,8 @@ class ThreadPayloadMonitor(EndedByOwner, StatechartNode, ABC):
         """
         Requests a fresh observation from the worker thread without waiting for it.
 
-        :return: The last successfully computed observation, unknown until the first one finished.
+        :return: The last successfully computed observation, unknown until the first one
+            finished.
         """
         self._request_event.set()
         return self._last_result
@@ -2688,7 +3246,29 @@ class TerminalNode(EndedByOwner, StatechartNode, ABC):
     A node that ends the whole statechart once its observation state turns true.
 
     No transition can happen afterwards, so conditions may not reference such a node.
+    Every framework builds and ticks terminal nodes, so they name no
+    :attr:`ticking_framework`, unless their class says otherwise, see
+    :attr:`is_ticked_by_every_framework`.
     """
+
+    def __post_init__(self) -> None:
+        """
+        :raises TerminalNodeTickedByAFrameworkError: If this node names a
+            :attr:`ticking_framework` although every framework ticks it.
+        """
+        super().__post_init__()
+        if self.is_ticked_by_every_framework and self.ticking_framework is not None:
+            raise TerminalNodeTickedByAFrameworkError(
+                node_name=self.name, ticking_framework=self.ticking_framework
+            )
+
+    @classproperty
+    def is_ticked_by_every_framework(cls) -> bool:
+        """
+        Every framework ends its statechart through a terminal node, see
+        :attr:`StatechartNode.is_ticked_by_every_framework`.
+        """
+        return True
 
     @staticmethod
     def _observing_true_or_succeeded(*, node: StatechartNode) -> Scalar:
@@ -2722,8 +3302,8 @@ class EndStatechart(TerminalNode):
     @classmethod
     def when_true(cls, *, node: StatechartNode) -> Self:
         """
-        Factory method for creating an EndStatechart node that activates once the given node
-        observes True or succeeded.
+        Factory method for creating an EndStatechart node that activates once the given
+        node observes True or succeeded.
 
         :param node: The node whose goal ends the statechart.
         :return: The new EndStatechart node.
@@ -2735,8 +3315,8 @@ class EndStatechart(TerminalNode):
     @classmethod
     def when_failed(cls, *, node: StatechartNode) -> Self:
         """
-        Factory method for creating an EndStatechart node that activates once the given node
-        ended by failing.
+        Factory method for creating an EndStatechart node that activates once the given
+        node ended by failing.
 
         :param node: The node whose failure ends the statechart.
         :return: The new EndStatechart node.
@@ -2748,11 +3328,10 @@ class EndStatechart(TerminalNode):
     @classmethod
     def when_false(cls, *, node: StatechartNode) -> Self:
         """
-        Factory method for creating an EndStatechart node that activates while the given node
-        has a false observation state.
+        Factory method for creating an EndStatechart node that activates while the given
+        node has a false observation state.
 
-        Unlike :meth:`when_true` this asks only what the node observes now, so it stops
-        mattering once that node ends rather than latching onto the outcome it earned.
+        Unlike :meth:`when_true` this asks only what the node observes now.
 
         .. note:: Use :meth:`when_failed` to wait for a node to end short of its goal.
 
@@ -2766,8 +3345,8 @@ class EndStatechart(TerminalNode):
     @classmethod
     def when_all_true(cls, *, nodes: list[StatechartNode]) -> Self:
         """
-        Factory method for creating an EndStatechart node that activates once *all* of the
-        given nodes observe True or succeeded.
+        Factory method for creating an EndStatechart node that activates once *all* of
+        the given nodes observe True or succeeded.
 
         :param nodes: The nodes whose goals end the statechart.
         :return: The new EndStatechart node.
@@ -2781,8 +3360,8 @@ class EndStatechart(TerminalNode):
     @classmethod
     def when_any_true(cls, *, nodes: list[StatechartNode]) -> Self:
         """
-        Factory method for creating an EndStatechart node that activates once *any* of the
-        given nodes observes True or succeeded.
+        Factory method for creating an EndStatechart node that activates once *any* of
+        the given nodes observes True or succeeded.
 
         :param nodes: The nodes whose goals end the statechart.
         :return: The new EndStatechart node.
@@ -2800,9 +3379,8 @@ class CancelStatechart(TerminalNode):
     Ends the statechart by raising :attr:`exception` at the end of the tick it starts
     in, even if it is interrupted again within that tick.
 
-    Its factory methods mirror :class:`EndStatechart`'s: they read whether a node reached its
-    goal, which keeps answering once that node has ended, rather than the observation
-    behind it, which is gone by then.
+    Its factory methods mirror :class:`EndStatechart`'s, reading whether a node reached
+    its goal, which keeps answering once the node has ended.
     """
 
     exception: DataclassException
@@ -2812,8 +3390,8 @@ class CancelStatechart(TerminalNode):
 
     _pending_exception: Exception | None = field(default=None, init=False, repr=False)
     """
-    The exception this node started with in the current tick, raised once that tick
-    is complete.
+    The exception this node started with in the current tick, raised once that tick is
+    complete.
     """
 
     plot_specifications: NodePlotSpec = plot_specification_field(
@@ -2869,11 +3447,12 @@ class CancelStatechart(TerminalNode):
         cls, *, node: StatechartNode, exception: Exception | None = None
     ) -> Self:
         """
-        Factory method for creating a CancelStatechart node that activates once the given
-        node observes True or succeeded.
+        Factory method for creating a CancelStatechart node that activates once the
+        given node observes True or succeeded.
 
         :param node: The node whose goal activates the created node.
-        :param exception: The exception raised on activation, defaults to one naming the given node.
+        :param exception: The exception raised on activation, defaults to one naming the
+            given node.
         :return: The new CancelStatechart node.
         """
         if exception is None:
@@ -2887,11 +3466,12 @@ class CancelStatechart(TerminalNode):
         cls, *, node: StatechartNode, exception: Exception | None = None
     ) -> Self:
         """
-        Factory method for creating a CancelStatechart node that activates once the given
-        node ended by failing.
+        Factory method for creating a CancelStatechart node that activates once the
+        given node ended by failing.
 
         :param node: The node whose failure activates the created node.
-        :param exception: The exception raised on activation, defaults to one naming the given node.
+        :param exception: The exception raised on activation, defaults to one naming the
+            given node.
         :return: The new CancelStatechart node.
         """
         if exception is None:
@@ -2905,8 +3485,8 @@ class CancelStatechart(TerminalNode):
         cls, *, nodes: list[StatechartNode], exception: Exception
     ) -> Self:
         """
-        Factory method for creating a CancelStatechart node that activates once *all* of the
-        given nodes observe True or succeeded.
+        Factory method for creating a CancelStatechart node that activates once *all* of
+        the given nodes observe True or succeeded.
 
         :param nodes: The nodes whose goals activate the created node.
         :param exception: The exception raised on activation.
@@ -2923,8 +3503,8 @@ class CancelStatechart(TerminalNode):
         cls, *, nodes: list[StatechartNode], exception: Exception
     ) -> Self:
         """
-        Factory method for creating a CancelStatechart node that activates once *any* of the
-        given nodes observes True or succeeded.
+        Factory method for creating a CancelStatechart node that activates once *any* of
+        the given nodes observes True or succeeded.
 
         :param nodes: The nodes whose goals activate the created node.
         :param exception: The exception raised on activation.

@@ -1,41 +1,46 @@
 """
-Fixtures the RoboKudo tests share: ROS, an isolated blackboard and world, and the world
-perception records into.
+Provide isolated RoboKudo state, recorded frames, and storage preservation checks.
 """
 
 from __future__ import annotations
 
-# %% Imports
+from ._perception_world import world_with_a_head_camera as world_with_a_head_camera
 
+from ._perception_world import SharedWorld as SharedWorld
+
+# %% Imports
 import os
 from collections.abc import Iterator
 from dataclasses import dataclass
 from pathlib import Path
+from threading import Thread
 
 import py_trees
 import pytest
 import rclpy
+import robokudo.defs
+from py_trees.blackboard import Blackboard
 from pymongo import MongoClient
 from pymongo.errors import ServerSelectionTimeoutError
-from py_trees.blackboard import Blackboard
+from rclpy.executors import SingleThreadedExecutor
 from rclpy.node import Node
-from semantic_digital_twin.adapters.ros.node_registry import ROSNodeRegistry
-from semantic_digital_twin.world import World
-
-import robokudo.defs
-import robokudo.world
 from robokudo.annotators.outputs import AnnotatorOutputPerPipelineMap
 from robokudo.descriptors.camera_configs.config_mongodb_playback import (
     MongoCameraConfig,
 )
 from robokudo.identifier import BBIdentifier
+from semantic_digital_twin.adapters.ros.node_registry import ROSNodeRegistry
+from semantic_digital_twin.datastructures.prefixed_name import PrefixedName
+from semantic_digital_twin.world import World
+from semantic_digital_twin.world_description.world_entity import Body
 
+from ._perception_world import FrameName, SharedWorld, world_with_a_head_camera
 from .dataset.cup_on_counter import CupOnCounterRecording
 
 # %% Mongo storage preservation
 
 
-@dataclass(frozen=True)
+@dataclass(frozen=True, kw_only=True)
 class MongoStorageSnapshot:
     """
     Availability and contents of RoboKudo's default storage database.
@@ -57,7 +62,7 @@ class MongoStorageSnapshot:
     """
 
 
-@dataclass(frozen=True)
+@dataclass(frozen=True, kw_only=True)
 class MongoStoragePreservationCheck:
     """
     Capture the default RoboKudo storage database without modifying it.
@@ -77,7 +82,7 @@ class MongoStoragePreservationCheck:
             port=int(os.getenv("RK_MONGO_PORT", 27017)),
             serverSelectionTimeoutMS=self.connection_timeout_milliseconds,
         )
-        database_name = MongoCameraConfig().db_name
+        database_name = MongoCameraConfig().database_name
         try:
             if database_name not in mongo_client.list_database_names():
                 return MongoStorageSnapshot(
@@ -144,10 +149,54 @@ def ros_default():
 def node(ros_default):
     node_registry = ROSNodeRegistry()
     n = Node(robokudo.defs.TEST_ROS_NODE_NAME)
-    node_registry.register(n)
+    node_registry.register(node=n)
     yield n
-    node_registry.clear(n)
+    node_registry.clear(expected_node=n)
     n.destroy_node()
+
+
+@pytest.fixture
+def other_process_node(ros_default: None) -> Iterator[Node]:
+    """
+    The node of another process, such as the one executing robot motions, which an
+    executor spins in the background so that its services, actions and subscriptions are
+    served while a test blocks on them.
+    """
+    node = Node("other_process")
+    executor = SingleThreadedExecutor()
+    executor.add_node(node)
+    thread = Thread(target=executor.spin, daemon=True)
+    thread.start()
+    yield node
+    executor.shutdown()
+    thread.join()
+    node.destroy_node()
+
+
+@pytest.fixture
+def shared_world(other_process_node: Node) -> Iterator[SharedWorld]:
+    """
+    A world another process serves and synchronizes, holding only the world frame.
+    """
+    world = World()
+    with world.modify_world():
+        world.add_body(body=Body(name=PrefixedName(name=FrameName.WORLD)))
+    served_world = SharedWorld.served_through(node=other_process_node, world=world)
+    yield served_world
+    served_world.close()
+
+
+@pytest.fixture
+def shared_world_with_a_robot(other_process_node: Node) -> Iterator[SharedWorld]:
+    """
+    A world another process serves and synchronizes, holding a robot whose camera hangs
+    below its head, which that process moves.
+    """
+    served_world = SharedWorld.served_through(
+        node=other_process_node, world=world_with_a_head_camera()
+    )
+    yield served_world
+    served_world.close()
 
 
 def clear_blackboard() -> None:
@@ -171,29 +220,15 @@ def isolate_blackboard() -> Iterator[None]:
     clear_blackboard()
 
 
-# %% semantic world isolation
-
-
-@pytest.fixture(autouse=True)
-def isolate_semantic_world() -> Iterator[None]:
-    """
-    Give each RoboKudo test an empty semantic world, tracker, and belief state.
-    """
-    robokudo.world.get_object_belief_states().clear()
-    robokudo.world.init_world_with_entity_tracker()
-    yield
-    robokudo.world.get_object_belief_states().clear()
-    robokudo.world.init_world_with_entity_tracker()
+# %% the world perception records into
 
 
 @pytest.fixture
 def perception_world() -> World:
     """
-    :return: RoboKudo's world, holding nothing but the frame the camera is posed in.
+    :return: A world holding nothing but the frame the camera is posed in.
     """
-    world = World.create_with_root_body("world")
-    robokudo.world.set_world(world)
-    return world
+    return World.create_with_root_body(root_body_name=FrameName.WORLD)
 
 
 # %% annotator visualization output
@@ -209,6 +244,17 @@ def annotator_output_buffer() -> AnnotatorOutputPerPipelineMap:
     return buffer
 
 
+# %% annotator naming
+
+
+@pytest.fixture
+def renamed_annotator_name() -> str:
+    """
+    A custom annotator name that differs from every annotator class name.
+    """
+    return "RenamedAnnotator"
+
+
 # %% recorded RGB-D frames
 
 
@@ -217,4 +263,4 @@ def cup_on_counter_directory(tmp_path: Path) -> Path:
     """
     Provide a directory holding the :class:`CupOnCounterRecording` frames.
     """
-    return CupOnCounterRecording().write_to(tmp_path)
+    return CupOnCounterRecording().write_to(directory=tmp_path)

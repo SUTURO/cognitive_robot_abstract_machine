@@ -7,7 +7,9 @@ from __future__ import annotations
 
 from dataclasses import dataclass
 
-from krrood_spatial_math.spatial_types import HomogeneousTransformationMatrix
+from krrood_spatial_math.spatial_types import (
+    HomogeneousTransformationMatrix3Dimensional,
+)
 from semantic_digital_twin.semantic_annotations.semantic_annotations import Table
 from semantic_digital_twin.specifications.kinematic_structure_entities import (
     BodySpecification,
@@ -61,10 +63,10 @@ class SquareTableInWorld:
             root_specification=BodySpecification(
                 name=None,
                 shapes=ShapeCollection(
-                    [
+                    shapes=[
                         Box(
                             scale=Scale(
-                                self.edge_length, self.edge_length, self.thickness
+                                x=self.edge_length, y=self.edge_length, z=self.thickness
                             )
                         )
                     ]
@@ -73,8 +75,8 @@ class SquareTableInWorld:
         )
         with world.modify_world():
             return specification.spawn(
-                world,
-                parent_T_self=HomogeneousTransformationMatrix.from_xyz_rpy(
+                world=world,
+                parent_T_self=HomogeneousTransformationMatrix3Dimensional.from_xyz_rpy(
                     x=self.center_x, y=self.center_y, z=-self.thickness / 2
                 ),
             )

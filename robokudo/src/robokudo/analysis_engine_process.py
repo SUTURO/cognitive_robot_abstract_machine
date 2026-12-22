@@ -5,6 +5,7 @@ An analysis engine running in a process of its own, beside the program that quer
 from __future__ import annotations
 
 # %% Imports
+
 import signal
 import subprocess
 import sys
@@ -43,8 +44,8 @@ class AnalysisEngineModule(StrEnum):
 
     DOING_LAUNDRY = "doing_laundry"
     """
-    Finds laundry baskets, where to take hold of the laundry in them and the keypoints of
-    T-shirts, in the world it shares with the robot's other processes.
+    Finds laundry baskets, where to take hold of the laundry in them and the keypoints
+    and edges of T-shirts.
     """
 
 
@@ -138,12 +139,12 @@ class AnalysisEngineProcess:
     @classproperty
     def running_announcement(cls) -> str:
         """
-        The start of the line :mod:`robokudo.scripts.main` logs right before it ticks the
+        The start of the line :class:`robokudo.process.RoboKudo` logs right before it ticks the
         analysis engine for the first time.
 
         :return: The text identifying the startup announcement.
         """
-        return "Running AE named"
+        return "Running the analysis engine named"
 
     def start(self) -> None:
         """

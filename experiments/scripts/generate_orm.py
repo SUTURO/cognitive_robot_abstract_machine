@@ -1,5 +1,5 @@
 """
-Generate the ORM interface of the classes the experiments package describes.
+Generate the ORM interface of the experiments package.
 """
 
 from __future__ import annotations
@@ -17,6 +17,7 @@ from krrood.class_diagrams.utils import classes_of_package
 from krrood.ormatic.ormatic import ORMatic
 from krrood.ormatic.utils import classes_of_module
 import experiments.control_loop_experiments.control_loop_profiler
+import experiments.spatial_math_experiments.benchmark
 
 # benchmarking measures a running system instead of describing it
 ignored_classes = set(classes_of_module(experiments.control_loop_experiments.scenarios))
@@ -25,6 +26,9 @@ ignored_classes |= set(
 )
 ignored_classes |= set(
     classes_of_module(experiments.control_loop_experiments.control_loop_profiler)
+)
+ignored_classes |= set(
+    classes_of_module(experiments.spatial_math_experiments.benchmark)
 )
 
 # the garment keypoint dataset is written to image and label files, not to a database

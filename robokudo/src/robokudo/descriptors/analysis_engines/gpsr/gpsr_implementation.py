@@ -182,7 +182,7 @@ class AnalysisEngine(AnalysisEngineInterface):
         Create the collection reader for the camera configuration ``hsr_ros2``.
         """
         self.collection_reader = CollectionReaderAnnotator(
-            descriptor=CollectionReaderDescriptorFactory.create_descriptor("hsr_ros2")
+            descriptor=CollectionReaderDescriptorFactory.create_descriptor(camera="hsr_ros2")
         )
 
     @catch_and_raise_to_blackboard
@@ -311,9 +311,9 @@ class AnalysisEngine(AnalysisEngineInterface):
             GpsrRoute.DOOR_OPEN_VOCABULARY.value: DoorOpenVocabularySubtree().implementation(),
         }
 
-        task_scheduling = Sequence("Task Scheduling", memory=True)
+        task_scheduling = Sequence(name="Task Scheduling", memory=True)
         task_scheduling.add_child(
-            QueryBasedScheduler(tasks=task_trees, filter_fn=select_route)
+            child=QueryBasedScheduler(tasks=task_trees, filter_function=select_route)
         )
 
         gpsr_pipeline = Pipeline("GPSR")

@@ -6,6 +6,8 @@ the laundry up.
 from __future__ import annotations
 
 # %% Imports
+from dataclasses import dataclass
+
 from py_trees.common import Status
 from robokudo_msgs.action import Query
 from robokudo_msgs.msg import ObjectDesignator
@@ -20,17 +22,12 @@ from robokudo.utils.query import QueryHandler
 # %% annotator
 
 
+@dataclass(kw_only=True, eq=False)
 class LaundryGraspResultAnnotator(BaseAnnotator):
     """
     Answers the query with the latest grasp on the laundry of each basket, in the world
     frame.
     """
-
-    def __init__(self, *, name: str = "LaundryGraspResultAnnotator") -> None:
-        """
-        :param name: The name of the node in the tree.
-        """
-        super().__init__(name)
 
     def update(self) -> Status:
         """
@@ -38,14 +35,19 @@ class LaundryGraspResultAnnotator(BaseAnnotator):
         grasp; with none if no grasp was found.
         """
         designators = []
-        for hypothesis in self.get_cas().filter_annotations_by_type(ObjectHypothesis):
-            grasps = CAS.filter_by_type(LaundryGraspAnnotation, hypothesis.annotations)
+        for hypothesis in self.get_cas().filter_annotations_by_type(
+            type_to_include=ObjectHypothesis
+        ):
+            grasps = CAS.filter_by_type(
+                type_to_include=LaundryGraspAnnotation,
+                input_list=hypothesis.annotations,
+            )
             if len(grasps) == 0:
                 continue
             designators.append(
                 ObjectDesignator(
-                    pose=[SemDTToRos2Converter.convert(grasps[-1].grasp_pose)]
+                    pose=[SemDTToRos2Converter.convert(data=grasps[-1].grasp_pose)]
                 )
             )
-        QueryHandler.send_answer(Query.Result(res=designators))
+        QueryHandler.send_answer(result=Query.Result(res=designators))
         return Status.SUCCESS
