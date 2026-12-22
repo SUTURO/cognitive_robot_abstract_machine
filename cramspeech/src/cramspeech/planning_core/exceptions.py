@@ -5,11 +5,9 @@ The errors of reading plan text.
 from __future__ import annotations
 
 from abc import ABC
-from collections.abc import Iterable
 from dataclasses import dataclass
 
 from krrood.exceptions import DataclassException
-from typing_extensions import Any, Self
 
 
 # %% plan text
@@ -18,14 +16,6 @@ class PlanLanguageError(DataclassException, ABC):
     """
     Text that is not in the plan language.
     """
-
-    @classmethod
-    def find_first(cls, *, parts: Iterable[Any]) -> Self | None:
-        """
-        :param parts: What the parts of a text were read as.
-        :return: The first error among them, if any.
-        """
-        return next((part for part in parts if isinstance(part, cls)), None)
 
 
 @dataclass(kw_only=True)
