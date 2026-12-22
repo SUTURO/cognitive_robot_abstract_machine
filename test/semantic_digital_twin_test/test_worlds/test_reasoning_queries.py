@@ -22,7 +22,8 @@ from semantic_digital_twin.reasoning.queries import (
     annotation_class_by_label,
     sort_annotations_by_volume,
     find_objects_in_room,
-    find_the_room_of_an_object, closest_object_in_a_room,
+    find_the_room_of_an_object,
+    closest_object_in_a_room,
     find_free_standing_pose,
 )
 from semantic_digital_twin.reasoning.reasoner import CaseReasoner
@@ -345,6 +346,7 @@ def test_find_the_room_of_an_object():
 
     assert find_the_room_of_an_object(random_object) is None
 
+
 def test_closest_object_in_a_room():
     """
     Tests the `closest_object_in_a_room` function by verifying that it correctly
@@ -412,11 +414,12 @@ def test_drive_to_free_space_stands_beside_a_table_facing_it(
     is, and the robot faces the table from there.
     """
     robot = hsr_in_the_living_room
+    margin = 0.2
     world = robot._world
     table = world.get_semantic_annotation_by_name("coffee_table")
     living_room = world.get_semantic_annotation_by_name("living_room")
     middle = table.as_bounding_box_collection_in_frame(world.root).bounding_box().center
-    free_space = living_room.floor.navigable_space(robot=robot, margin=0.0)
+    free_space = living_room.floor.navigable_space(robot=robot, margin=margin)
     expected = world.transform(
         free_space.nearest_free_point(
             point=Point2(middle.x, middle.y, reference_frame=world.root)
@@ -424,7 +427,9 @@ def test_drive_to_free_space_stands_beside_a_table_facing_it(
         world.root,
     )
 
-    pose = find_free_standing_pose(robot=robot, goal=table)
+    pose = find_free_standing_pose(
+        robot=robot, goal=table, margin=margin, tolerance=0.0
+    )
 
     position = world.transform(pose.position, world.root)
     assert np.allclose(position.to_np()[:2], expected.to_np()[:2])
@@ -440,14 +445,13 @@ def test_drive_to_free_space_stands_in_the_middle_of_a_free_room(
     Where the middle of a room is free floor, the robot stands right there.
     """
     robot = hsr_in_the_living_room
+    margin = 0.2
     world = robot._world
-    living_room = world.get_semantic_annotation_by_name("living_room")
+    [bathroom] = world.get_semantic_annotations_by_type(Bathroom)
     middle = (
-        living_room.as_bounding_box_collection_in_frame(world.root)
-        .bounding_box()
-        .center
+        bathroom.as_bounding_box_collection_in_frame(world.root).bounding_box().center
     )
-    free_space = living_room.floor.navigable_space(robot=robot, margin=0.0)
+    free_space = bathroom.floor.navigable_space(robot=robot, margin=margin)
     assert free_space.is_free(
         point=world.transform(
             Point2(middle.x, middle.y, reference_frame=world.root),
@@ -455,7 +459,7 @@ def test_drive_to_free_space_stands_in_the_middle_of_a_free_room(
         )
     )
 
-    pose = find_free_standing_pose(robot=robot, goal=living_room)
+    pose = find_free_standing_pose(robot=robot, goal=bathroom, margin=margin)
 
     position = world.transform(pose.position, world.root)
     assert np.allclose(position.to_np()[:2], middle.to_np()[:2])
