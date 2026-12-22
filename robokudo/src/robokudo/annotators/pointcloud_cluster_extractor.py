@@ -13,24 +13,29 @@ The module uses DBSCAN clustering and oriented bounding boxes (OBB) for object d
    The clustering process requires a plane annotation in the CAS to function.
 """
 
+# %% Imports
 from __future__ import annotations
 
-# %% Imports
 import copy
 import logging
+from dataclasses import dataclass, field
 from timeit import default_timer
 
 import cv2
 import numpy as np
 import open3d
+
 from matplotlib import pyplot as plt
 from py_trees.common import Status
 from scipy.spatial.transform import Rotation as R
+from semantic_digital_twin.datastructures.camera_model import PinholeCameraModel
 from typing_extensions import TYPE_CHECKING
 
-from robokudo.annotators.core import BaseAnnotator, ThreadedAnnotator
+from robokudo.annotators.core import ThreadedAnnotator
 from robokudo.annotators.exceptions import InvalidAnalysisData
 from robokudo.cas import CASViews
+from robokudo.datastructures.annotator_descriptor import AnnotatorDescriptor
+from robokudo.datastructures.annotator_parameters import AnnotatorParameters
 from robokudo.exceptions import (
     EmptyPointCloud,
     PlaneModelMissing,
@@ -43,12 +48,13 @@ from robokudo.utils.annotator_helper import draw_bounding_boxes_from_object_hypo
 from robokudo.utils.error_handling import catch_and_raise_to_blackboard
 from robokudo.utils.o3d_helper import concatenate_clouds, place_bounding_box_on_target
 from robokudo.utils.transform import get_transform_matrix
-from semantic_digital_twin.datastructures.camera_model import PinholeCameraModel
 
 if TYPE_CHECKING:
     import numpy.typing as npt
 
     from robokudo.types.cv import ColorToDepthRatio
+
+logger = logging.getLogger(__name__)
 
 DILATION_KERNEL = np.ones((3, 3), np.uint8)
 
@@ -86,7 +92,9 @@ def generate_roi_with_mask_from_points(
     x = (uvd[:, 0] / uvd[:, 2]).astype(int)
     y = (uvd[:, 1] / uvd[:, 2]).astype(int)
 
-    x_scaled, y_scaled = color_to_depth_ratio.color_pixels(np.stack((x, y), axis=1)).T
+    x_scaled, y_scaled = color_to_depth_ratio.color_pixels(
+        depth_pixels=np.stack((x, y), axis=1)
+    ).T
 
     full_mask = np.zeros((image_height, image_width), np.uint8)
     full_mask[y_scaled, x_scaled] = 255
@@ -107,35 +115,33 @@ def generate_roi_with_mask_from_points(
 
 def cluster_points(
     input_cloud: open3d.geometry.PointCloud,
-    eps: float,
+    clustering_epsilon: float,
     min_points: int,
-    rk_logger: logging.Logger,
 ) -> list[int]:
     """
     Cluster points using DBSCAN algorithm.
 
     :param input_cloud: Point cloud to cluster
-    :param eps: DBSCAN epsilon parameter (density threshold)
+    :param clustering_epsilon: DBSCAN epsilon parameter (density threshold)
     :param min_points: Minimum points for a cluster
-    :param rk_logger: Logger instance for progress reporting
     :return: List of point indices for each cluster
 
     .. note::
        Points labeled as noise (label=-1) are ignored in the output.
     """
     # Only print progress of DBSCAN when in logging level DEBUG
-    if rk_logger.getEffectiveLevel() < logging.getLevelNamesMapping()["DEBUG"]:
+    if logger.getEffectiveLevel() < logging.getLevelNamesMapping()["DEBUG"]:
         print_progress = True
     else:
         print_progress = False
     labels = np.array(
         input_cloud.cluster_dbscan(
-            eps=eps, min_points=min_points, print_progress=print_progress
+            eps=clustering_epsilon, min_points=min_points, print_progress=print_progress
         )
     )
 
     max_label = labels.max()
-    rk_logger.debug(f"point cloud has {max_label + 1} clusters")
+    logger.debug(f"point cloud has {max_label + 1} clusters")
     all_cluster_indices = []
     # DBScan returns label==-1 for all points that appear to be noise
     # This will be ignored
@@ -146,68 +152,56 @@ def cluster_points(
     return all_cluster_indices
 
 
-class PointCloudClusterExtractor(ThreadedAnnotator):
+# %% PointCloudClusterExtractor parameters
+
+
+@dataclass(kw_only=True)
+class PointCloudClusterExtractorParameters(AnnotatorParameters):
+    """Parameters for configuring cluster extraction."""
+
+    clustering_minimum_point_count: int = 90
+    """Minimum points for DBSCAN cluster"""
+
+    minimum_cluster_point_count: int = 1000
+    """Minimum total points for valid cluster"""
+
+    minimum_on_plane_point_count: int = 90
+    """Minimum points above plane"""
+
+    clustering_epsilon: float = 0.04
+    """DBSCAN epsilon parameter (density threshold)"""
+
+
+# %% PointCloudClusterExtractor descriptor
+
+
+@dataclass(kw_only=True)
+class PointCloudClusterExtractorDescriptor(
+    AnnotatorDescriptor[PointCloudClusterExtractorParameters]
+):
+    """Declarative configuration of :class:`PointCloudClusterExtractor`."""
+
+    parameters: PointCloudClusterExtractorParameters = field(
+        default_factory=PointCloudClusterExtractorParameters.from_defaults
+    )
+    """Effective settings initialized from application and annotator defaults."""
+
+
+# %% PointCloudClusterExtractor annotator
+
+
+@dataclass(kw_only=True, eq=False)
+class PointCloudClusterExtractor(
+    ThreadedAnnotator[PointCloudClusterExtractorDescriptor]
+):
     """
-    Annotator for object detection.
-
-    The main idea is to look for the Plane annotation in the CAS extract the points that belong to the plane,
-    constructs an oriented bounding box around it, pull it up to create volume above the plane and
-    then extract all the inlier points. After that, a clustering process is executed
-    and each cluster is annotated in the CAS.
-
-    .. warning::
-       Requires a Plane annotation in the CAS to function.
+    Annotate clusters above the detected plane as object hypotheses.
+    Requires a :class:`Plane` annotation in the CAS.
     """
-
-    class Descriptor(BaseAnnotator.Descriptor):
-        """
-        Configuration descriptor for point cloud clustering.
-        """
-
-        class Parameters:
-            """
-            Parameters for configuring cluster extraction.
-            """
-
-            def __init__(self) -> None:
-                self.dbscan_min_cluster_count: int = 90
-                """
-                Minimum points for DBSCAN cluster
-                """
-
-                self.min_cluster_count: int = 1000
-                """
-                Minimum total points for valid cluster
-                """
-
-                self.min_on_plane_point_count: int = 90
-                """
-                Minimum points above plane
-                """
-
-                self.eps: float = 0.04
-                """
-                DBSCAN epsilon parameter (density threshold)
-                """
-
-        # Overwrite the parameters explicitly to enable auto-completion
-        parameters = Parameters()
-
-    def __init__(
-        self,
-        name: str = "PointCloudClusterExtractor",
-        descriptor: PointCloudClusterExtractor.Descriptor | None = None,
-    ) -> None:
-        """
-        Initialize the cluster extractor.
-
-        :param name: The name of this annotator instance
-        :param descriptor: Configuration descriptor
-        """
-        super().__init__(name, descriptor)
 
     def points_and_indices_from_plane(
         self,
+        *,
         plane_model: Plane,
         cloud: open3d.geometry.PointCloud,
     ) -> tuple[
@@ -288,16 +282,19 @@ class PointCloudClusterExtractor(ThreadedAnnotator):
                 actual_type=type(on_plane_cloud),
             )
         on_plane_point_count = len(on_plane_cloud.points)
-        if on_plane_point_count < self.descriptor.parameters.min_on_plane_point_count:
+        if (
+            on_plane_point_count
+            < self.descriptor.parameters.minimum_on_plane_point_count
+        ):
             self.feedback_message = (
                 f"above plane point cloud has not enough "
                 f"points ({on_plane_point_count} "
-                f"< {self.descriptor.parameters.min_on_plane_point_count}). Skipping"
+                f"< {self.descriptor.parameters.minimum_on_plane_point_count}). Skipping"
             )
             raise PointCloudTooSmallForClustering(
                 point_count=on_plane_point_count,
                 minimum_point_count=(
-                    self.descriptor.parameters.min_on_plane_point_count
+                    self.descriptor.parameters.minimum_on_plane_point_count
                 ),
                 context="above-plane point cloud clustering",
             )
@@ -329,15 +326,15 @@ class PointCloudClusterExtractor(ThreadedAnnotator):
         :raises PointCloudTooSmallForClustering: If insufficient points are found above the plane
         """
         start_timer = default_timer()
-        self.rk_logger.info("PCE Start")
-        cloud = self.get_cas().get(CASViews.CLOUD)
+        logger.info("Point cloud cluster extraction start")
+        cloud = self.get_cas().get(view_name=CASViews.CLOUD)
         color_to_depth_ratio = self.get_cas().color_to_depth_ratio
         pointcloud_camera_model = self.get_cas().pointcloud_camera_model
 
-        color = self.get_cas().get(CASViews.COLOR_IMAGE)
+        color = self.get_cas().get(view_name=CASViews.COLOR_IMAGE)
         height, width, d = color.shape
         vis_mask = np.zeros((height, width), np.uint8)
-        plane_models = self.get_cas().filter_annotations_by_type(Plane)
+        plane_models = self.get_cas().filter_annotations_by_type(type_to_include=Plane)
         if plane_models is None or plane_models == []:
             self.feedback_message = "No plane model in CAS. Aborting."
             raise PlaneModelMissing(context="point cloud clustering")
@@ -356,9 +353,8 @@ class PointCloudClusterExtractor(ThreadedAnnotator):
         # Cluster the points above the plane to get a list of point indices for each cluster
         all_cluster_indices = cluster_points(
             input_cloud=on_plane_cloud,
-            eps=self.descriptor.parameters.eps,
-            min_points=self.descriptor.parameters.dbscan_min_cluster_count,
-            rk_logger=self.rk_logger,
+            clustering_epsilon=self.descriptor.parameters.clustering_epsilon,
+            min_points=self.descriptor.parameters.clustering_minimum_point_count,
         )
 
         cmap = plt.get_cmap("tab20")
@@ -367,7 +363,10 @@ class PointCloudClusterExtractor(ThreadedAnnotator):
         object_hypotheses = []
         cluster_idx = 0
         for cluster_indices in all_cluster_indices:
-            if len(cluster_indices) < self.descriptor.parameters.min_cluster_count:
+            if (
+                len(cluster_indices)
+                < self.descriptor.parameters.minimum_cluster_point_count
+            ):
                 self.rk_logger.debug(
                     f"Skipping cluster {cluster_idx} with {len(cluster_indices)} points"
                 )
@@ -393,13 +392,13 @@ class PointCloudClusterExtractor(ThreadedAnnotator):
             )  # limit to 0-19 range due to map size
             all_vis_clouds.append(clusters[cluster_idx]["vis_cloud"])
 
-            self.rk_logger.debug(
+            logger.debug(
                 f"Extracted cluster {cluster_idx} with {len(cluster_cloud.points)} points"
             )
 
             # Add each cluster to CAS
             object_hypothesis = ObjectHypothesis()
-            object_hypothesis.source = self.name
+            object_hypothesis.source = self.get_class_name()
             object_hypothesis.points = cluster_cloud
             object_hypothesis.point_indices = [cluster_indices_in_outlier_cloud]
 
@@ -421,7 +420,7 @@ class PointCloudClusterExtractor(ThreadedAnnotator):
             cluster_idx += 1
 
         if len(object_hypotheses) == 0:
-            self.rk_logger.warning("No Clusters have been found.")
+            logger.warning("No Clusters have been found.")
             end_timer = default_timer()
             self.feedback_message = f"Processing took {(end_timer - start_timer):.4f}s"
             return Status.FAILURE
@@ -442,7 +441,7 @@ class PointCloudClusterExtractor(ThreadedAnnotator):
             {"name": "Cloud", "geometry": cloud},
         ]
 
-        self.get_annotator_output_struct().set_geometries(x)
+        self.get_annotator_output_struct().set_geometries(geometries=x)
 
         vis_mask = cv2.dilate(vis_mask, DILATION_KERNEL, iterations=1)
         # make mask a 3 channel mask in order to make it work with addWeighted
@@ -458,68 +457,62 @@ class PointCloudClusterExtractor(ThreadedAnnotator):
             ),
         )
 
-        self.get_annotator_output_struct().set_image(visualization_img)
+        self.get_annotator_output_struct().set_image(img=visualization_img)
 
         end_timer = default_timer()
         self.feedback_message = f"Processing took {(end_timer - start_timer):.4f}s"
-        self.rk_logger.info("PCE Done")
+        logger.info("Point cloud cluster extraction done")
         return Status.SUCCESS
 
 
-class NaivePointCloudClusterExtractor(ThreadedAnnotator):
+# %% NaivePointCloudClusterExtractor parameters
+
+
+@dataclass(kw_only=True)
+class NaivePointCloudClusterExtractorParameters(AnnotatorParameters):
+    """Parameters for configuring cluster extraction."""
+
+    clustering_minimum_point_count: int = 90
+    """Minimum points for DBSCAN cluster"""
+
+    minimum_cluster_point_count: int = 1000
+    """Minimum total points for valid cluster"""
+
+    minimum_on_plane_point_count: int = 90
+    """Minimum points above plane"""
+
+    clustering_epsilon: float = 0.04
+    """DBSCAN epsilon parameter (density threshold)"""
+
+
+# %% NaivePointCloudClusterExtractor descriptor
+
+
+@dataclass(kw_only=True)
+class NaivePointCloudClusterExtractorDescriptor(
+    AnnotatorDescriptor[NaivePointCloudClusterExtractorParameters]
+):
+    """Declarative configuration of :class:`NaivePointCloudClusterExtractor`."""
+
+    parameters: NaivePointCloudClusterExtractorParameters = field(
+        default_factory=NaivePointCloudClusterExtractorParameters.from_defaults
+    )
+    """Effective settings initialized from application and annotator defaults."""
+
+
+# %% NaivePointCloudClusterExtractor annotator
+
+
+@dataclass(kw_only=True, eq=False)
+class NaivePointCloudClusterExtractor(
+    ThreadedAnnotator[NaivePointCloudClusterExtractorDescriptor]
+):
     """
     Annotator for object detection. Simply takes an input cloud and clusters it.
 
     .. note::
        Unlike PointCloudClusterExtractor, this does not require a plane model.
     """
-
-    class Descriptor(BaseAnnotator.Descriptor):
-        """
-        Configuration descriptor for naive point cloud clustering.
-        """
-
-        class Parameters:
-            """
-            Parameters for configuring cluster extraction.
-            """
-
-            def __init__(self) -> None:
-                self.dbscan_min_cluster_count: int = 90
-                """
-                Minimum points for DBSCAN cluster
-                """
-
-                self.min_cluster_count: int = 1000
-                """
-                Minimum total points for valid cluster
-                """
-
-                self.min_on_plane_point_count: int = 90
-                """
-                Minimum points above plane
-                """
-
-                self.eps: float = 0.04
-                """
-                DBSCAN epsilon parameter (density threshold)
-                """
-
-        # Overwrite the parameters explicitly to enable auto-completion
-        parameters = Parameters()
-
-    def __init__(
-        self,
-        name: str = "NaivePointCloudClusterExtractor",
-        descriptor: NaivePointCloudClusterExtractor.Descriptor | None = None,
-    ) -> None:
-        """
-        Initialize the naive cluster extractor.
-
-        :param name: The name of this annotator instance
-        :param descriptor: Configuration descriptor
-        """
-        super().__init__(name, descriptor)
 
     @catch_and_raise_to_blackboard
     def compute(self) -> Status:
@@ -538,11 +531,11 @@ class NaivePointCloudClusterExtractor(ThreadedAnnotator):
         :raises EmptyPointCloud: If the input cloud is empty
         """
         start_timer = default_timer()
-        cloud = self.get_cas().get(CASViews.CLOUD)
+        cloud = self.get_cas().get(view_name=CASViews.CLOUD)
         color_to_depth_ratio = self.get_cas().color_to_depth_ratio
         pointcloud_camera_model = self.get_cas().pointcloud_camera_model
 
-        color = self.get_cas().get(CASViews.COLOR_IMAGE)
+        color = self.get_cas().get(view_name=CASViews.COLOR_IMAGE)
         height, width, d = color.shape
         vis_mask = np.zeros((height, width), np.uint8)
 
@@ -553,9 +546,8 @@ class NaivePointCloudClusterExtractor(ThreadedAnnotator):
         # Cluster the points above the plane to get a list of point indices for each cluster
         all_cluster_indices = cluster_points(
             input_cloud=cloud,
-            eps=self.descriptor.parameters.eps,
-            min_points=self.descriptor.parameters.dbscan_min_cluster_count,
-            rk_logger=self.rk_logger,
+            clustering_epsilon=self.descriptor.parameters.clustering_epsilon,
+            min_points=self.descriptor.parameters.clustering_minimum_point_count,
         )
 
         cmap = plt.get_cmap("tab20")
@@ -564,7 +556,10 @@ class NaivePointCloudClusterExtractor(ThreadedAnnotator):
         object_hypotheses = []
         cluster_idx = 0
         for cluster_indices in all_cluster_indices:
-            if len(cluster_indices) < self.descriptor.parameters.min_cluster_count:
+            if (
+                len(cluster_indices)
+                < self.descriptor.parameters.minimum_cluster_point_count
+            ):
                 self.rk_logger.debug(
                     f"Skipping cluster {cluster_idx} with {len(cluster_indices)} points"
                 )
@@ -582,13 +577,13 @@ class NaivePointCloudClusterExtractor(ThreadedAnnotator):
             )  # limit to 0-19 range due to map size
             all_vis_clouds.append(clusters[cluster_idx]["vis_cloud"])
 
-            self.rk_logger.debug(
+            logger.debug(
                 f"Extracted cluster {cluster_idx} with {len(cluster_cloud.points)} points"
             )
 
             # Add each cluster to CAS
             object_hypothesis = ObjectHypothesis()
-            object_hypothesis.source = self.name
+            object_hypothesis.source = self.get_class_name()
             object_hypothesis.points = cluster_cloud
             object_hypothesis.point_indices = [cluster_indices]
 
@@ -610,7 +605,7 @@ class NaivePointCloudClusterExtractor(ThreadedAnnotator):
             cluster_idx += 1
 
         if len(object_hypotheses) == 0:
-            self.rk_logger.warning("No Clusters have been found.")
+            logger.warning("No Clusters have been found.")
             end_timer = default_timer()
             self.feedback_message = f"Processing took {(end_timer - start_timer):.4f}s"
             return Status.FAILURE
@@ -623,7 +618,7 @@ class NaivePointCloudClusterExtractor(ThreadedAnnotator):
             {"name": "Visualization cloud PCE", "geometry": visualization_cloud},
         ]
 
-        self.get_annotator_output_struct().set_geometries(x)
+        self.get_annotator_output_struct().set_geometries(geometries=x)
 
         vis_mask = cv2.dilate(vis_mask, DILATION_KERNEL, iterations=1)
         # make mask a 3-channel mask in order to make it work with addWeighted
@@ -639,9 +634,9 @@ class NaivePointCloudClusterExtractor(ThreadedAnnotator):
             ),
         )
 
-        self.get_annotator_output_struct().set_image(visualization_img)
+        self.get_annotator_output_struct().set_image(img=visualization_img)
 
         end_timer = default_timer()
         self.feedback_message = f"Processing took {(end_timer - start_timer):.4f}s"
-        self.rk_logger.info("PCE Stop")
+        logger.info("Point cloud cluster extraction stop")
         return Status.SUCCESS

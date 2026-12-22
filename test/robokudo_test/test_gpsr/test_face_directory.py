@@ -5,6 +5,8 @@ Tests for using a local directory for GPSR face images.
 from __future__ import annotations
 
 # %% Imports
+from robokudo.annotators.gpsr.face_classification import FaceClassificationDescriptor
+from robokudo.annotators.gpsr.store_unknown_faces import StoreFacesDescriptor
 from unittest.mock import Mock
 from pathlib import Path
 
@@ -37,7 +39,7 @@ def test_classifier_requires_a_face_directory() -> None:
     """
     Report a missing face image directory.
     """
-    descriptor = FaceClassification.Descriptor()
+    descriptor = FaceClassificationDescriptor()
     with pytest.raises(FaceImageDirectoryMissing):
         FaceClassification(descriptor=descriptor)
 
@@ -46,7 +48,7 @@ def test_classifier_requires_a_label_for_each_face_image(tmp_path: Path) -> None
     """
     Report mismatching image and label counts.
     """
-    descriptor = FaceClassification.Descriptor()
+    descriptor = FaceClassificationDescriptor()
     descriptor.parameters.face_directory = tmp_path
     descriptor.parameters.file_names = ["face.png"]
     with pytest.raises(FaceLabelsMismatch):
@@ -72,7 +74,7 @@ def test_classifier_loads_a_face_from_the_local_directory(
         "face_encodings",
         Mock(return_value=[encoding]),
     )
-    descriptor = FaceClassification.Descriptor()
+    descriptor = FaceClassificationDescriptor()
     descriptor.parameters.face_directory = tmp_path
     descriptor.parameters.file_names = [image_path.name]
     descriptor.parameters.labels = [image_path.stem]
@@ -89,7 +91,7 @@ def test_new_face_is_saved_to_the_local_directory(
     """
     Store a previously unclassified face in the configured directory.
     """
-    descriptor = StoreFaces.Descriptor()
+    descriptor = StoreFacesDescriptor()
     descriptor.parameters.face_directory = tmp_path
     annotator = StoreFaces(descriptor=descriptor)
     scene.place_in_pipeline(annotator)
@@ -102,7 +104,7 @@ def test_new_face_is_saved_to_the_local_directory(
     assert status == Status.SUCCESS
     assert (tmp_path / "0.png").is_file()
     [classification] = scene.cas.filter_by_type(
-        Classification, human_hypothesis.annotations
+        type_to_include=Classification, input_list=human_hypothesis.annotations
     )
     assert classification.classname == "0"
 
@@ -115,7 +117,7 @@ def test_classifier_configuration_uses_the_same_local_directory(
     """
     image_path = tmp_path / "0.png"
     image_path.touch()
-    descriptor = FaceClassification.Descriptor()
+    descriptor = FaceClassificationDescriptor()
     descriptor.parameters.face_directory = tmp_path
     classifier = FaceClassification(descriptor=descriptor)
     configurator = ParametrizeHumanClassifyAnnotator(

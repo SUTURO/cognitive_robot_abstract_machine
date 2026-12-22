@@ -4,17 +4,22 @@ This module provides a minimal, pure-Python annotator that fits primitive
 shape models to segmented object point clouds.
 """
 
+# %% Imports
 from __future__ import annotations
 
 import copy
-from dataclasses import dataclass
+import logging
+from dataclasses import dataclass, field
 
 import numpy as np
 import open3d as o3d
+
 from py_trees.common import Status
 from typing_extensions import Any
 
-from robokudo.annotators.core import BaseAnnotator, ThreadedAnnotator
+from robokudo.annotators.core import ThreadedAnnotator
+from robokudo.datastructures.annotator_descriptor import AnnotatorDescriptor
+from robokudo.datastructures.annotator_parameters import AnnotatorParameters
 from robokudo.types.annotation import Shape
 from robokudo.types.scene import ObjectHypothesis
 from robokudo.utils.shape_estimator_adapters import (
@@ -38,8 +43,10 @@ from robokudo.utils.shape_fitting import (
     select_best_shape,
 )
 
+logger = logging.getLogger(__name__)
 
-@dataclass
+
+@dataclass(kw_only=True)
 class CylinderAxisCandidate:
     """Candidate axis direction together with a refitted cylinder."""
 
@@ -48,191 +55,169 @@ class CylinderAxisCandidate:
     fit: CylinderFit
 
 
-class ShapeEstimatorAnnotator(ThreadedAnnotator):
-    """Estimate one primitive shape per object hypothesis point cloud.
+# %% ShapeEstimator parameters
 
-    Overview:
-    1. Validate input cloud (`minimum_point_count`) and optionally run
-       statistical outlier removal.
-    2. Fit enabled primitives (sphere/cylinder/cuboid) on the same filtered
-       points.
-    3. Apply post-fit stabilization:
-       - Cylinder: optional axis stabilization from principal/preferred axes.
-       - Cuboid: optional in-plane orientation stabilization for near-square faces.
-    4. Rank accepted candidates with `select_best_shape(...)`.
-    5. Convert the winning fit to a RoboKudo annotation (`Sphere`, `Cylinder`,
-       or `Cuboid`), keep inlier indices mapped to the original object cloud,
-       and publish visualization geometries.
 
-    Parameter groups:
-    - Global data quality: `minimum_point_count`, outlier removal settings.
-    - Shared fit behavior: `distance_threshold`, `robust_loss`.
-    - Shape gates:
-      sphere/cylinder/cuboid enable flags plus per-shape size and ratio limits.
-    - Candidate selection: `selection_score_tolerance` and cuboid preference
-      settings for close scores.
-    - Stabilization controls: cylinder axis and cuboid orientation stabilization.
+@dataclass(kw_only=True)
+class ShapeEstimatorParameters(AnnotatorParameters):
+    """Parameter container for shape estimation."""
 
-    Practical tuning order:
-    1. Set hard physical limits (max radii/heights/extents) for your scene.
-    2. Tune inlier thresholds (`distance_threshold`, per-shape min inlier ratio).
-    3. Tune selection preference parameters.
-    4. Only then tune stabilization triggers/tolerances.
+    minimum_point_count: int = 80
+    """Minimum number of points required for fitting."""
 
-    This annotator intentionally favors robust, bounded fits for household-scale
-    objects.
+    distance_threshold: float = 0.01
+    """Inlier threshold used for all shape residuals."""
+
+    robust_loss: str = "soft_l1"
+    """Robust loss used for non-linear least squares."""
+
+    minimum_inlier_ratio: float = 0.5
+    """Minimum inlier ratio required for publishing a shape."""
+
+    remove_statistical_outliers: bool = False
+    """Whether statistical outlier removal is applied before fitting."""
+
+    outlier_neighbor_count: int = 30
+    """Neighbor count for statistical outlier removal."""
+
+    outlier_standard_deviation_ratio: float = 2.0
+    """Standard deviation ratio for statistical outlier removal."""
+
+    fit_sphere: bool = False
+    """Whether sphere fitting is enabled."""
+
+    maximum_sphere_radius_meters: float = 0.4
+    """Maximum allowed sphere radius."""
+
+    maximum_sphere_radius_to_bounding_box_diagonal_ratio: float = 1.0
+    """Maximum allowed ratio between sphere radius and point cloud diagonal."""
+
+    maximum_sphere_radius_to_observed_extent_ratio: float = 0.8
+    """Maximum allowed ratio between sphere radius and observed cloud extent."""
+
+    maximum_sphere_center_distance_to_bounding_box_diagonal_ratio: float = 0.9
+    """Maximum allowed ratio between center offset and point cloud diagonal."""
+
+    fit_cylinder: bool = True
+    """Whether cylinder fitting is enabled."""
+
+    cylinder_minimum_inlier_ratio: float = 0.87
+    """Minimum inlier ratio required for cylinder candidates."""
+
+    maximum_cylinder_radius_meters: float = 0.4
+    """Maximum allowed cylinder radius."""
+
+    maximum_cylinder_height_meters: float = 1.0
+    """Maximum allowed cylinder height."""
+
+    maximum_cylinder_radius_to_bounding_box_diagonal_ratio: float = 1.0
+    """Maximum allowed ratio between cylinder radius and cloud diagonal."""
+
+    maximum_cylinder_radius_to_cross_section_extent_ratio: float = 0.95
+    """Maximum allowed ratio between cylinder radius and observed cross-section extent."""
+
+    maximum_cylinder_center_distance_to_bounding_box_diagonal_ratio: float = 0.8
+    """Maximum allowed ratio between axis center offset and cloud diagonal."""
+
+    cylinder_maximum_initializations: int = 12
+    """Maximum number of cylinder initialization hypotheses for multi-start optimization."""
+
+    cylinder_consensus_trials: int = 30
+    """Number of random axis hypotheses used to seed cylinder multi-start optimization."""
+
+    cylinder_inlier_polishing_iterations: int = 0
+    """Number of post-optimization inlier-only polishing iterations for cylinder fitting."""
+
+    stabilize_cylinder_axis_with_principal_axis: bool = True
+    """Whether cylinder axis should be stabilized using point principal axis."""
+
+    cylinder_axis_stabilization_trigger_degrees: float = 8.0
+    """Minimum axis deviation angle required to trigger cylinder stabilization."""
+
+    cylinder_axis_stabilization_maximum_score_drop: float = 0.08
+    """Maximum tolerated score drop for accepting stabilized cylinder."""
+
+    prefer_upright_cylinder_axis: bool = True
+    """Whether an upright preferred axis should be favored when scores are close."""
+
+    preferred_cylinder_axis_direction: tuple[float, float, float] = (0.0, 0.0, 1.0)
+    """Preferred global cylinder axis direction used as stabilization prior."""
+
+    upright_cylinder_axis_score_tolerance: float = 0.05
+    """Maximum score gap for preferring a more upright cylinder axis."""
+
+    fit_cuboid: bool = True
+    """Whether cuboid fitting is enabled."""
+
+    maximum_cuboid_extent_meters: float = 0.6
+    """Maximum allowed cuboid edge length for any axis."""
+
+    cuboid_distance_threshold: float = 0.015
+    """Inlier threshold used specifically for cuboid fitting."""
+
+    cuboid_minimum_inlier_ratio: float = 0.35
+    """Minimum inlier ratio required for cuboid candidates."""
+
+    selection_score_tolerance: float = 0.05
+    """Maximum score gap for considering two fits equivalent."""
+
+    prefer_cuboid_when_score_close: bool = True
+    """Whether cuboids should be preferred when scores are close."""
+
+    cuboid_preference_score_margin: float = 0.06
+    """Maximum score gap to still prefer a box-like cuboid candidate."""
+
+    cuboid_preference_inlier_ratio_tolerance: float = 0.05
+    """Maximum inlier-ratio gap to still prefer a cuboid."""
+
+    cuboid_box_like_cross_section_asymmetry_threshold: float = 0.12
+    """Minimum cross-section asymmetry to classify a cuboid as box-like."""
+
+    cuboid_box_like_cube_axis_similarity_tolerance: float = 0.12
+    """Maximum axis spread ratio to classify a cuboid as cube-like."""
+
+    stabilize_ambiguous_cuboid_orientation: bool = True
+    """Whether ambiguous cuboid in-plane orientation should be stabilized."""
+
+    cuboid_ambiguous_in_plane_extent_relative_difference: float = 0.3
+    """Maximum relative in-plane extent difference treated as orientation-ambiguous."""
+
+    log_candidate_metrics: bool = True
+    """Whether candidate metrics are logged on debug level."""
+
+    log_rejection_reasons: bool = True
+    """Whether shape rejection reasons are logged when metrics logging is enabled."""
+
+
+# %% ShapeEstimator descriptor
+
+
+@dataclass(kw_only=True)
+class ShapeEstimatorDescriptor(AnnotatorDescriptor[ShapeEstimatorParameters]):
+    """Declarative configuration of :class:`ShapeEstimatorAnnotator`."""
+
+    parameters: ShapeEstimatorParameters = field(
+        default_factory=ShapeEstimatorParameters.from_defaults
+    )
+    """Effective settings initialized from application and annotator defaults."""
+
+
+# %% ShapeEstimator annotator
+
+
+@dataclass(kw_only=True, eq=False)
+class ShapeEstimatorAnnotator(ThreadedAnnotator[ShapeEstimatorDescriptor]):
     """
-
-    class Descriptor(BaseAnnotator.Descriptor):
-        """Configuration descriptor for shape estimation."""
-
-        class Parameters:
-            """Parameter container for shape estimation."""
-
-            def __init__(self) -> None:
-                self.minimum_point_count: int = 80
-                """Minimum number of points required for fitting."""
-
-                self.distance_threshold: float = 0.01
-                """Inlier threshold used for all shape residuals."""
-
-                self.robust_loss: str = "soft_l1"
-                """Robust loss used for non-linear least squares."""
-
-                self.minimum_inlier_ratio: float = 0.5
-                """Minimum inlier ratio required for publishing a shape."""
-
-                self.remove_statistical_outliers: bool = False
-                """Whether statistical outlier removal is applied before fitting."""
-
-                self.outlier_neighbor_count: int = 30
-                """Neighbor count for statistical outlier removal."""
-
-                self.outlier_standard_deviation_ratio: float = 2.0
-                """Standard deviation ratio for statistical outlier removal."""
-
-                self.fit_sphere: bool = False
-                """Whether sphere fitting is enabled."""
-
-                self.max_sphere_radius_meters: float = 0.4
-                """Maximum allowed sphere radius."""
-
-                self.max_sphere_radius_to_bbox_diagonal_ratio: float = 1.0
-                """Maximum allowed ratio between sphere radius and point cloud diagonal."""
-
-                self.max_sphere_radius_to_observed_extent_ratio: float = 0.8
-                """Maximum allowed ratio between sphere radius and observed cloud extent."""
-
-                self.max_sphere_center_distance_to_bbox_diagonal_ratio: float = 0.9
-                """Maximum allowed ratio between center offset and point cloud diagonal."""
-
-                self.fit_cylinder: bool = True
-                """Whether cylinder fitting is enabled."""
-
-                self.cylinder_minimum_inlier_ratio: float = 0.87
-                """Minimum inlier ratio required for cylinder candidates."""
-
-                self.max_cylinder_radius_meters: float = 0.4
-                """Maximum allowed cylinder radius."""
-
-                self.max_cylinder_height_meters: float = 1.0
-                """Maximum allowed cylinder height."""
-
-                self.max_cylinder_radius_to_bbox_diagonal_ratio: float = 1.0
-                """Maximum allowed ratio between cylinder radius and cloud diagonal."""
-
-                self.max_cylinder_radius_to_cross_section_extent_ratio: float = 0.95
-                """Maximum allowed ratio between cylinder radius and observed cross-section extent."""
-
-                self.max_cylinder_center_distance_to_bbox_diagonal_ratio: float = 0.8
-                """Maximum allowed ratio between axis center offset and cloud diagonal."""
-
-                self.cylinder_max_initializations: int = 12
-                """Maximum number of cylinder initialization hypotheses for multi-start optimization."""
-
-                self.cylinder_consensus_trials: int = 30
-                """Number of random axis hypotheses used to seed cylinder multi-start optimization."""
-
-                self.cylinder_inlier_polishing_iterations: int = 0
-                """Number of post-optimization inlier-only polishing iterations for cylinder fitting."""
-
-                self.stabilize_cylinder_axis_with_principal_axis: bool = True
-                """Whether cylinder axis should be stabilized using point principal axis."""
-
-                self.cylinder_axis_stabilization_trigger_degrees: float = 8.0
-                """Minimum axis deviation angle required to trigger cylinder stabilization."""
-
-                self.cylinder_axis_stabilization_max_score_drop: float = 0.08
-                """Maximum tolerated score drop for accepting stabilized cylinder."""
-
-                self.prefer_upright_cylinder_axis: bool = True
-                """Whether an upright preferred axis should be favored when scores are close."""
-
-                self.preferred_cylinder_axis_direction: tuple[float, float, float] = (
-                    0.0,
-                    0.0,
-                    1.0,
-                )
-                """Preferred global cylinder axis direction used as stabilization prior."""
-
-                self.upright_cylinder_axis_score_tolerance: float = 0.05
-                """Maximum score gap for preferring a more upright cylinder axis."""
-
-                self.fit_cuboid: bool = True
-                """Whether cuboid fitting is enabled."""
-
-                self.max_cuboid_extent_meters: float = 0.6
-                """Maximum allowed cuboid edge length for any axis."""
-
-                self.cuboid_distance_threshold: float = 0.015
-                """Inlier threshold used specifically for cuboid fitting."""
-
-                self.cuboid_minimum_inlier_ratio: float = 0.35
-                """Minimum inlier ratio required for cuboid candidates."""
-
-                self.selection_score_tolerance: float = 0.05
-                """Maximum score gap for considering two fits equivalent."""
-
-                self.prefer_cuboid_when_score_close: bool = True
-                """Whether cuboids should be preferred when scores are close."""
-
-                self.cuboid_preference_score_margin: float = 0.06
-                """Maximum score gap to still prefer a box-like cuboid candidate."""
-
-                self.cuboid_preference_inlier_ratio_tolerance: float = 0.05
-                """Maximum inlier-ratio gap to still prefer a cuboid."""
-
-                self.cuboid_box_like_cross_section_asymmetry_threshold: float = 0.12
-                """Minimum cross-section asymmetry to classify a cuboid as box-like."""
-
-                self.cuboid_box_like_cube_axis_similarity_tolerance: float = 0.12
-                """Maximum axis spread ratio to classify a cuboid as cube-like."""
-
-                self.stabilize_ambiguous_cuboid_orientation: bool = True
-                """Whether ambiguous cuboid in-plane orientation should be stabilized."""
-
-                self.cuboid_ambiguous_in_plane_extent_relative_difference: float = 0.3
-                """Maximum relative in-plane extent difference treated as orientation-ambiguous."""
-
-                self.log_candidate_metrics: bool = True
-                """Whether candidate metrics are logged on debug level."""
-
-                self.log_rejection_reasons: bool = True
-                """Whether shape rejection reasons are logged when metrics logging is enabled."""
-
-        parameters = Parameters()
-
-    def __init__(
-        self,
-        name: str = "ShapeEstimatorAnnotator",
-        descriptor: ShapeEstimatorAnnotator.Descriptor | None = None,
-    ) -> None:
-        """Initialize the shape estimator annotator."""
-        super().__init__(name=name, descriptor=descriptor)
+    Fit enabled sphere, cylinder, and cuboid models to each object point cloud.
+    Annotate the selected fit and display its geometry subject to configured size,
+    inlier, and stabilization constraints.
+    """
 
     def compute(self) -> Status:
         """Estimate shapes and publish annotations and 3D visualizations."""
-        object_hypotheses = self.get_cas().filter_annotations_by_type(ObjectHypothesis)
+        object_hypotheses = self.get_cas().filter_annotations_by_type(
+            type_to_include=ObjectHypothesis
+        )
 
         total_object_hypotheses = 0
         updated_object_hypotheses = 0
@@ -252,7 +237,9 @@ class ShapeEstimatorAnnotator(ThreadedAnnotator):
             updated_object_hypotheses += 1
 
         if len(visual_geometries) > 0:
-            self.get_annotator_output_struct().set_geometries(visual_geometries)
+            self.get_annotator_output_struct().set_geometries(
+                geometries=visual_geometries
+            )
 
         self.feedback_message = (
             f"Estimated shapes for {updated_object_hypotheses}/"
@@ -262,14 +249,17 @@ class ShapeEstimatorAnnotator(ThreadedAnnotator):
 
     def _estimate_shape_for_object_hypothesis(
         self,
+        *,
         object_hypothesis: ObjectHypothesis,
     ) -> tuple[Shape, list[dict[str, Any]]] | None:
         """Estimate one shape candidate for a single object hypothesis."""
         point_cloud = object_hypothesis.points
-        if not self._valid_point_cloud(point_cloud):
+        if not self._valid_point_cloud(point_cloud=point_cloud):
             return None
 
-        filtered_cloud, retained_point_indices = self._prepare_point_cloud(point_cloud)
+        filtered_cloud, retained_point_indices = self._prepare_point_cloud(
+            point_cloud=point_cloud
+        )
         if len(filtered_cloud.points) < self.descriptor.parameters.minimum_point_count:
             return None
 
@@ -279,11 +269,13 @@ class ShapeEstimatorAnnotator(ThreadedAnnotator):
             points=points,
         )
 
-        best_fit = self._select_best_shape_candidate(candidates)
+        best_fit = self._select_best_shape_candidate(candidates=candidates)
         if best_fit is None:
             return None
         best_fit_adapter = adapter_for_fit(best_fit)
-        self._log_selected_candidate(object_hypothesis, best_fit)
+        self._log_selected_candidate(
+            object_hypothesis=object_hypothesis, fit_result=best_fit
+        )
 
         inlier_indices_in_filtered_cloud = retained_point_indices[
             best_fit.inlier_indices
@@ -293,8 +285,8 @@ class ShapeEstimatorAnnotator(ThreadedAnnotator):
             local_indices=inlier_indices_in_filtered_cloud,
         )
 
-        shape_annotation = best_fit_adapter.to_annotation(best_fit)
-        shape_annotation.source = self.name
+        shape_annotation = best_fit_adapter.to_annotation(fit_result=best_fit)
+        shape_annotation.source = self.get_class_name()
         shape_annotation.inliers = inlier_indices_in_original_object_cloud
         visual_geometries = self._create_visualization_geometries(
             object_hypothesis=object_hypothesis,
@@ -303,7 +295,9 @@ class ShapeEstimatorAnnotator(ThreadedAnnotator):
         )
         return shape_annotation, visual_geometries
 
-    def _valid_point_cloud(self, point_cloud: o3d.geometry.PointCloud | None) -> bool:
+    def _valid_point_cloud(
+        self, *, point_cloud: o3d.geometry.PointCloud | None
+    ) -> bool:
         """Return whether a point cloud has enough points for shape estimation."""
         if point_cloud is None:
             return False
@@ -313,6 +307,7 @@ class ShapeEstimatorAnnotator(ThreadedAnnotator):
 
     def _collect_shape_candidates(
         self,
+        *,
         object_hypothesis: ObjectHypothesis,
         points: np.ndarray,
     ) -> list[FittedShape]:
@@ -325,7 +320,7 @@ class ShapeEstimatorAnnotator(ThreadedAnnotator):
                 object_hypothesis=object_hypothesis,
                 shape_name=adapter.shape_name,
                 fit_result=self._postprocess_shape_candidate(
-                    fit_result=adapter.fit(points, fit_parameters),
+                    fit_result=adapter.fit(points=points, parameters=fit_parameters),
                     points=points,
                 ),
             )
@@ -346,17 +341,17 @@ class ShapeEstimatorAnnotator(ThreadedAnnotator):
                     SphereFitParameters(
                         distance_threshold=parameters.distance_threshold,
                         robust_loss=parameters.robust_loss,
-                        max_radius=parameters.max_sphere_radius_meters,
-                        max_radius_to_bbox_diagonal_ratio=(
-                            parameters.max_sphere_radius_to_bbox_diagonal_ratio
+                        maximum_radius=parameters.maximum_sphere_radius_meters,
+                        maximum_radius_to_bounding_box_diagonal_ratio=(
+                            parameters.maximum_sphere_radius_to_bounding_box_diagonal_ratio
                         ),
-                        max_radius_to_observed_extent_ratio=(
-                            parameters.max_sphere_radius_to_observed_extent_ratio
+                        maximum_radius_to_observed_extent_ratio=(
+                            parameters.maximum_sphere_radius_to_observed_extent_ratio
                         ),
-                        max_center_distance_to_bbox_diagonal_ratio=(
-                            parameters.max_sphere_center_distance_to_bbox_diagonal_ratio
+                        maximum_center_distance_to_bounding_box_diagonal_ratio=(
+                            parameters.maximum_sphere_center_distance_to_bounding_box_diagonal_ratio
                         ),
-                        min_inlier_ratio=parameters.minimum_inlier_ratio,
+                        minimum_inlier_ratio=parameters.minimum_inlier_ratio,
                     ),
                 )
             )
@@ -368,19 +363,19 @@ class ShapeEstimatorAnnotator(ThreadedAnnotator):
                     CylinderFitParameters(
                         distance_threshold=parameters.distance_threshold,
                         robust_loss=parameters.robust_loss,
-                        max_radius=parameters.max_cylinder_radius_meters,
-                        max_height=parameters.max_cylinder_height_meters,
-                        max_radius_to_bbox_diagonal_ratio=(
-                            parameters.max_cylinder_radius_to_bbox_diagonal_ratio
+                        maximum_radius=parameters.maximum_cylinder_radius_meters,
+                        maximum_height=parameters.maximum_cylinder_height_meters,
+                        maximum_radius_to_bounding_box_diagonal_ratio=(
+                            parameters.maximum_cylinder_radius_to_bounding_box_diagonal_ratio
                         ),
-                        max_radius_to_cross_section_extent_ratio=(
-                            parameters.max_cylinder_radius_to_cross_section_extent_ratio
+                        maximum_radius_to_cross_section_extent_ratio=(
+                            parameters.maximum_cylinder_radius_to_cross_section_extent_ratio
                         ),
-                        max_axis_center_distance_to_bbox_diagonal_ratio=(
-                            parameters.max_cylinder_center_distance_to_bbox_diagonal_ratio
+                        maximum_axis_center_distance_to_bounding_box_diagonal_ratio=(
+                            parameters.maximum_cylinder_center_distance_to_bounding_box_diagonal_ratio
                         ),
-                        min_inlier_ratio=parameters.cylinder_minimum_inlier_ratio,
-                        max_initializations=parameters.cylinder_max_initializations,
+                        minimum_inlier_ratio=parameters.cylinder_minimum_inlier_ratio,
+                        maximum_initializations=parameters.cylinder_maximum_initializations,
                         consensus_trials=parameters.cylinder_consensus_trials,
                         inlier_polishing_iterations=(
                             parameters.cylinder_inlier_polishing_iterations
@@ -395,8 +390,8 @@ class ShapeEstimatorAnnotator(ThreadedAnnotator):
                     CUBOID_FIT_ADAPTER,
                     CuboidFitParameters(
                         distance_threshold=parameters.cuboid_distance_threshold,
-                        max_extent=parameters.max_cuboid_extent_meters,
-                        min_inlier_ratio=parameters.cuboid_minimum_inlier_ratio,
+                        maximum_extent=parameters.maximum_cuboid_extent_meters,
+                        minimum_inlier_ratio=parameters.cuboid_minimum_inlier_ratio,
                     ),
                 )
             )
@@ -405,6 +400,7 @@ class ShapeEstimatorAnnotator(ThreadedAnnotator):
 
     def _record_shape_candidate(
         self,
+        *,
         candidates: list[FittedShape],
         object_hypothesis: ObjectHypothesis,
         shape_name: str,
@@ -419,10 +415,12 @@ class ShapeEstimatorAnnotator(ThreadedAnnotator):
             return
 
         candidates.append(fit_result)
-        self._log_candidate_metrics(object_hypothesis, fit_result)
+        self._log_candidate_metrics(
+            object_hypothesis=object_hypothesis, fit_result=fit_result
+        )
 
     def _postprocess_shape_candidate(
-        self, fit_result: FittedShape | None, points: np.ndarray
+        self, *, fit_result: FittedShape | None, points: np.ndarray
     ) -> FittedShape | None:
         """Apply annotator-level stabilization policies to fitted shape candidates."""
         if isinstance(fit_result, CylinderFit):
@@ -442,21 +440,21 @@ class ShapeEstimatorAnnotator(ThreadedAnnotator):
         return CylinderFitConstraints(
             distance_threshold=self.descriptor.parameters.distance_threshold,
             robust_loss=self.descriptor.parameters.robust_loss,
-            max_radius=self.descriptor.parameters.max_cylinder_radius_meters,
-            max_height=self.descriptor.parameters.max_cylinder_height_meters,
+            max_radius=self.descriptor.parameters.maximum_cylinder_radius_meters,
+            max_height=self.descriptor.parameters.maximum_cylinder_height_meters,
             max_radius_to_bbox_diagonal_ratio=(
-                self.descriptor.parameters.max_cylinder_radius_to_bbox_diagonal_ratio
+                self.descriptor.parameters.maximum_cylinder_radius_to_bounding_box_diagonal_ratio
             ),
             max_radius_to_cross_section_extent_ratio=(
-                self.descriptor.parameters.max_cylinder_radius_to_cross_section_extent_ratio
+                self.descriptor.parameters.maximum_cylinder_radius_to_cross_section_extent_ratio
             ),
             max_axis_center_distance_to_bbox_diagonal_ratio=(
-                self.descriptor.parameters.max_cylinder_center_distance_to_bbox_diagonal_ratio
+                self.descriptor.parameters.maximum_cylinder_center_distance_to_bounding_box_diagonal_ratio
             ),
         )
 
     def _select_best_shape_candidate(
-        self, candidates: list[FittedShape]
+        self, *, candidates: list[FittedShape]
     ) -> FittedShape | None:
         """Select the best shape candidate using descriptor preferences."""
         return select_best_shape(
@@ -478,7 +476,7 @@ class ShapeEstimatorAnnotator(ThreadedAnnotator):
         )
 
     def _prepare_point_cloud(
-        self, point_cloud: o3d.geometry.PointCloud
+        self, *, point_cloud: o3d.geometry.PointCloud
     ) -> tuple[o3d.geometry.PointCloud, np.ndarray]:
         """Return a filtered point cloud and retained index mapping."""
         filtered_cloud = copy.deepcopy(point_cloud)
@@ -498,7 +496,7 @@ class ShapeEstimatorAnnotator(ThreadedAnnotator):
         return filtered_cloud, retained_point_indices
 
     def _stabilize_cylinder_axis_if_tilted(
-        self, cylinder_fit: CylinderFit, points: np.ndarray
+        self, *, cylinder_fit: CylinderFit, points: np.ndarray
     ) -> CylinderFit:
         """Stabilize cylinder axis using principal axes and optional upright prior."""
         if not self.descriptor.parameters.stabilize_cylinder_axis_with_principal_axis:
@@ -510,7 +508,9 @@ class ShapeEstimatorAnnotator(ThreadedAnnotator):
             cylinder_fit=cylinder_fit,
             points=points,
         )
-        selected_candidate = self._select_cylinder_axis_candidate(candidate_fits)
+        selected_candidate = self._select_cylinder_axis_candidate(
+            candidate_fits=candidate_fits
+        )
         if selected_candidate.source == "original":
             return cylinder_fit
 
@@ -527,25 +527,30 @@ class ShapeEstimatorAnnotator(ThreadedAnnotator):
         return selected_candidate.fit
 
     def _refit_cylinder_axis_candidates(
-        self, cylinder_fit: CylinderFit, points: np.ndarray
+        self, *, cylinder_fit: CylinderFit, points: np.ndarray
     ) -> list[CylinderAxisCandidate]:
         """Refit configured cylinder axis candidates and include the original fit."""
         candidate_fits: list[CylinderAxisCandidate] = [
             CylinderAxisCandidate(
                 source="original",
-                axis_direction=self._normalized_vector(cylinder_fit.axis_direction),
+                axis_direction=self._normalized_vector(
+                    vector=cylinder_fit.axis_direction
+                ),
                 fit=cylinder_fit,
             )
         ]
 
-        for source, axis_direction in self._collect_cylinder_axis_candidates(points):
+        for source, axis_direction in self._collect_cylinder_axis_candidates(
+            points=points
+        ):
             aligned_axis_direction = self._align_axis_with_reference(
                 axis_direction=axis_direction,
                 reference_axis_direction=cylinder_fit.axis_direction,
             )
             if (
                 self._axis_angle_degrees(
-                    cylinder_fit.axis_direction, aligned_axis_direction
+                    first_axis=cylinder_fit.axis_direction,
+                    second_axis=aligned_axis_direction,
                 )
                 < 1.0
             ):
@@ -573,7 +578,7 @@ class ShapeEstimatorAnnotator(ThreadedAnnotator):
         return candidate_fits
 
     def _align_axis_with_reference(
-        self, axis_direction: np.ndarray, reference_axis_direction: np.ndarray
+        self, *, axis_direction: np.ndarray, reference_axis_direction: np.ndarray
     ) -> np.ndarray:
         """Return an axis direction flipped to agree with a reference direction."""
         aligned_axis_direction = np.asarray(axis_direction, dtype=np.float64).copy()
@@ -583,12 +588,14 @@ class ShapeEstimatorAnnotator(ThreadedAnnotator):
 
     def _should_accept_stabilized_cylinder_axis(
         self,
+        *,
         original_fit: CylinderFit,
         selected_candidate: CylinderAxisCandidate,
     ) -> bool:
         """Return whether a stabilized cylinder candidate should replace the original."""
         axis_deviation_degrees = self._axis_angle_degrees(
-            original_fit.axis_direction, selected_candidate.axis_direction
+            first_axis=original_fit.axis_direction,
+            second_axis=selected_candidate.axis_direction,
         )
         if (
             axis_deviation_degrees
@@ -599,7 +606,7 @@ class ShapeEstimatorAnnotator(ThreadedAnnotator):
 
         minimum_accepted_score = (
             original_fit.score
-            - self.descriptor.parameters.cylinder_axis_stabilization_max_score_drop
+            - self.descriptor.parameters.cylinder_axis_stabilization_maximum_score_drop
         )
         if selected_candidate.fit.score < minimum_accepted_score:
             return False
@@ -608,6 +615,7 @@ class ShapeEstimatorAnnotator(ThreadedAnnotator):
 
     def _log_stabilized_cylinder_axis(
         self,
+        *,
         original_fit: CylinderFit,
         selected_candidate: CylinderAxisCandidate,
     ) -> None:
@@ -615,22 +623,23 @@ class ShapeEstimatorAnnotator(ThreadedAnnotator):
         if not self.descriptor.parameters.log_candidate_metrics:
             return
         axis_deviation_degrees = self._axis_angle_degrees(
-            original_fit.axis_direction, selected_candidate.axis_direction
+            first_axis=original_fit.axis_direction,
+            second_axis=selected_candidate.axis_direction,
         )
-        self.rk_logger.info(
+        logger.info(
             f"{self.name} stabilized cylinder axis: "
             f"source={selected_candidate.source}, "
-            f"deviation={axis_deviation_degrees:.2f}deg, "
+            f"deviation={axis_deviation_degrees:.2f} degrees, "
             f"score_before={original_fit.score:.3f}, "
             f"score_after={selected_candidate.fit.score:.3f}"
         )
 
     def _collect_cylinder_axis_candidates(
-        self, points: np.ndarray
+        self, *, points: np.ndarray
     ) -> list[tuple[str, np.ndarray]]:
         """Return candidate cylinder axis directions for stabilization."""
         candidate_axes: list[tuple[str, np.ndarray]] = []
-        principal_axes = self._point_cloud_principal_axes(points)
+        principal_axes = self._point_cloud_principal_axes(points=points)
         for principal_axis_index, principal_axis in enumerate(principal_axes):
             candidate_axes.append(
                 (f"principal_axis_{principal_axis_index + 1}", principal_axis)
@@ -642,13 +651,17 @@ class ShapeEstimatorAnnotator(ThreadedAnnotator):
 
         distinct_axes: list[tuple[str, np.ndarray]] = []
         for source, axis_direction in candidate_axes:
-            if self._contains_similar_axis_direction(distinct_axes, axis_direction):
+            if self._contains_similar_axis_direction(
+                existing_axis_candidates=distinct_axes,
+                candidate_axis_direction=axis_direction,
+            ):
                 continue
             distinct_axes.append((source, axis_direction))
         return distinct_axes
 
     def _contains_similar_axis_direction(
         self,
+        *,
         existing_axis_candidates: list[tuple[str, np.ndarray]],
         candidate_axis_direction: np.ndarray,
         similarity_threshold_degrees: float = 8.0,
@@ -656,7 +669,7 @@ class ShapeEstimatorAnnotator(ThreadedAnnotator):
         """Return whether candidate axis is similar to one axis already in the list."""
         for _, existing_axis_direction in existing_axis_candidates:
             angle = self._axis_angle_degrees(
-                existing_axis_direction, candidate_axis_direction
+                first_axis=existing_axis_direction, second_axis=candidate_axis_direction
             )
             if angle <= similarity_threshold_degrees:
                 return True
@@ -673,10 +686,10 @@ class ShapeEstimatorAnnotator(ThreadedAnnotator):
         )
         if np.linalg.norm(preferred_axis_direction) < 1e-9:
             return None
-        return self._normalized_vector(preferred_axis_direction)
+        return self._normalized_vector(vector=preferred_axis_direction)
 
     def _select_cylinder_axis_candidate(
-        self, candidate_fits: list[CylinderAxisCandidate]
+        self, *, candidate_fits: list[CylinderAxisCandidate]
     ) -> CylinderAxisCandidate:
         """Select one cylinder axis candidate by score and optional upright preference."""
         best_candidate_by_score = max(
@@ -705,29 +718,30 @@ class ShapeEstimatorAnnotator(ThreadedAnnotator):
             close_candidates,
             key=lambda candidate: (
                 self._axis_angle_degrees(
-                    candidate.axis_direction, preferred_axis_direction
+                    first_axis=candidate.axis_direction,
+                    second_axis=preferred_axis_direction,
                 ),
                 -candidate.fit.score,
             ),
         )
 
-    def _point_cloud_principal_axes(self, points: np.ndarray) -> list[np.ndarray]:
+    def _point_cloud_principal_axes(self, *, points: np.ndarray) -> list[np.ndarray]:
         """Return principal point-cloud axes sorted by descending variance."""
         centered_points = points - points.mean(axis=0)
         covariance_matrix = np.cov(centered_points.T)
         eigenvalues, eigenvectors = np.linalg.eigh(covariance_matrix)
         sorted_indices = np.argsort(eigenvalues)[::-1]
         return [
-            self._normalized_vector(eigenvectors[:, axis_index])
+            self._normalized_vector(vector=eigenvectors[:, axis_index])
             for axis_index in sorted_indices
         ]
 
     def _axis_angle_degrees(
-        self, first_axis: np.ndarray, second_axis: np.ndarray
+        self, *, first_axis: np.ndarray, second_axis: np.ndarray
     ) -> float:
         """Return unsigned angle in degrees between two axis directions."""
-        normalized_first_axis = self._normalized_vector(first_axis)
-        normalized_second_axis = self._normalized_vector(second_axis)
+        normalized_first_axis = self._normalized_vector(vector=first_axis)
+        normalized_second_axis = self._normalized_vector(vector=second_axis)
         cosine = float(
             np.clip(
                 np.abs(np.dot(normalized_first_axis, normalized_second_axis)),
@@ -737,7 +751,7 @@ class ShapeEstimatorAnnotator(ThreadedAnnotator):
         )
         return float(np.degrees(np.arccos(cosine)))
 
-    def _normalized_vector(self, vector: np.ndarray) -> np.ndarray:
+    def _normalized_vector(self, *, vector: np.ndarray) -> np.ndarray:
         """Return normalized vector with safe fallback for near-zero norm."""
         norm = float(np.linalg.norm(vector))
         if norm < 1e-9:
@@ -745,7 +759,7 @@ class ShapeEstimatorAnnotator(ThreadedAnnotator):
         return np.asarray(vector, dtype=np.float64) / norm
 
     def _stabilize_cuboid_orientation_if_ambiguous(
-        self, cuboid_fit: CuboidFit, points: np.ndarray
+        self, *, cuboid_fit: CuboidFit, points: np.ndarray
     ) -> CuboidFit:
         """Stabilize in-plane cuboid orientation for near-square visible faces."""
         if not self.descriptor.parameters.stabilize_ambiguous_cuboid_orientation:
@@ -756,7 +770,7 @@ class ShapeEstimatorAnnotator(ThreadedAnnotator):
             smallest_axis_index,
             first_in_plane_axis_index,
             second_in_plane_axis_index,
-        ) = self._cuboid_orientation_axis_indices(extents)
+        ) = self._cuboid_orientation_axis_indices(extents=extents)
 
         if not self._cuboid_in_plane_orientation_is_ambiguous(
             extents=extents,
@@ -782,7 +796,7 @@ class ShapeEstimatorAnnotator(ThreadedAnnotator):
         )
 
     def _cuboid_orientation_axis_indices(
-        self, extents: np.ndarray
+        self, *, extents: np.ndarray
     ) -> tuple[int, int, int]:
         """Return normal-axis index followed by the two in-plane axis indices."""
         smallest_axis_index = int(np.argmin(extents))
@@ -797,6 +811,7 @@ class ShapeEstimatorAnnotator(ThreadedAnnotator):
 
     def _cuboid_in_plane_orientation_is_ambiguous(
         self,
+        *,
         extents: np.ndarray,
         first_in_plane_axis_index: int,
         second_in_plane_axis_index: int,
@@ -814,6 +829,7 @@ class ShapeEstimatorAnnotator(ThreadedAnnotator):
 
     def _stabilized_cuboid_rotation_matrix(
         self,
+        *,
         rotation_matrix: np.ndarray,
         smallest_axis_index: int,
         first_in_plane_axis_index: int,
@@ -822,7 +838,9 @@ class ShapeEstimatorAnnotator(ThreadedAnnotator):
         """Return a cuboid rotation matrix with canonical in-plane axes."""
         normal_axis = rotation_matrix[:, smallest_axis_index]
         normal_axis = normal_axis / max(np.linalg.norm(normal_axis), 1e-9)
-        projected_reference_axis = self._first_projected_reference_axis(normal_axis)
+        projected_reference_axis = self._first_projected_reference_axis(
+            normal_axis=normal_axis
+        )
         if projected_reference_axis is None:
             return None
 
@@ -848,7 +866,7 @@ class ShapeEstimatorAnnotator(ThreadedAnnotator):
         return stabilized_rotation_matrix
 
     def _first_projected_reference_axis(
-        self, normal_axis: np.ndarray
+        self, *, normal_axis: np.ndarray
     ) -> np.ndarray | None:
         """Return the first global reference axis that projects onto the cuboid plane."""
         reference_axes = [
@@ -857,13 +875,16 @@ class ShapeEstimatorAnnotator(ThreadedAnnotator):
             np.asarray([0.0, 0.0, 1.0], dtype=np.float64),
         ]
         for reference_axis in reference_axes:
-            candidate_axis = self._project_axis_onto_plane(reference_axis, normal_axis)
+            candidate_axis = self._project_axis_onto_plane(
+                axis=reference_axis, plane_normal=normal_axis
+            )
             if np.linalg.norm(candidate_axis) > 1e-6:
                 return candidate_axis
         return None
 
     def _canonical_cuboid_plane_axes(
         self,
+        *,
         projected_reference_axis: np.ndarray,
         normal_axis: np.ndarray,
         original_first_axis: np.ndarray,
@@ -889,6 +910,7 @@ class ShapeEstimatorAnnotator(ThreadedAnnotator):
 
     def _refit_cuboid_or_keep_original(
         self,
+        *,
         cuboid_fit: CuboidFit,
         points: np.ndarray,
         stabilized_rotation_matrix: np.ndarray,
@@ -901,7 +923,7 @@ class ShapeEstimatorAnnotator(ThreadedAnnotator):
                 cuboid_fit.inlier_indices, dtype=np.int64
             ),
             distance_threshold=self.descriptor.parameters.cuboid_distance_threshold,
-            max_extent=self.descriptor.parameters.max_cuboid_extent_meters,
+            max_extent=self.descriptor.parameters.maximum_cuboid_extent_meters,
             min_inlier_ratio=self.descriptor.parameters.cuboid_minimum_inlier_ratio,
         )
         if stabilized_fit is None:
@@ -909,7 +931,7 @@ class ShapeEstimatorAnnotator(ThreadedAnnotator):
         return stabilized_fit
 
     def _project_axis_onto_plane(
-        self, axis: np.ndarray, plane_normal: np.ndarray
+        self, *, axis: np.ndarray, plane_normal: np.ndarray
     ) -> np.ndarray:
         """Project axis onto the plane orthogonal to the given plane normal."""
         return np.asarray(axis, dtype=np.float64) - float(
@@ -918,6 +940,7 @@ class ShapeEstimatorAnnotator(ThreadedAnnotator):
 
     def _map_to_object_indices(
         self,
+        *,
         object_hypothesis: ObjectHypothesis,
         local_indices: np.ndarray,
     ) -> list[int]:
@@ -942,6 +965,7 @@ class ShapeEstimatorAnnotator(ThreadedAnnotator):
 
     def _create_visualization_geometries(
         self,
+        *,
         object_hypothesis: ObjectHypothesis,
         filtered_cloud: o3d.geometry.PointCloud,
         best_fit: FittedShape,
@@ -955,8 +979,8 @@ class ShapeEstimatorAnnotator(ThreadedAnnotator):
             cloud=filtered_cloud,
             inlier_indices=best_fit.inlier_indices,
         )
-        fit_geometry = fit_adapter.to_o3d_geometry(best_fit)
-        frame_geometry = fit_adapter.to_coordinate_frame(best_fit)
+        fit_geometry = fit_adapter.to_o3d_geometry(fit_result=best_fit)
+        frame_geometry = fit_adapter.to_coordinate_frame(fit_result=best_fit)
 
         return [
             {
@@ -974,7 +998,7 @@ class ShapeEstimatorAnnotator(ThreadedAnnotator):
         ]
 
     def _create_inlier_colored_cloud(
-        self, cloud: o3d.geometry.PointCloud, inlier_indices: np.ndarray
+        self, *, cloud: o3d.geometry.PointCloud, inlier_indices: np.ndarray
     ) -> o3d.geometry.PointCloud:
         """Return a copy of the cloud with inliers and outliers color coded."""
         colored_cloud = copy.deepcopy(cloud)
@@ -988,6 +1012,7 @@ class ShapeEstimatorAnnotator(ThreadedAnnotator):
 
     def _log_rejected_candidate(
         self,
+        *,
         object_hypothesis: ObjectHypothesis,
         shape_name: str,
     ) -> None:
@@ -997,28 +1022,28 @@ class ShapeEstimatorAnnotator(ThreadedAnnotator):
         if not self.descriptor.parameters.log_rejection_reasons:
             return
         object_name = object_hypothesis.id if object_hypothesis.id != "" else "object"
-        self.rk_logger.info(f"{self.name} rejected {shape_name} for {object_name}")
+        logger.info(f"{self.name} rejected {shape_name} for {object_name}")
 
     def _log_candidate_metrics(
-        self, object_hypothesis: ObjectHypothesis, fit_result: FittedShape
+        self, *, object_hypothesis: ObjectHypothesis, fit_result: FittedShape
     ) -> None:
         """Log shape candidate metrics for debugging."""
         if not self.descriptor.parameters.log_candidate_metrics:
             return
         object_name = object_hypothesis.id if object_hypothesis.id != "" else "object"
-        self.rk_logger.info(
+        logger.info(
             f"{self.name} candidate {object_name}: "
-            f"{adapter_for_fit(fit_result).summary(fit_result)}"
+            f"{adapter_for_fit(fit_result).summary(fit_result=fit_result)}"
         )
 
     def _log_selected_candidate(
-        self, object_hypothesis: ObjectHypothesis, fit_result: FittedShape
+        self, *, object_hypothesis: ObjectHypothesis, fit_result: FittedShape
     ) -> None:
         """Log selected candidate metrics for debugging."""
         if not self.descriptor.parameters.log_candidate_metrics:
             return
         object_name = object_hypothesis.id if object_hypothesis.id != "" else "object"
-        self.rk_logger.info(
+        logger.info(
             f"{self.name} selected {object_name}: "
-            f"{adapter_for_fit(fit_result).summary(fit_result)}"
+            f"{adapter_for_fit(fit_result).summary(fit_result=fit_result)}"
         )

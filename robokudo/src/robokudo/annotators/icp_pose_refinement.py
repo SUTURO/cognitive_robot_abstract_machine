@@ -19,19 +19,24 @@ The module uses:
    Currently limited to refining against a single pre-loaded model.
 """
 
+# %% Imports
 from __future__ import annotations
 
 import copy
 import math
+from dataclasses import dataclass, field
 from pathlib import Path
 from timeit import default_timer
 
 import numpy as np
 import open3d as o3d
+
 from py_trees.common import Status
 
-from robokudo.annotators.core import BaseAnnotator, ThreadedAnnotator
+from robokudo.annotators.core import ThreadedAnnotator
 from robokudo.cas import CASViews
+from robokudo.datastructures.annotator_descriptor import AnnotatorDescriptor
+from robokudo.datastructures.annotator_parameters import AnnotatorParameters
 from robokudo.types.annotation import PoseAnnotation
 from robokudo.types.scene import ObjectHypothesis
 from robokudo.utils.file_loader import FileLoader
@@ -42,8 +47,38 @@ from robokudo.utils.transform import (
     get_translation_from_transform_matrix,
 )
 
+# %% ICPPoseRefinement parameters
 
-class ICPPoseRefinementAnnotator(ThreadedAnnotator):
+
+@dataclass(kw_only=True)
+class ICPPoseRefinementParameters(AnnotatorParameters):
+    """Parameters for configuring model loading."""
+
+    ros_package_name: str | None = None
+    """If set, use use data_path as a relative path to self.ros_package_name"""
+
+    data_path: str | None = None
+    """Relative Path to the folder containing the models"""
+
+
+# %% ICPPoseRefinement descriptor
+
+
+@dataclass(kw_only=True)
+class ICPPoseRefinementDescriptor(AnnotatorDescriptor[ICPPoseRefinementParameters]):
+    """Declarative configuration of :class:`ICPPoseRefinementAnnotator`."""
+
+    parameters: ICPPoseRefinementParameters = field(
+        default_factory=ICPPoseRefinementParameters.from_defaults
+    )
+    """Effective settings initialized from application and annotator defaults."""
+
+
+# %% ICPPoseRefinement annotator
+
+
+@dataclass(kw_only=True, eq=False)
+class ICPPoseRefinementAnnotator(ThreadedAnnotator[ICPPoseRefinementDescriptor]):
     """Pose refinement using iterative closest point (ICP).
 
     This annotator:
@@ -62,40 +97,24 @@ class ICPPoseRefinementAnnotator(ThreadedAnnotator):
        Currently limited to refining against a single pre-loaded model.
     """
 
-    class Descriptor(BaseAnnotator.Descriptor):
-        """Configuration descriptor for ICP refinement."""
+    class_name_to_ply_model: dict[str, o3d.geometry.PointCloud] = field(
+        init=False, repr=False
+    )
+    """Reference point cloud loaded for each configured object class."""
 
-        class Parameters:
-            """Parameters for configuring model loading."""
+    annotator_deactivated: bool = field(init=False, repr=False)
+    """Whether unavailable model data prevents pose refinement."""
 
-            def __init__(self) -> None:
-                self.ros_pkg_path: str | None = None
-                """If set, use use data_path as a relative path to self.ros_pkg_path"""
-
-                self.data_path: str | None = None
-                """Relative Path to the folder containing the models"""
-
-        # Overwrite the parameters explicitly to enable auto-completion
-        parameters = Parameters()
-
-    def __init__(
-        self,
-        name: str = "ICPPoseRefinementAnnotator",
-        descriptor: ICPPoseRefinementAnnotator.Descriptor | None = None,
-    ) -> None:
-        """Initialize the ICP pose refiner.
-
-        :param name: Name of this annotator instance
-        :param descriptor: Configuration descriptor
-        """
-        super().__init__(name, descriptor)
+    def __post_init__(self) -> None:
+        """Initialize annotator resources after :meth:`robokudo.annotators.core.ThreadedAnnotator.__post_init__`."""
+        super().__post_init__()
         self.rk_logger.debug("%s.__init__()" % self.__class__.__name__)
 
         # Data structure for available classes -> PLY files
         self.class_name_to_ply_model = dict()
 
         # Load PLY PointClouds (not Meshes!) for all objects
-        ply_path = self.get_model_path("JeroenCup")
+        ply_path = self.get_model_path(class_name="JeroenCup")
         if ply_path is None or not ply_path.exists():
             self.rk_logger.error("Couldn't lookup model path. Deactivating Annotator.")
             self.annotator_deactivated = True
@@ -105,7 +124,7 @@ class ICPPoseRefinementAnnotator(ThreadedAnnotator):
             self.class_name_to_ply_model["JeroenCup"] = ply_model
 
     # TODO Rewrite this so that we can load multiple files from the directory at once
-    def get_model_path(self, class_name: str = "") -> Path | None:
+    def get_model_path(self, *, class_name: str = "") -> Path | None:
         """Get path to PLY model file.
 
         Resolves model path using:
@@ -116,12 +135,12 @@ class ICPPoseRefinementAnnotator(ThreadedAnnotator):
         :param class_name: Name of object class to load model for
         :return: Path to PLY file or None if not found
         """
-        if self.descriptor.parameters.ros_pkg_path is not None:
-            # if using ros_pkg_path, data_path has to be set as well!
+        if self.descriptor.parameters.ros_package_name is not None:
+            # if using ros_package_name, data_path has to be set as well!
             assert self.descriptor.parameters.data_path is not None
 
             data_folder_path = FileLoader.get_path_to_file_in_ros_package(
-                ros_pkg_name=self.descriptor.parameters.ros_pkg_path,
+                ros_package_name=self.descriptor.parameters.ros_package_name,
                 relative_path=self.descriptor.parameters.data_path,
             )
         elif self.descriptor.parameters.data_path is not None:
@@ -167,11 +186,11 @@ class ICPPoseRefinementAnnotator(ThreadedAnnotator):
             error_message = (
                 f"{type(self).__name__} couldn't find model files and is deactivated."
             )
-            self.rk_logger.warn(error_message)
+            self.rk_logger.warning(error_message)
             self.feedback_message = error_message
             return Status.SUCCESS  # Don't fail the whole pipeline
 
-        cloud = self.get_cas().get(CASViews.CLOUD)
+        cloud = self.get_cas().get(view_name=CASViews.CLOUD)
         annotations = self.get_cas().annotations
         geometries_to_visualize = []
 
@@ -230,10 +249,6 @@ class ICPPoseRefinementAnnotator(ThreadedAnnotator):
                     {"name": "Initial Pose Estimate", "geometry": ply_model}
                 )
 
-                # evaluation = o3d.pipelines.registration.evaluate_registration(
-                #     ply_model, cluster_cloud, thresh, icp_transform_init)
-                # self.rk_logger.info(evaluation)
-
                 # We'll now go through our pose variants, register them after each other and then check which has the
                 # highest fitness
                 pose_variant_registration_results = []
@@ -256,7 +271,6 @@ class ICPPoseRefinementAnnotator(ThreadedAnnotator):
                     pose_variant_registration_results.append(
                         (reg_p2p, pose_variant, description)
                     )
-                    # self.rk_logger.info(reg_p2p)
 
                 best_registration_result = None
                 best_registration_result_idx = 0
@@ -306,7 +320,7 @@ class ICPPoseRefinementAnnotator(ThreadedAnnotator):
                 refined_pose_annotation.rotation = list(
                     get_quaternion_from_transform_matrix(refined_transformation)
                 )
-                refined_pose_annotation.source = type(self).__name__
+                refined_pose_annotation.source = self.get_class_name()
 
                 object_hypothesis.annotations.append(refined_pose_annotation)
 
@@ -316,7 +330,7 @@ class ICPPoseRefinementAnnotator(ThreadedAnnotator):
         ]
         vis_geometries.extend(geometries_to_visualize)
 
-        self.get_annotator_output_struct().set_geometries(vis_geometries)
+        self.get_annotator_output_struct().set_geometries(geometries=vis_geometries)
 
         end_timer = default_timer()
         self.feedback_message = f"Processing took {(end_timer - start_timer):.4f}s"

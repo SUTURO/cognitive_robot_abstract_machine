@@ -73,12 +73,12 @@ class ContactRecordingSimulation(MujocoSim):
         the robot's body.
         """
 
-    def step_simulation(self, duration: timedelta) -> None:
+    def step_simulation(self, *, duration: timedelta) -> None:
         """
         :meth:`MujocoSim.step_simulation`, after which the bodies of the scene that
         touch the robot are added to :attr:`scene_bodies_touched_by`.
         """
-        super().step_simulation(duration)
+        super().step_simulation(duration=duration)
         robot_body_names = {body.name.name for body in self.robot.bodies}
         for robot_body_name in robot_body_names:
             touched = self.simulator.get_contact_bodies(
@@ -137,7 +137,7 @@ class SearchRun:
         """
         :return: The HSR that searched.
         """
-        [robot] = self.world.get_semantic_annotations_by_type(HSRB)
+        [robot] = self.world.get_semantic_annotations_by_type(semantic_annotation_type=HSRB)
         return robot
 
 
@@ -156,7 +156,7 @@ def search_run(search_demo: ModuleType) -> SearchRun:
             lambda world: ContactRecordingSimulation(
                 world=world,
                 headless=True,
-                robot=world.get_semantic_annotations_by_type(HSRB)[0],
+                robot=world.get_semantic_annotations_by_type(semantic_annotation_type=HSRB)[0],
                 scene_bodies_touched_by=scene_bodies_touched_by,
             ),
         )
@@ -178,15 +178,15 @@ def test_the_hsr_lifts_the_milk_off_the_surface_it_found_it_on(
     The milk ends above the top of the surface the search found it on.
     """
     world = search_run.world
-    [milk] = world.get_semantic_annotations_by_type(Milk)
+    [milk] = world.get_semantic_annotations_by_type(semantic_annotation_type=Milk)
     milk_bottom = (
-        milk.root.collision.as_bounding_box_collection_in_frame(world.root)
+        milk.root.collision.bounding_box_collection_in_frame(reference_frame=world.root)
         .bounding_box()
         .min_z
     )
     surface_top = (
-        search_run.demonstration.search.found_surface.root.collision.as_bounding_box_collection_in_frame(
-            world.root
+        search_run.demonstration.search.found_surface.root.collision.bounding_box_collection_in_frame(
+            reference_frame=world.root
         )
         .bounding_box()
         .max_z
@@ -201,7 +201,7 @@ def test_the_hand_touches_nothing_but_the_milk(search_run: SearchRun) -> None:
     before it reaches over the edge, rather than scrape the counter, the dishwasher
     handle and the cabinet front on the way.
     """
-    [milk] = search_run.world.get_semantic_annotations_by_type(Milk)
+    [milk] = search_run.world.get_semantic_annotations_by_type(semantic_annotation_type=Milk)
     [arm] = search_run.robot.all_arms
 
     assert set().union(
@@ -219,7 +219,7 @@ def test_the_robot_touches_no_wall(search_run: SearchRun) -> None:
     """
     wall_body_names = {
         body.name.name
-        for wall in search_run.world.get_semantic_annotations_by_type(Wall)
+        for wall in search_run.world.get_semantic_annotations_by_type(semantic_annotation_type=Wall)
         for body in wall.bodies
     }
 

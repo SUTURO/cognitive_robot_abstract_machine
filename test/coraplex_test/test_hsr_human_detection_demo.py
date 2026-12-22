@@ -57,10 +57,10 @@ def test_robot_turns_towards_the_human_on_its_left(human_demo: ModuleType) -> No
     """
     demonstration = human_demo.HumanDetectionDemonstration(headless=True)
     world = demonstration.run()
-    [human] = world.get_semantic_annotations_by_type(Human)
-    [camera] = world.get_semantic_annotations_by_type(HSRBHeadRGBDCamera)
-    [robot] = world.get_semantic_annotations_by_type(HSRB)
-    robot_to_human = world.compute_forward_kinematics_np(robot.root, human.root)[:3, 3]
+    [human] = world.get_semantic_annotations_by_type(semantic_annotation_type=Human)
+    [camera] = world.get_semantic_annotations_by_type(semantic_annotation_type=HSRBHeadRGBDCamera)
+    [robot] = world.get_semantic_annotations_by_type(semantic_annotation_type=HSRB)
+    robot_to_human = world.compute_forward_kinematics_np(root=robot.root, tip=human.root)[:3, 3]
     human_position = human.root.global_transform.to_np()[:3, 3]
     assert human_position[:2] == pytest.approx(
         [0.0, demonstration.human_distance], abs=0.05

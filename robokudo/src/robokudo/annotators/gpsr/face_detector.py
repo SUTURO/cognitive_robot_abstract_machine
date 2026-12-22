@@ -5,6 +5,9 @@ Detection of faces in the color image, each turned into a human hypothesis.
 from __future__ import annotations
 
 # %% Imports
+from dataclasses import dataclass, field
+from robokudo.datastructures.annotator_descriptor import AnnotatorDescriptor
+from robokudo.datastructures.annotator_parameters import AnnotatorParameters
 import copy
 from timeit import default_timer
 
@@ -30,49 +33,53 @@ from robokudo.annotators.gpsr.exceptions import (
 
 
 # %% face detection
-class FaceDetector(robokudo.annotators.core.ThreadedAnnotator):
+@dataclass(kw_only=True)
+class FaceDetectorParameters(AnnotatorParameters):
+    """
+    Image scaling and face detection options.
+    """
+    scale_factor: float = 1.0
+    """
+    Image scale applied before face detection.
+    """
+    with_point_generation: bool = True
+    """
+    Whether to create a depth point cloud for each face.
+    """
+    generate_encodings: bool = True
+    """
+    Whether to generate face encodings.
+    """
+
+
+@dataclass(kw_only=True)
+class FaceDetectorDescriptor(AnnotatorDescriptor[FaceDetectorParameters]):
+    """
+    Configuration of face detection.
+    """
+    parameters: FaceDetectorParameters = field(
+        default_factory=FaceDetectorParameters.from_defaults
+    )
+    """
+    The settings of :class:`FaceDetector`, starting from the application defaults.
+    """
+
+
+class FaceDetector(robokudo.annotators.core.ThreadedAnnotator[FaceDetectorDescriptor]):
     """
     Detects faces in the color image with the face_recognition library, without identifying them.
     """
 
-    class Descriptor(robokudo.annotators.core.BaseAnnotator.Descriptor):
-        """
-        Configuration of face detection.
-        """
-
-        class Parameters:
-            """
-            Image scaling and face detection options.
-            """
-
-            def __init__(self) -> None:
-                """
-                Detect at the original image scale and generate points and encodings.
-                """
-                self.scale_factor: float = 1.0
-                """Image scale applied before face detection."""
-                self.with_point_generation: bool = True
-                """Whether to create a depth point cloud for each face."""
-                self.generate_encodings: bool = True
-                """Whether to generate face encodings."""
-
-        parameters = (
-            Parameters()
-        )  # overwrite the parameters explicitly to enable auto-completion
-        """
-        Default parameters on the class. Each descriptor instance gets its own copy.
-        """
-
     def __init__(
         self,
         name: str = "FaceDetector",
-        descriptor: FaceDetector.Descriptor | None = None,
+        descriptor: FaceDetectorDescriptor | None = None,
     ) -> None:
         """
         :param name: Name of this annotator in the tree.
         :param descriptor: Configuration of this annotator.
         """
-        super().__init__(name, descriptor)
+        super().__init__(name=name, descriptor=descriptor)
         self.rk_logger.debug("%s.__init__()" % self.get_class_name())
 
     @robokudo.utils.error_handling.catch_and_raise_to_blackboard
@@ -88,10 +95,10 @@ class FaceDetector(robokudo.annotators.core.ThreadedAnnotator):
         """
         start_timer = default_timer()
 
-        self.color = self.get_cas().get(CASViews.COLOR_IMAGE)
+        self.color = self.get_cas().get(view_name=CASViews.COLOR_IMAGE)
 
         if self.descriptor.parameters.with_point_generation:
-            self.depth = self.get_cas().get(CASViews.DEPTH_IMAGE)
+            self.depth = self.get_cas().get(view_name=CASViews.DEPTH_IMAGE)
             resized_color = None
             try:
                 resized_color = (
@@ -218,16 +225,16 @@ class FaceDetector(robokudo.annotators.core.ThreadedAnnotator):
             human_hypotheses,
             lambda human_hypothesis: f"Face-{human_hypothesis.id}",
         )
-        self.get_annotator_output_struct().set_image(visualization_image)
+        self.get_annotator_output_struct().set_image(img=visualization_image)
 
         if self.descriptor.parameters.with_point_generation:
             if len(visualization_clouds) > 0:
                 visualization_cloud = robokudo.utils.o3d_helper.concatenate_clouds(
                     visualization_clouds
                 )
-                self.get_annotator_output_struct().set_geometries(visualization_cloud)
+                self.get_annotator_output_struct().set_geometries(geometries=visualization_cloud)
             else:
-                self.get_annotator_output_struct().set_geometries([])
+                self.get_annotator_output_struct().set_geometries(geometries=[])
 
         end_timer = default_timer()
         self.feedback_message = f"Processing took {(end_timer - start_timer):.4f}s"

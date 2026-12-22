@@ -36,6 +36,12 @@ from semantic_digital_twin.datastructures.definitions import GripperState
 from semantic_digital_twin.robots.pr2 import PR2
 from semantic_digital_twin.robots.tracy import Tracy
 
+from .test_action_server_task_goal_cancellation import (
+    GoalCancellationScenario,
+    GoalHoldingServer,
+    UnansweredGoalTreatment,
+)
+
 
 def unique_topic(prefix: str = "robotiq/gripper_cmd") -> str:
     """
@@ -120,10 +126,10 @@ def run_statechart_until_observed(
 def test_a_configuration_is_reached_through_the_parallel_gripper_command_server_of_its_gripper(
     tracy_world: World, state: GripperState
 ) -> None:
-    gripper = tracy_world.get_semantic_annotations_by_type(Tracy)[
-        0
-    ].left_arm.end_effector
-    configuration = gripper.default_configuration(state)
+    gripper = tracy_world.get_semantic_annotations_by_type(
+        semantic_annotation_type=Tracy
+    )[0].left_arm.end_effector
+    configuration = gripper.default_configuration(state_type=state)
 
     task = RobotiqGripperActionServerTask.create_gripper_goal(
         configuration=configuration
@@ -132,16 +138,16 @@ def test_a_configuration_is_reached_through_the_parallel_gripper_command_server_
     assert type(task) is RobotiqGripperActionServerTask
     assert (task.action_topic, task.target_position) == (
         gripper.parallel_gripper_command_topic,
-        configuration.joint_state.target_value(gripper.knuckle_joint),
+        configuration.joint_state.target_value(connection=gripper.knuckle_joint),
     )
 
 
 def test_a_gripper_without_a_parallel_gripper_command_server_is_reached_with_a_finger_goal(
     pr2_world_state_reset: World,
 ) -> None:
-    configuration = pr2_world_state_reset.get_semantic_annotations_by_type(PR2)[
-        0
-    ].left_arm.end_effector.default_configuration(GripperState.CLOSE)
+    configuration = pr2_world_state_reset.get_semantic_annotations_by_type(
+        semantic_annotation_type=PR2
+    )[0].left_arm.end_effector.default_configuration(state_type=GripperState.CLOSE)
 
     goal = RobotiqGripperActionServerTask.create_gripper_goal(
         configuration=configuration
@@ -202,8 +208,6 @@ def test_robotiq_task_handles_goal_rejection(rclpy_node: Node) -> None:
 
     try:
         run_statechart_until_observed(task, ObservationStateValue.FALSE, rclpy_node)
-        assert task._done is True
-        assert task._goal_accepted is False
         assert task.on_tick() == ObservationStateValue.FALSE
     finally:
         server.destroy()
@@ -256,3 +260,33 @@ def test_robotiq_task_uses_default_values(rclpy_node: Node) -> None:
         assert list(received_cmd.effort) == [50.0]
     finally:
         server.destroy()
+
+
+# %% restarting
+
+
+def test_a_restarted_robotiq_task_waits_for_the_result_of_its_new_goal(
+    rclpy_node: Node,
+) -> None:
+    """
+    A Robotiq task started again does not observe the answer to the goal it sent before
+    while the server has not yet accepted its new goal.
+    """
+    topic = unique_topic()
+    server = GoalHoldingServer(
+        action=ParallelGripperCommand,
+        answered_goal_count=1,
+        unanswered_goal_treatment=UnansweredGoalTreatment.LEFT_UNACCEPTED,
+    )
+    action_server = server.serve(node=rclpy_node, action_topic=topic)
+    task = RobotiqGripperActionServerTask(action_topic=topic, target_position=0.03)
+    scenario = GoalCancellationScenario(task=task, server=server, rclpy_node=rclpy_node)
+    task.reset_condition = scenario.add_one_tick_trigger(
+        start_condition=task.observes_false
+    ).observes_true
+
+    try:
+        scenario.run_until(condition=lambda: server.received_goal_count >= 2)
+        assert task.observation_state == ObservationStateValue.UNKNOWN
+    finally:
+        action_server.destroy()

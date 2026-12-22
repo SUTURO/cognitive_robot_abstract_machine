@@ -73,7 +73,7 @@ class GenerateAllQueryResult(BaseAnnotator):
 
         :return: :attr:`Status.SUCCESS`.
         """
-        query = self.get_cas().get(CASViews.QUERY)
+        query = self.get_cas().get(view_name=CASViews.QUERY)
         queried_location = query.obj.location
         if queried_location == "":
             filter_by_room = False
@@ -148,6 +148,6 @@ class GenerateAllQueryResult(BaseAnnotator):
                 query_result.append(object_designator)
 
         result.res = query_result
-        QueryHandler.send_answer(result)
+        QueryHandler.send_answer(result=result)
         self.feedback_message = f"Sent result for {hypotheses_count} object hypotheses"
         return Status.SUCCESS

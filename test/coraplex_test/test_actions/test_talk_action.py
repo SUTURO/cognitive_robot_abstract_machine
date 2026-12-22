@@ -12,7 +12,7 @@ from dataclasses import dataclass, field
 
 import pytest
 import rclpy
-from example_interfaces.action import Fibonacci
+from json_msgs.action import JsonAction
 from krrood.adapters.json_serializer import from_json, to_json
 from krrood.patterns.called_positionally import called_positionally
 from krrood.patterns.classproperty import classproperty
@@ -43,10 +43,10 @@ from ...plan_running import robot_executor, run_plan, statechart_of
 
 
 @dataclass(eq=False, kw_only=True)
-class SpeechEngineCountingLetters(SpeechEngine):
+class SpeechEngineSendingText(SpeechEngine):
     """
-    A speech engine whose interfaces every ROS installation has, unlike the ones of a
-    real robot's speech engine: it is sent the number of letters of a sentence.
+    A speech engine whose interfaces the workspace's own ROS packages provide, unlike
+    the ones of a real robot's speech engine: it is sent each sentence as text.
     """
 
     @classproperty
@@ -67,18 +67,18 @@ class SpeechEngineCountingLetters(SpeechEngine):
 
     @classproperty
     def action_type(cls) -> str:
-        return "example_interfaces/action/Fibonacci"
+        return "json_msgs/action/JsonAction"
 
     @classmethod
     def create_goal(cls, *, goal_class: type, sentence: str) -> Any:
-        return goal_class(order=len(sentence))
+        return goal_class(goal=sentence)
 
 
 @dataclass(kw_only=True)
 class SpeechEngineServer:
     """
-    Serves the action of :class:`SpeechEngineCountingLetters` on a node of its own, and
-    says each sentence only once the test releases it.
+    Serves the action of :class:`SpeechEngineSendingText` on a node of its own, and says
+    each sentence only once the test releases it.
     """
 
     node: Node = field(
@@ -88,7 +88,7 @@ class SpeechEngineServer:
     The node the action is served on.
     """
 
-    received_goals: list[Fibonacci.Goal] = field(default_factory=list)
+    received_goals: list[JsonAction.Goal] = field(default_factory=list)
     """
     The goals sent to the speech engine, in order.
     """
@@ -116,8 +116,8 @@ class SpeechEngineServer:
         self.takes_sentences.set()
         ActionServer(
             self.node,
-            Fibonacci,
-            SpeechEngineCountingLetters.action_name,
+            JsonAction,
+            SpeechEngineSendingText.action_name,
             self.say,
             goal_callback=self.take_sentence,
         )
@@ -125,7 +125,7 @@ class SpeechEngineServer:
         threading.Thread(target=self.executor.spin, daemon=True).start()
 
     @called_positionally
-    def take_sentence(self, goal: Fibonacci.Goal) -> GoalResponse:
+    def take_sentence(self, goal: JsonAction.Goal) -> GoalResponse:
         """
         :param goal: The sentence sent.
         :return: Acceptance, once :attr:`takes_sentences` is set.
@@ -134,7 +134,7 @@ class SpeechEngineServer:
         return GoalResponse.ACCEPT
 
     @called_positionally
-    def say(self, goal_handle: ServerGoalHandle) -> Fibonacci.Result:
+    def say(self, goal_handle: ServerGoalHandle) -> JsonAction.Result:
         """
         :param goal_handle: The sentence to say.
         :return: The empty result, once :attr:`sentence_is_said` is set.
@@ -142,7 +142,7 @@ class SpeechEngineServer:
         self.received_goals.append(goal_handle.request)
         self.sentence_is_said.wait(timeout=5.0)
         goal_handle.succeed()
-        return Fibonacci.Result()
+        return JsonAction.Result()
 
     def stop(self) -> None:
         """
@@ -227,7 +227,7 @@ def test_a_real_robot_talks_through_its_own_speech_engine(
     plan = TalkAction(sentence="Hello, I am Toya.")
     executor = robot_executor(extensions)
 
-    executor.prepare(statechart_of(executor, plan))
+    executor.prepare(statechart=statechart_of(executor, plan))
 
     [task] = nodes_of_type(plan, SaySentence)
     assert task.speech_engine is robot.speech_engine
@@ -243,7 +243,7 @@ def test_a_real_robot_without_a_speech_engine_keeps_logging(
     plan = TalkAction(sentence="Hello.")
     executor = robot_executor(extensions)
 
-    executor.prepare(statechart_of(executor, plan))
+    executor.prepare(statechart=statechart_of(executor, plan))
 
     assert [type(node) for node in plan.descendants] == [LogSentence]
 
@@ -274,7 +274,7 @@ def test_the_speech_engine_is_sent_the_sentence(
     of the sentence.
     """
     task = built_say_sentence(
-        task=SaySentence(sentence="Hello.", speech_engine=SpeechEngineCountingLetters),
+        task=SaySentence(sentence="Hello.", speech_engine=SpeechEngineSendingText),
         ros_node=rclpy_node,
     )
     speech_engine_server.sentence_is_said.set()
@@ -285,8 +285,8 @@ def test_the_speech_engine_is_sent_the_sentence(
         ObservationStateValue.TRUE
     )
     assert speech_engine_server.received_goals == [
-        SpeechEngineCountingLetters.create_goal(
-            goal_class=Fibonacci.Goal, sentence=task.sentence
+        SpeechEngineSendingText.create_goal(
+            goal_class=JsonAction.Goal, sentence=task.sentence
         )
     ]
 
@@ -298,7 +298,7 @@ def test_the_task_succeeds_only_once_the_sentence_is_said(
     A sentence that follows starts only after this one, instead of cutting it off.
     """
     task = built_say_sentence(
-        task=SaySentence(sentence="Hello.", speech_engine=SpeechEngineCountingLetters),
+        task=SaySentence(sentence="Hello.", speech_engine=SpeechEngineSendingText),
         ros_node=rclpy_node,
     )
     task.on_start()
@@ -321,7 +321,7 @@ def test_a_sentence_no_speech_engine_takes_is_left_unsaid(rclpy_node, caplog) ->
     task = built_say_sentence(
         task=SaySentence(
             sentence="Hello.",
-            speech_engine=SpeechEngineCountingLetters,
+            speech_engine=SpeechEngineSendingText,
             server_timeout=0.1,
         ),
         ros_node=rclpy_node,
@@ -346,7 +346,7 @@ def test_a_sentence_the_speech_engine_never_takes_is_left_unsaid(
     task = built_say_sentence(
         task=SaySentence(
             sentence="Hello.",
-            speech_engine=SpeechEngineCountingLetters,
+            speech_engine=SpeechEngineSendingText,
             server_timeout=0.2,
         ),
         ros_node=rclpy_node,
