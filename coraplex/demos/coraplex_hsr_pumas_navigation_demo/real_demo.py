@@ -20,7 +20,7 @@ from coraplex.robot_plans.actions.core.navigation import NavigateAction
 from cramph.context import StatechartContext
 from cramph.statechart import Statechart
 from demo import IslandCornerDemonstration, main
-from krrood_spatial_math.spatial_types import Pose2D
+from krrood_spatial_math.spatial_types_2_dimensional import Pose2Dimensional
 from semantic_digital_twin.world import World
 
 # %% the demonstration
@@ -32,8 +32,8 @@ class MapPointDemonstration(IslandCornerDemonstration):
     The HSR drives to :attr:`map_goal` and stops there, in a world without the kitchen.
     """
 
-    map_goal: Pose2D = field(
-        default_factory=lambda: Pose2D.from_xy_yaw(x=4.24, y=-0.858, yaw=np.pi / 2)
+    map_goal: Pose2Dimensional = field(
+        default_factory=lambda: Pose2Dimensional.from_xy_yaw(x=4.24, y=-0.858, yaw=np.pi / 2)
     )
     """
     Where the base drives to, in the map frame of ``apartment_master1``, facing north.
@@ -58,7 +58,7 @@ class MapPointDemonstration(IslandCornerDemonstration):
         statechart = Statechart(context=context)
         statechart.add_node(
             node=NavigateAction(
-                planar_goal_pose=Pose2D.from_xy_yaw(
+                planar_goal_pose=Pose2Dimensional.from_xy_yaw(
                     x=self.map_goal.x,
                     y=self.map_goal.y,
                     yaw=self.map_goal.yaw,

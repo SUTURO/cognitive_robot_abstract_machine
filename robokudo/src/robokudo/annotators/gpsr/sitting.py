@@ -5,6 +5,9 @@ Keypoint rule for the sitting posture.
 from __future__ import annotations
 
 # %% Imports
+from dataclasses import dataclass, field
+from robokudo.datastructures.annotator_descriptor import AnnotatorDescriptor
+from robokudo.datastructures.annotator_parameters import AnnotatorParameters
 import copy
 from enum import StrEnum
 from timeit import default_timer
@@ -48,7 +51,70 @@ class HumanPosture(StrEnum):
 # %% sitting rule
 
 
-class HumanSittingAnnotator(BaseAnnotator):
+@dataclass(kw_only=True)
+class HumanSittingAnnotatorParameters(AnnotatorParameters):
+    """
+    Thresholds of the sitting rule.
+    """
+    raise_on_failure: bool = False
+    """
+    Whether a failure raises an error.
+    """
+    keypoint_confidence_threshold: float = 0.5
+    """
+    Smallest confidence of a keypoint for the rule to trust it.
+    """
+    maximum_relative_hip_knee_height: float = 0.5
+    """
+    Largest vertical distance from hip to knee, relative to the vertical
+    extent of the body side, for which the side sits.
+    """
+    maximum_relative_knee_knee_height: float = 0.5
+    """
+    Largest vertical distance between the two knees, relative to the
+    vertical extent of both legs, for which both sides are checked again.
+    """
+    minimum_relative_knee_ankle_height: float = 0.2
+    """
+    Smallest vertical distance from knee to ankle, relative to the vertical
+    extent of the body side, for which the side sits.
+    """
+    minimum_leg_height: float = 20
+    """
+    Smallest vertical extent of hip, knee and ankle in the image for which a
+    body side is decided, in pixels.
+    """
+    knee_at_hip_height_is_sitting: bool = False
+    """
+    Whether a person also sits when :meth:`knee_is_at_hip_height`, which
+    needs no visible ankle.
+    """
+    minimum_torso_height: float = 20
+    """
+    Smallest vertical distance of a hip below the shoulders, in pixels, for
+    which :meth:`knee_is_at_hip_height` judges its leg.
+    """
+    maximum_knee_drop_ratio: float = 0.55
+    """
+    Largest vertical distance of a knee below its hip, relative to the
+    vertical distance of the hip below the shoulders, of a sitting person.
+    """
+
+
+@dataclass(kw_only=True)
+class HumanSittingAnnotatorDescriptor(AnnotatorDescriptor[HumanSittingAnnotatorParameters]):
+    """
+    Configuration of the sitting rule.
+    """
+    parameters: HumanSittingAnnotatorParameters = field(
+        default_factory=HumanSittingAnnotatorParameters.from_defaults
+    )
+    """
+    The settings of :class:`HumanSittingAnnotator`, starting from the application defaults.
+    """
+
+
+class HumanSittingAnnotator(BaseAnnotator[HumanSittingAnnotatorDescriptor]):
     """
     Annotates every person whose image keypoints show a sitting posture.
 
@@ -58,84 +124,16 @@ class HumanSittingAnnotator(BaseAnnotator):
     if :attr:`Descriptor.Parameters.knee_at_hip_height_is_sitting` is set.
     """
 
-    class Descriptor(BaseAnnotator.Descriptor):
-        """
-        Configuration of the sitting rule.
-        """
-
-        class Parameters:
-            """
-            Thresholds of the sitting rule.
-            """
-
-            def __init__(self) -> None:
-                """
-                Start with the default thresholds of the sitting rule.
-                """
-                self.raise_on_failure: bool = False
-                """
-                Whether a failure raises an error.
-                """
-
-                self.keypoint_confidence_threshold: float = 0.5
-                """
-                Smallest confidence of a keypoint for the rule to trust it.
-                """
-
-                # TODO: Adjust sitting thresholds.
-                self.maximum_relative_hip_knee_height: float = 0.5
-                """
-                Largest vertical distance from hip to knee, relative to the vertical
-                extent of the body side, for which the side sits.
-                """
-                self.maximum_relative_knee_knee_height: float = 0.5
-                """
-                Largest vertical distance between the two knees, relative to the
-                vertical extent of both legs, for which both sides are checked again.
-                """
-                self.minimum_relative_knee_ankle_height: float = 0.2
-                """
-                Smallest vertical distance from knee to ankle, relative to the vertical
-                extent of the body side, for which the side sits.
-                """
-                self.minimum_leg_height: float = 20
-                """
-                Smallest vertical extent of hip, knee and ankle in the image for which a
-                body side is decided, in pixels.
-                """
-                self.knee_at_hip_height_is_sitting: bool = False
-                """
-                Whether a person also sits when :meth:`knee_is_at_hip_height`, which
-                needs no visible ankle.
-                """
-                self.minimum_torso_height: float = 20
-                """
-                Smallest vertical distance of a hip below the shoulders, in pixels, for
-                which :meth:`knee_is_at_hip_height` judges its leg.
-                """
-                self.maximum_knee_drop_ratio: float = 0.55
-                """
-                Largest vertical distance of a knee below its hip, relative to the
-                vertical distance of the hip below the shoulders, of a sitting person.
-                """
-
-        parameters = (
-            Parameters()
-        )  # overwrite the parameters explicitly to enable auto-completion
-        """
-        Default parameters on the class. Each descriptor instance gets its own copy.
-        """
-
     def __init__(
         self,
         name: str = "HumanSittingAnnotator",
-        descriptor: HumanSittingAnnotator.Descriptor | None = None,
+        descriptor: HumanSittingAnnotatorDescriptor | None = None,
     ) -> None:
         """
         :param name: Name of this annotator in the tree.
         :param descriptor: Configuration of this annotator.
         """
-        super().__init__(name, descriptor)
+        super().__init__(name=name, descriptor=descriptor)
         self.color: np.ndarray | None = None
         """
         The color image of the last update.
@@ -155,15 +153,15 @@ class HumanSittingAnnotator(BaseAnnotator):
         """
         start_timer = default_timer()
 
-        self.color = self.get_cas().get(CASViews.COLOR_IMAGE)
-        self.cloud = self.get_cas().get(CASViews.CLOUD)
+        self.color = self.get_cas().get(view_name=CASViews.COLOR_IMAGE)
+        self.cloud = self.get_cas().get(view_name=CASViews.CLOUD)
 
-        human_hypotheses = self.get_cas().filter_annotations_by_type(HumanHypothesis)
+        human_hypotheses = self.get_cas().filter_annotations_by_type(type_to_include=HumanHypothesis)
         visualization_geometries = [self.cloud]
 
         for human_hypothesis in human_hypotheses:
             keypoint_annotations = CAS.filter_by_type(
-                KeypointAnnotation, human_hypothesis.annotations
+                type_to_include=KeypointAnnotation, input_list=human_hypothesis.annotations
             )
             image_keypoint_annotations = [
                 annotation
@@ -182,8 +180,8 @@ class HumanSittingAnnotator(BaseAnnotator):
                 activity.source = self.get_class_name()
                 human_hypothesis.annotations.append(activity)
 
-        self.get_annotator_output_struct().set_geometries(visualization_geometries)
-        self.get_annotator_output_struct().set_image(copy.deepcopy(self.color))
+        self.get_annotator_output_struct().set_geometries(geometries=visualization_geometries)
+        self.get_annotator_output_struct().set_image(img=copy.deepcopy(self.color))
 
         end_timer = default_timer()
         self.feedback_message = f"Processing took {(end_timer - start_timer):.4f}s"

@@ -13,10 +13,10 @@ from enum import StrEnum
 import numpy as np
 
 from krrood.patterns.classproperty import classproperty
+from coraplex.ticked_node import CoraplexTickedNode
 from cramph.node import EndedByOwner, FailsOnObservingFalse, SucceedsOnObservingTrue
 from cramph.context import ContextExtension, StatechartContext
 from cramph.data_types import ObservationStateValue
-from cramph.node import StatechartNode
 from giskardpy.motion_statechart.ros_context import RosContextExtension
 from krrood.adapters.json_serializer import SubclassJSONSerializer, from_json, to_json
 from rclpy.action import ActionClient
@@ -33,10 +33,13 @@ from semantic_digital_twin.semantic_annotations.mixins import (
     IsPerceivable,
 )
 from krrood_spatial_math.spatial_types import (
-    HomogeneousTransformationMatrix,
+    HomogeneousTransformationMatrix3Dimensional,
     RotationMatrix,
 )
-from krrood_spatial_math.spatial_types import Pose, Point3
+from krrood_spatial_math.spatial_types import (
+    Pose3Dimensional,
+    Point3Dimensional,
+)
 from semantic_digital_twin.world import World
 from semantic_digital_twin.world_description.geometry import (
     Scale,
@@ -111,7 +114,7 @@ class RoboKudoMessageType(StrEnum):
     """The object description carried in a query."""
 
 
-@dataclass
+@dataclass(kw_only=True)
 class PerceptionQuery(SubclassJSONSerializer):
     """
     What to look for and where.
@@ -170,14 +173,14 @@ class PerceptionQuery(SubclassJSONSerializer):
         bodies = dict.fromkeys(
             body
             for semantic_annotation in self.world.get_semantic_annotations_by_type(
-                self.semantic_annotation
+                semantic_annotation_type=self.semantic_annotation
             )
             for body in semantic_annotation.bodies
         )
         region_bodies = [
             body
             for body in bodies
-            if self.region.contains(body.global_transform.position)
+            if self.region.contains(point=body.global_transform.position)
         ]
 
         robot_camera = (
@@ -294,7 +297,7 @@ class RoboKudoQuery:
 # %% detections
 
 
-@dataclass
+@dataclass(kw_only=True)
 class Detection:
     """
     One object reported by a perception source.
@@ -305,13 +308,13 @@ class Detection:
     The annotation the perception source identified the object as.
     """
 
-    pose: Pose
+    pose: Pose3Dimensional
     """
     Where the perception source saw the object.
     """
 
     def apply_to(
-        self, world: World, trust_orientation: bool = True
+        self, *, world: World, trust_orientation: bool = True
     ) -> list[IsPerceivable]:
         """
         Write this detection into ``world``, moving the perceived body to where it was
@@ -326,14 +329,18 @@ class Detection:
         :raises PerceivedObjectNotInWorld: If the world holds no such annotation.
         :raises AmbiguousDetection: If the annotation describes more than one body.
         """
-        matching_annotations = self.resolve_annotations(world)
+        matching_annotations = self.resolve_annotations(world=world)
         matching_annotation = matching_annotations[0]
         body = matching_annotation.root
-        robot = world.get_semantic_annotations_by_type(AbstractRobot)[0]
+        robot = world.get_semantic_annotations_by_type(
+            semantic_annotation_type=AbstractRobot
+        )[0]
 
         # Foundation Pose may return a upside down pose. this detects and fixes it by rotation around x by 180 degree
-        detected_global_pose = world.transform(self.pose, world.root).homogeneous_matrix
-        detected_global_pose = self._with_z_up_and_x_towards(
+        detected_global_pose = world.transform(
+            spatial_object=self.pose, target_frame=world.root
+        ).to_coordinate_change()
+        detected_global_pose = self._frame_with_z_up_and_x_towards(
             root_T_frame=detected_global_pose,
             root_P_target=robot.root.global_transform.position,
         )
@@ -342,11 +349,12 @@ class Detection:
             body.parent_connection.origin = detected_global_pose
         else:
             parent_T_object = world.transform(
-                detected_global_pose, body.parent_connection.parent
+                spatial_object=detected_global_pose,
+                target_frame=body.parent_connection.parent,
             )
             parent_origin = body.parent_connection.origin
             body.parent_connection.origin = (
-                HomogeneousTransformationMatrix.from_point_rotation_matrix(
+                HomogeneousTransformationMatrix3Dimensional.from_point_rotation_matrix(
                     point=parent_T_object.position,
                     rotation_matrix=parent_origin.rotation_matrix,
                     reference_frame=body.parent_connection.parent,
@@ -355,31 +363,34 @@ class Detection:
         return matching_annotations
 
     @staticmethod
-    def _with_z_up_and_x_towards(
-        root_T_frame: HomogeneousTransformationMatrix, root_P_target: Point3
-    ) -> HomogeneousTransformationMatrix:
+    def _frame_with_z_up_and_x_towards(
+        *,
+        root_T_frame: HomogeneousTransformationMatrix3Dimensional,
+        root_P_target: Point3Dimensional,
+    ) -> HomogeneousTransformationMatrix3Dimensional:
         """
         Return ``root_T_frame`` rotated by 180° around its own axes so that its z axis
         points along the world z axis and its x axis points towards ``root_P_target`` as
         closely as those rotations allow.
 
         The position is left untouched, and every axis stays on the axis it started on.
-        :param root_T_frame:``HomogeneousTransformationMatrix`` which will be rotated
-        :param root_P_target:``Point3`` towards which root_T_frame x axis will point
+        :param root_T_frame:``HomogeneousTransformationMatrix3Dimensional`` which will be rotated
+        :param root_P_target:``Point3Dimensional`` towards which root_T_frame x axis will
+            point
         :return: rotated transformation matrix
         """
         root_V_target = root_P_target - root_T_frame.position
 
         flip_z = root_T_frame[2, 2] < 0
-        flip_x = root_T_frame.rotation_matrix.x_vector().dot(root_V_target) > 0
+        flip_x = root_T_frame.rotation_matrix.x_vector().dot(other=root_V_target) > 0
 
-        return root_T_frame @ HomogeneousTransformationMatrix.from_xyz_rpy(
+        return root_T_frame @ HomogeneousTransformationMatrix3Dimensional.from_xyz_rpy(
             roll=np.pi if flip_z and not flip_x else 0,
             pitch=np.pi if flip_z and flip_x else 0,
             yaw=np.pi if flip_x and not flip_z else 0,
         )
 
-    def resolve_annotations(self, world: World) -> list[IsPerceivable]:
+    def resolve_annotations(self, *, world: World) -> list[IsPerceivable]:
         """
         Find the annotations in ``world`` that this detection identified.
 
@@ -392,12 +403,18 @@ class Detection:
             annotation.
         :raises AmbiguousDetection: If the matching annotations sit on different bodies.
         """
-        candidates = world.get_semantic_annotations_by_type(self.semantic_annotation)
+        candidates = world.get_semantic_annotations_by_type(
+            semantic_annotation_type=self.semantic_annotation
+        )
         if not candidates:
-            raise PerceivedObjectNotInWorld(self.semantic_annotation)
+            raise PerceivedObjectNotInWorld(
+                semantic_annotation=self.semantic_annotation
+            )
         bodies = {annotation.root for annotation in candidates}
         if len(bodies) > 1:
-            raise AmbiguousDetection(self.semantic_annotation, len(bodies))
+            raise AmbiguousDetection(
+                semantic_annotation=self.semantic_annotation, body_count=len(bodies)
+            )
         return candidates
 
 
@@ -410,7 +427,7 @@ class PerceptionInterface(ABC):
     """
 
     @abstractmethod
-    def look_for(self, query: PerceptionQuery) -> list[Detection]:
+    def look_for(self, *, query: PerceptionQuery) -> list[Detection]:
         """
         Report every object this source sees for a perception query.
 
@@ -419,7 +436,7 @@ class PerceptionInterface(ABC):
         """
 
     def detect(
-        self, query: PerceptionQuery, accept_first_if_multiple: bool = False
+        self, *, query: PerceptionQuery, accept_first_if_multiple: bool = False
     ) -> Detection | None:
         """
         Answer a perception query with the one object it asked about.
@@ -436,19 +453,22 @@ class PerceptionInterface(ABC):
         """
         detections = [
             detection
-            for detection in self.look_for(query)
+            for detection in self.look_for(query=query)
             if query.room is None
             or OverFloorPlan(pose=detection.pose, floor=query.room.floor.root)()
         ]
         if not detections:
             return None
         if len(detections) > 1 and not accept_first_if_multiple:
-            raise UnidentifiedDetections(query.semantic_annotation, len(detections))
+            raise UnidentifiedDetections(
+                semantic_annotation=query.semantic_annotation,
+                candidate_count=len(detections),
+            )
         return detections[0]
 
     @staticmethod
-    def for_source(
-        source: PerceptionSource, ros_node: Node | None = None
+    def from_source(
+        *, source: PerceptionSource, ros_node: Node | None = None
     ) -> PerceptionInterface:
         """
         :param source: The kind of source that answers the queries.
@@ -462,7 +482,7 @@ class PerceptionInterface(ABC):
                 return RoboKudoPerception(ros_node=ros_node)
 
 
-@dataclass
+@dataclass(kw_only=True)
 class WorldPerception(PerceptionInterface):
     """
     Source that reads the objects straight out of the world model.
@@ -472,10 +492,10 @@ class WorldPerception(PerceptionInterface):
     already holds.
     """
 
-    def look_for(self, query: PerceptionQuery) -> list[Detection]:
+    def look_for(self, *, query: PerceptionQuery) -> list[Detection]:
         annotation_by_body = {}
         for annotation in query.world.get_semantic_annotations_by_type(
-            query.semantic_annotation
+            semantic_annotation_type=query.semantic_annotation
         ):
             annotation_by_body.setdefault(annotation.root, type(annotation))
 
@@ -488,7 +508,7 @@ class WorldPerception(PerceptionInterface):
         ]
 
 
-@dataclass
+@dataclass(kw_only=True)
 class RoboKudoQuerying:
     """
     Asking a running RoboKudo pipeline over its query action.
@@ -509,7 +529,7 @@ class RoboKudoQuerying:
     How long to wait for the action server before giving up.
     """
 
-    def ask(self, requested: ObjectDesignator) -> list[ObjectDesignator]:
+    def ask(self, *, requested: ObjectDesignator) -> list[ObjectDesignator]:
         """
         :param requested: What the pipeline is asked for.
         :return: The object designators the pipeline answered with.
@@ -519,54 +539,55 @@ class RoboKudoQuerying:
 
         client = ActionClient(self.ros_node, Query, self.action_name)
         if not client.wait_for_server(timeout_sec=self.server_timeout.total_seconds()):
-            raise PerceptionSourceUnavailable(self.action_name)
+            raise PerceptionSourceUnavailable(action_name=self.action_name)
         return list(client.send_goal(Query.Goal(obj=requested)).result.res)
 
     @staticmethod
-    def pose_in(world: World, pose_stamped: PoseStamped) -> Pose:
+    def pose_in(*, world: World, pose_stamped: PoseStamped) -> Pose3Dimensional:
         """
         :param world: The world holding the frame the pose is stamped with.
         :param pose_stamped: A pose the pipeline reported.
         :return: The reported pose, relative to its frame in ``world``.
         """
-        return Pose.from_xyz_quaternion(
-            pose_stamped.pose.position.x,
-            pose_stamped.pose.position.y,
-            pose_stamped.pose.position.z,
-            pose_stamped.pose.orientation.x,
-            pose_stamped.pose.orientation.y,
-            pose_stamped.pose.orientation.z,
-            pose_stamped.pose.orientation.w,
+        return Pose3Dimensional.from_xyz_quaternion(
+            pos_x=pose_stamped.pose.position.x,
+            pos_y=pose_stamped.pose.position.y,
+            pos_z=pose_stamped.pose.position.z,
+            quat_x=pose_stamped.pose.orientation.x,
+            quat_y=pose_stamped.pose.orientation.y,
+            quat_z=pose_stamped.pose.orientation.z,
+            quat_w=pose_stamped.pose.orientation.w,
             reference_frame=world.get_kinematic_structure_entity_by_name(
-                pose_stamped.header.frame_id
+                name=pose_stamped.header.frame_id
             ),
         )
 
 
-@dataclass
+@dataclass(kw_only=True)
 class RoboKudoPerception(RoboKudoQuerying, PerceptionInterface):
     """
     Source that asks a running RoboKudo pipeline over its query action.
     """
 
-    def look_for(self, query: PerceptionQuery) -> list[Detection]:
+    def look_for(self, *, query: PerceptionQuery) -> list[Detection]:
         from robokudo_msgs.msg import ObjectDesignator
 
         designators = self.ask(
-            ObjectDesignator(type=query.semantic_annotation.__name__.lower())
+            requested=ObjectDesignator(type=query.semantic_annotation.__name__.lower())
         )
         return [
             Detection(
                 semantic_annotation=query.semantic_annotation,
-                pose=self.pose_in(query.world, designator.pose[0]),
+                pose=self.pose_in(world=query.world, pose_stamped=designator.pose[0]),
             )
             for designator in designators
-            if designator.pose and self._can_be_requested_object(designator, query)
+            if designator.pose
+            and self._can_be_requested_object(designator=designator, query=query)
         ]
 
     @staticmethod
     def _can_be_requested_object(
-        designator: ObjectDesignator, query: PerceptionQuery
+        *, designator: ObjectDesignator, query: PerceptionQuery
     ) -> bool:
         """
         Whether a reported designator could be the object the query asked for.
@@ -610,13 +631,13 @@ class SeatQueryTerm(StrEnum):
     """
 
 
-@dataclass
+@dataclass(kw_only=True)
 class SeatReport:
     """
     One seat a perception source saw, and whether someone sits on it.
     """
 
-    pose: Pose
+    pose: Pose3Dimensional
     """
     Where the source saw the seat.
     """
@@ -638,14 +659,14 @@ class SeatPerception(ABC):
     """
 
     @abstractmethod
-    def report_seats(self, robot: AbstractRobot) -> list[SeatReport]:
+    def report_seats(self, *, robot: AbstractRobot) -> list[SeatReport]:
         """
         :param robot: The robot whose camera looks.
         :return: One report per seat in view of the robot's camera.
         """
 
 
-@dataclass
+@dataclass(kw_only=True)
 class WorldSeatPerception(SeatPerception):
     """
     Source that reads the seats straight out of the world model.
@@ -655,10 +676,12 @@ class WorldSeatPerception(SeatPerception):
     camera sees is in it.
     """
 
-    def report_seats(self, robot: AbstractRobot) -> list[SeatReport]:
+    def report_seats(self, *, robot: AbstractRobot) -> list[SeatReport]:
         camera = robot.get_default_camera()
         reports = []
-        for furniture in robot._world.get_semantic_annotations_by_type(HasSeatPlaces):
+        for furniture in robot._world.get_semantic_annotations_by_type(
+            semantic_annotation_type=HasSeatPlaces
+        ):
             if not any(
                 VisibleTo(entity=body, camera=camera)() for body in furniture.bodies
             ):
@@ -668,7 +691,7 @@ class WorldSeatPerception(SeatPerception):
                     pose=seat_place.global_pose,
                     occupied=any(
                         VisibleTo(entity=person.root, camera=camera)()
-                        for person in Human.get_instances_in_region(seat_place)
+                        for person in Human.get_instances_in_region(region=seat_place)
                     ),
                     seat_place=seat_place,
                 )
@@ -677,7 +700,7 @@ class WorldSeatPerception(SeatPerception):
         return reports
 
 
-@dataclass
+@dataclass(kw_only=True)
 class RoboKudoSeatPerception(RoboKudoQuerying, SeatPerception):
     """
     Source that asks a running RoboKudo pipeline for the seats in view.
@@ -686,21 +709,23 @@ class RoboKudoSeatPerception(RoboKudoQuerying, SeatPerception):
     ``uid`` and reports whether a seat is free among its attributes.
     """
 
-    def report_seats(self, robot: AbstractRobot) -> list[SeatReport]:
+    def report_seats(self, *, robot: AbstractRobot) -> list[SeatReport]:
         from robokudo_msgs.msg import ObjectDesignator
 
         world = robot._world
         return [
             SeatReport(
-                pose=self.pose_in(world, designator.pose[0]),
+                pose=self.pose_in(world=world, pose_stamped=designator.pose[0]),
                 occupied=SeatQueryTerm.OCCUPIED in designator.attribute,
                 seat_place=(
-                    world.get_kinematic_structure_entity_by_name(designator.uid)
+                    world.get_kinematic_structure_entity_by_name(name=designator.uid)
                     if designator.uid
                     else None
                 ),
             )
-            for designator in self.ask(ObjectDesignator(type=SeatQueryTerm.SEAT))
+            for designator in self.ask(
+                requested=ObjectDesignator(type=SeatQueryTerm.SEAT)
+            )
             if designator.pose
         ]
 
@@ -710,7 +735,7 @@ class RoboKudoSeatPerception(RoboKudoQuerying, SeatPerception):
 
 @dataclass(eq=False, repr=False, kw_only=True)
 class WorldWritingPerceptionTask(
-    EndedByOwner, FailsOnObservingFalse, StatechartNode, ABC
+    CoraplexTickedNode, EndedByOwner, FailsOnObservingFalse, ABC
 ):
     """
     Statechart node that asks a perception source and writes what it saw into the
@@ -806,9 +831,13 @@ class PerceptionTask(WorldWritingPerceptionTask):
     """
 
     def set_up(self) -> None:
+        """
+        Extends :meth:`~cramph.node.StatechartNode.set_up` by choosing the
+        :attr:`perception_source` that answers for :attr:`answered_by`.
+        """
         super().set_up()
-        self.perception_source = PerceptionInterface.for_source(
-            self.answered_by, self.ros_node
+        self.perception_source = PerceptionInterface.from_source(
+            source=self.answered_by, ros_node=self.ros_node
         )
 
     def answer_query(self) -> ObservationStateValue:
@@ -816,12 +845,13 @@ class PerceptionTask(WorldWritingPerceptionTask):
         :return: True once the object was seen, False when the source saw nothing.
         """
         detection = self.perception_source.detect(
-            self.query, self.accept_first_if_multiple
+            query=self.query, accept_first_if_multiple=self.accept_first_if_multiple
         )
         if detection is None:
             return ObservationStateValue.FALSE
         detection.apply_to(
-            self.query.world, trust_orientation=self.query.trust_detected_orientation
+            world=self.query.world,
+            trust_orientation=self.query.trust_detected_orientation,
         )
         return ObservationStateValue.TRUE
 
@@ -842,7 +872,9 @@ class SeatPerceptionTask(WorldWritingPerceptionTask):
     The robot whose camera looks.
     """
 
-    chair_seat_place_size: Scale = field(default_factory=lambda: Scale(0.5, 0.5, 0.5))
+    chair_seat_place_size: Scale = field(
+        default_factory=lambda: Scale(x=0.5, y=0.5, z=0.5)
+    )
     """
     The extents of the seat place of a chair added to the world, in meters.
     """
@@ -871,19 +903,23 @@ class SeatPerceptionTask(WorldWritingPerceptionTask):
         :return: True, since seeing no seat is an answer too.
         """
         world = self.robot._world
-        reports = self.seat_perception.report_seats(self.robot)
+        reports = self.seat_perception.report_seats(robot=self.robot)
         seat_places = []
         for report in reports:
             if report.seat_place is not None:
                 seat_places.append(report.seat_place)
                 continue
-            world_T_seat = world.transform(report.pose, world.root).homogeneous_matrix
+            world_T_seat = world.transform(
+                spatial_object=report.pose, target_frame=world.root
+            ).to_coordinate_change()
             distances = {
                 seat_place: np.linalg.norm(
                     seat_place.global_transform.position.to_np()[:3]
                     - world_T_seat.position.to_np()[:3]
                 )
-                for chair in world.get_semantic_annotations_by_type(Chair)
+                for chair in world.get_semantic_annotations_by_type(
+                    semantic_annotation_type=Chair
+                )
                 for seat_place in chair.seat_places
             }
             closest = min(distances, key=distances.get, default=None)
@@ -894,7 +930,7 @@ class SeatPerceptionTask(WorldWritingPerceptionTask):
                 seat_places.append(closest)
                 continue
             name = (
-                f"detected_chair_{len(world.get_semantic_annotations_by_type(Chair))}"
+                f"detected_chair_{len(world.get_semantic_annotations_by_type(semantic_annotation_type=Chair))}"
             )
             seat_place_name = f"{name}_seat_place"
             chair = SemanticAnnotationWithRootSpecification(
@@ -904,17 +940,19 @@ class SeatPerceptionTask(WorldWritingPerceptionTask):
                     name=name,
                     child_specifications=[
                         RegionSpecification.box(
-                            seat_place_name, self.chair_seat_place_size
+                            name=seat_place_name, scale=self.chair_seat_place_size
                         )
                     ],
                 ),
-            ).spawn(world, parent_T_self=world_T_seat)
-            seat_place = world.get_kinematic_structure_entity_by_name(seat_place_name)
+            ).spawn(world=world, parent_T_self=world_T_seat)
+            seat_place = world.get_kinematic_structure_entity_by_name(
+                name=seat_place_name
+            )
             with world.modify_world():
-                chair.add_seat_place(seat_place)
+                chair.add_seat_place(region=seat_place)
             seat_places.append(seat_place)
         occupants = {
-            seat_place: Human.get_instances_in_region(seat_place)
+            seat_place: Human.get_instances_in_region(region=seat_place)
             for seat_place in seat_places
         }
         people_who_left = [
@@ -930,14 +968,16 @@ class SeatPerceptionTask(WorldWritingPerceptionTask):
         }
         with world.modify_world():
             for occupant in people_who_left:
-                world.remove_semantic_annotation(occupant)
-                world.remove_connection(occupant.root.parent_connection)
-                world.remove_kinematic_structure_entity(occupant.root)
+                world.remove_semantic_annotation(semantic_annotation=occupant)
+                world.remove_connection(connection=occupant.root.parent_connection)
+                world.remove_kinematic_structure_entity(
+                    kinematic_structure_entity=occupant.root
+                )
             for seat_place, world_T_seat_place in newly_occupied_seat_places.items():
                 name = f"{seat_place.name.name}_occupant"
-                Human.get_annotation_specification(name, BodySpecification(name)).spawn(
-                    world, parent_T_self=world_T_seat_place
-                )
+                Human.get_annotation_specification(
+                    name=name, root_specification=BodySpecification(name=name)
+                ).spawn(world=world, parent_T_self=world_T_seat_place)
         return ObservationStateValue.TRUE
 
 
@@ -961,7 +1001,9 @@ class CameraFrameCapture(ContextExtension):
 
 
 @dataclass(eq=False, repr=False, kw_only=True)
-class RoboKudoQueryTask(SucceedsOnObservingTrue, FailsOnObservingFalse, StatechartNode):
+class RoboKudoQueryTask(
+    CoraplexTickedNode, SucceedsOnObservingTrue, FailsOnObservingFalse
+):
     """
     Statechart node that asks a running RoboKudo pipeline a query and keeps its answer.
 

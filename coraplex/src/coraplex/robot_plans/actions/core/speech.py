@@ -13,6 +13,7 @@ from rclpy.task import Future
 from rosidl_runtime_py.utilities import get_action
 
 from coraplex.robot_plans.actions.base import SequentialAction
+from coraplex.ticked_node import CoraplexTickedNode
 from cramph.context import ContextExtension
 from cramph.data_types import ObservationStateValue
 from cramph.node import StatechartNode, SucceedsOnObservingTrue
@@ -27,7 +28,7 @@ logger = logging.getLogger(__name__)
 
 
 @dataclass(eq=False, repr=False, kw_only=True)
-class LogSentence(SucceedsOnObservingTrue, StatechartNode):
+class LogSentence(CoraplexTickedNode, SucceedsOnObservingTrue):
     """
     Statechart node that writes a sentence to the log when it starts and then succeeds,
     for a robot that cannot say it out loud.
@@ -52,7 +53,7 @@ class LogSentence(SucceedsOnObservingTrue, StatechartNode):
 
 
 @dataclass(eq=False, repr=False, kw_only=True)
-class SaySentence(SucceedsOnObservingTrue, StatechartNode):
+class SaySentence(CoraplexTickedNode, SucceedsOnObservingTrue):
     """
     Statechart node that has a robot's speech engine say a sentence and succeeds once
     the sentence is said.

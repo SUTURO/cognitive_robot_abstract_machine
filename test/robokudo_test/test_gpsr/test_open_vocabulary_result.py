@@ -95,7 +95,9 @@ def test_clothing_answer_includes_person_identity_and_position(
     annotator.update()
 
     answered_position = ObjectDesignator()
-    Position2ODConverter().convert(position, cas, answered_position)
+    Position2ODConverter().convert(
+        annotation=position, cas=cas, object_designator=answered_position
+    )
     assert scene.sent_answer().res == [
         ObjectDesignator(
             type="human",
@@ -126,7 +128,9 @@ def test_object_answer_includes_position_without_belief_id(scene: GpsrScene) -> 
     annotator.update()
 
     answered_position = ObjectDesignator()
-    Position2ODConverter().convert(position, cas, answered_position)
+    Position2ODConverter().convert(
+        annotation=position, cas=cas, object_designator=answered_position
+    )
     assert scene.sent_answer().res == [
         ObjectDesignator(
             type="object",
