@@ -39,6 +39,18 @@ from semantic_digital_twin.spatial_computations.forward_kinematics import (
 )
 from semantic_digital_twin.testing import StateChangeCounter
 from semantic_digital_twin.spatial_computations.raytracer import RayTracer
+from semantic_digital_twin.spatial_computations.sphere_approximation import (
+    SphereApproximationLossTerm,
+    MeshSamples,
+    NearestSphereDistances,
+    SphereApproximation,
+    SphereApproximationFocus,
+    SphereApproximationLoss,
+    SphereApproximationLossWeights,
+    SphereApproximationQuality,
+    SphereSet,
+    ResidualPenalty,
+)
 from semantic_digital_twin.world import (
     ResetStateContextManager,
     WorldEntityRebinding,
@@ -57,6 +69,16 @@ ignore_classes = {
     ForwardKinematicsManager,
     RayTracer,
     MeshFileStorage,
+    SphereApproximationLossTerm,
+    MeshSamples,
+    NearestSphereDistances,
+    SphereApproximation,
+    SphereApproximationFocus,
+    SphereApproximationLoss,
+    SphereApproximationLossWeights,
+    SphereApproximationQuality,
+    SphereSet,
+    ResidualPenalty,
     semantic_digital_twin.adapters.procthor.procthor_resolver.ProcthorResolver,
     SemanticDirection,
     SimulatedPerception,
