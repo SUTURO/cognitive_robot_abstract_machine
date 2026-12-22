@@ -13,6 +13,7 @@ from py_trees.composites import Sequence
 
 from robokudo.analysis_engine import SubtreeInterface
 from robokudo.annotators.cluster_pose_bb import ClusterPoseBBAnnotator
+from robokudo.annotators.laundry.cloth_edges import ClothEdgeAnnotator
 from robokudo.annotators.laundry.tshirt_keypoint_estimator import (
     TShirtKeypointEstimator,
 )
@@ -32,8 +33,9 @@ from robokudo.types.tshirt_keypoints import TShirtClassName
 class Subtree(SubtreeInterface):
     """
     In a single frame, detects the surface plane and the T-shirts on it, places each
-    shirt's keypoints on the surface, and answers the query with the shirts, each
-    keypoint a pose named after it together with the detector's confidence in it.
+    shirt's keypoints and edges on the surface, and answers the query with the shirts,
+    each keypoint a pose named after it together with the detector's confidence in it,
+    and each visible edge the pose of a gripper approaching it.
     """
 
     keypoint_model_directory: Path
@@ -68,6 +70,7 @@ class Subtree(SubtreeInterface):
                         directory=self.keypoint_model_directory
                     )
                 ),
+                ClothEdgeAnnotator(),
                 MaskPointCloudAnnotator(name="TShirtMaskPointCloud"),
                 ClusterPoseBBAnnotator(name="TShirtClusterPoseBB"),
                 GenerateQueryResult(name="TShirtKeypointsQueryResult"),

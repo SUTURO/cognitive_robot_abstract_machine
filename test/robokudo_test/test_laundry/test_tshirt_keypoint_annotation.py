@@ -15,6 +15,7 @@ import numpy as np
 import numpy.typing as npt
 import open3d
 import pytest
+from robokudo.annotators.laundry.cloth_edges import ClothEdgeAnnotator
 from robokudo.annotators.laundry.exceptions import (
     KeypointModelMismatch,
     SurfacePlaneMissing,
@@ -1109,6 +1110,21 @@ def test_the_subtree_detects_t_shirts_on_a_plane_before_finding_their_keypoints(
     assert kinds.index(PlaneAnnotator) < kinds.index(TShirtKeypointAnnotator)
     assert kinds.index(OpenVocabularyObjectDetectionAnnotator) < kinds.index(
         TShirtKeypointAnnotator
+    )
+
+
+def test_the_subtree_finds_the_edges_of_segmented_t_shirts(subtree: list) -> None:
+    """
+    The edges are found once the surface plane and the T-shirts, which are segmented for
+    it, are known.
+    """
+    kinds = [type(behaviour) for behaviour in subtree]
+    detection = subtree[kinds.index(OpenVocabularyObjectDetectionAnnotator)]
+
+    assert detection.descriptor.parameters.precision_mode
+    assert kinds.index(PlaneAnnotator) < kinds.index(ClothEdgeAnnotator)
+    assert kinds.index(OpenVocabularyObjectDetectionAnnotator) < kinds.index(
+        ClothEdgeAnnotator
     )
 
 
