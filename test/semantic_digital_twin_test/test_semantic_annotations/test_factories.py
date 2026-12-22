@@ -1936,10 +1936,25 @@ def test_drawer_without_a_movable_joint_has_no_opening_ratio():
         drawer.opening_ratio
 
 
-def test_a_door_on_its_hinge_reports_how_far_it_stands_open():
+@pytest.mark.parametrize(
+    ("lower_position", "upper_position", "position", "opening_ratio"),
+    [
+        (0.0, 1.5, 0.0, 0),
+        (0.0, 1.5, 1.5, 1),
+        (-1.5, 0.0, 0.0, 0),
+        (-1.5, 0.0, -1.5, 1),
+        (None, None, 1.0, 0),
+    ],
+)
+def test_a_door_on_its_hinge_reports_how_far_it_stands_open(
+    lower_position: float | None,
+    upper_position: float | None,
+    position: float,
+    opening_ratio: float,
+) -> None:
     """
-    A door, like a drawer, stands at ``0`` at the lower limit of its joint and at ``1``
-    at the upper one.
+    A door, like a drawer, stands at ``0`` at the limit of its joint closer to zero and
+    at ``1`` at the other one, and always at ``0`` if its joint has no limits.
     """
     world = _world_with_root()
     with world.modify_world():
@@ -1952,17 +1967,16 @@ def test_a_door_on_its_hinge_reports_how_far_it_stands_open():
                     axis=Vector3Dimensional.Z()
                 ),
                 dof_limits=DegreeOfFreedomLimits.from_position_range_and_speed(
-                    lower_position=0.0, upper_position=1.5, maximum_speed=1.0
+                    lower_position=lower_position,
+                    upper_position=upper_position,
+                    maximum_speed=1.0,
                 ),
             ),
         )
-    limits = door.movable_joint.dof.limits
 
-    door.movable_joint.position = limits.lower.position
-    assert door.opening_ratio == 0
+    door.movable_joint.position = position
 
-    door.movable_joint.position = limits.upper.position
-    assert door.opening_ratio == 1
+    assert door.opening_ratio == opening_ratio
 
 
 @pytest.mark.parametrize("operate_doors", [Elevator.open, Elevator.close])
