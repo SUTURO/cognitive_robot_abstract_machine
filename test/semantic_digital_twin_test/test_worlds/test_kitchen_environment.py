@@ -314,7 +314,7 @@ def test_coffee_table_stands_at_its_measured_centre(
     )
 
 
-@pytest.mark.parametrize("table_name", ["desk", "cooking_table", "coffee_table"])
+@pytest.mark.parametrize("table_name", ["desk", "cooking_table"])
 def test_table_lies_at_its_measured_pose(
     kitchen: KitchenEnvironment, kitchen_world: World, table_name: str
 ) -> None:
@@ -333,7 +333,6 @@ def test_table_lies_at_its_measured_pose(
             getattr(measurements, f"{table_name}_center_y"),
         ],
     )
-    # A table may be modelled turned by half a revolution, so compare the edge slope.
     assert pose[1, 0] / pose[0, 0] == pytest.approx(
         np.tan(getattr(measurements, f"{table_name}_yaw"))
     )

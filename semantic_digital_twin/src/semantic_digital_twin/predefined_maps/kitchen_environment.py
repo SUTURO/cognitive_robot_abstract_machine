@@ -863,21 +863,13 @@ class KitchenMeasurements:
     """
     Height of the top face of the cooking table plate in metres.
     """
-    coffee_table_center_x: float = 4.514
+    coffee_table_center_x: float = 4.49
     """
     Coffee table centre along root X in metres.
     """
-    coffee_table_center_y: float = 2.215
+    coffee_table_center_y: float = 2.225
     """
     Coffee table centre along root Y in metres.
-    """
-    coffee_table_yaw: float = np.radians(-2.6)
-    """
-    Coffee table orientation about the root vertical axis in radians.
-    """
-    coffee_table_surface_height: float = 0.431
-    """
-    Height of the top face of the coffee table plate in metres.
     """
     cupboard_center_x: float = 4.773
     """
@@ -2663,14 +2655,13 @@ class KitchenEnvironment(WorldSource):
         Add a white coffee table with a middle shelf, a floor plate and side walls that
         close its short ends and part of its long sides.
         """
-        length, width, thick = 0.37, 0.91, 0.02
-        color = Color.WHITE()
-        height = self.measurements.coffee_table_surface_height - thick / 2
+        length, width, height = 0.37, 0.91, 0.44
+        thick, color = 0.02, Color.WHITE()
         pose = HomogeneousTransformationMatrix.from_xyz_rpy(
             x=self.measurements.coffee_table_center_x,
             y=self.measurements.coffee_table_center_y,
             z=height,
-            yaw=np.pi + self.measurements.coffee_table_yaw,
+            yaw=np.pi,
         )
 
         table = Table.create_with_new_body_in_world(
