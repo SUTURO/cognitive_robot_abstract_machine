@@ -9,12 +9,12 @@ from __future__ import annotations
 from dataclasses import dataclass, field
 from enum import IntEnum
 
-from robokudo.datasets.tshirt_keypoints.labels import (
+from experiments.garment_keypoint_dataset.labels import (
     KeypointLabel,
     KeypointVisibility,
     PixelBox,
 )
-from robokudo.datasets.tshirt_keypoints.garment import (
+from experiments.garment_keypoint_dataset.garment import (
     GarmentCategory,
 )
 from robokudo.types.tshirt_keypoints import GarmentKeypoint, GarmentPart

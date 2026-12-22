@@ -11,7 +11,7 @@ import mujoco
 import numpy as np
 import numpy.typing as npt
 
-from robokudo.datasets.tshirt_keypoints.scene import (
+from experiments.garment_keypoint_dataset.scene import (
     Distractor,
     DistractorShape,
     TShirtScene,

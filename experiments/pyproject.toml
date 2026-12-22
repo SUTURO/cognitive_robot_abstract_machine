@@ -30,6 +30,13 @@ dependencies = [
     "krrood_spatial_math[casadi]>=26.10.0",
 ]
 
+[project.optional-dependencies]
+# rendering garments to train keypoint models on, see experiments.garment_keypoint_dataset
+garment-keypoint-dataset = [
+    "mujoco==3.11.0",
+    "robokudo>=26.10.0",
+]
+
 [tool.setuptools]
 package-dir = {"" = "src"}
 include-package-data = true
@@ -46,5 +53,6 @@ workspace = [
     "krrood_compute_resources",
     "krrood_spatial_math",
     "random_events",
+    "robokudo",
     "semantic_digital_twin",
 ]

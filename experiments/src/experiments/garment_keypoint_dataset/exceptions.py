@@ -6,18 +6,17 @@ from __future__ import annotations
 
 from dataclasses import dataclass
 
-from robokudo.exceptions import RoboKudoError
-
+from krrood.exceptions import DataclassException
 from typing_extensions import TYPE_CHECKING
 
 if TYPE_CHECKING:
-    from robokudo.datasets.tshirt_keypoints.garment import GarmentCategory
+    from experiments.garment_keypoint_dataset.garment import GarmentCategory
 
 # %% generation
 
 
 @dataclass(kw_only=True)
-class SceneGenerationFailed(RoboKudoError, RuntimeError):
+class SceneGenerationFailed(DataclassException, RuntimeError):
     """
     No random scene showed enough of a T-shirt for an image to be kept.
     """
@@ -44,7 +43,7 @@ class SceneGenerationFailed(RoboKudoError, RuntimeError):
 
 
 @dataclass(kw_only=True)
-class GarmentCategoryWithoutFolds(RoboKudoError, KeyError):
+class GarmentCategoryWithoutFolds(DataclassException, KeyError):
     """
     A garment was to be folded whose category no fold sampler was given for.
     """

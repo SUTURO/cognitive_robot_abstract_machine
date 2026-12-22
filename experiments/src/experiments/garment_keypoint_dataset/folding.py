@@ -13,10 +13,10 @@ import numpy as np
 import numpy.typing as npt
 from scipy.spatial import cKDTree
 
-from robokudo.datasets.tshirt_keypoints.exceptions import (
+from experiments.garment_keypoint_dataset.exceptions import (
     GarmentCategoryWithoutFolds,
 )
-from robokudo.datasets.tshirt_keypoints.garment import (
+from experiments.garment_keypoint_dataset.garment import (
     GarmentCategory,
     GarmentMesh,
 )

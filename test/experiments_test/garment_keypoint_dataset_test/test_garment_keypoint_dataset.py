@@ -17,23 +17,23 @@ import numpy as np
 import pytest
 import yaml
 
-from robokudo.datasets.tshirt_keypoints.appearance import (
+from experiments.garment_keypoint_dataset.appearance import (
     ChestPrinting,
     GarmentPrint,
     TextureGenerator,
     TextureStyle,
 )
-from robokudo.datasets.tshirt_keypoints.dataset_files import (
+from experiments.garment_keypoint_dataset.dataset_files import (
     CocoAnnotation,
     CocoCategory,
     DatasetCategory,
     UltralyticsPoseConfiguration,
     YoloPoseLabel,
 )
-from robokudo.datasets.tshirt_keypoints.exceptions import (
+from experiments.garment_keypoint_dataset.exceptions import (
     GarmentCategoryWithoutFolds,
 )
-from robokudo.datasets.tshirt_keypoints.folding import (
+from experiments.garment_keypoint_dataset.folding import (
     FoldLine,
     FoldSamplerByCategory,
     GarmentFold,
@@ -46,7 +46,7 @@ from robokudo.datasets.tshirt_keypoints.folding import (
     VestFoldSampler,
     WrinkleField,
 )
-from robokudo.datasets.tshirt_keypoints.garment import (
+from experiments.garment_keypoint_dataset.garment import (
     FoldNetCentreKeypoint,
     FoldNetGarmentFile,
     FoldNetInformationKey,
@@ -55,20 +55,20 @@ from robokudo.datasets.tshirt_keypoints.garment import (
     GarmentCategory,
     GarmentMesh,
 )
-from robokudo.datasets.tshirt_keypoints.generator import (
+from experiments.garment_keypoint_dataset.generator import (
     DatasetDirectory,
     DatasetFile,
     DatasetSplit,
     TShirtKeypointDatasetGenerator,
 )
-from robokudo.datasets.tshirt_keypoints.labels import (
+from experiments.garment_keypoint_dataset.labels import (
     KeypointLabel,
     KeypointLabeller,
     KeypointVisibility,
     PixelBox,
 )
-from robokudo.datasets.tshirt_keypoints.rendering import MujocoSceneRenderer
-from robokudo.datasets.tshirt_keypoints.scene import (
+from experiments.garment_keypoint_dataset.rendering import MujocoSceneRenderer
+from experiments.garment_keypoint_dataset.scene import (
     CameraPlacement,
     Distractor,
     DistractorShape,
@@ -78,7 +78,7 @@ from robokudo.datasets.tshirt_keypoints.scene import (
 )
 from robokudo.types.tshirt_keypoints import GarmentKeypoint, GarmentPart, Side
 
-from ..dataset.flat_garment import (
+from .flat_garment import (
     FlatHoodieGarment,
     FlatTrousersGarment,
     FlatTShirtGarment,

@@ -11,10 +11,10 @@ from enum import IntEnum
 import numpy as np
 import numpy.typing as npt
 
-from robokudo.datasets.tshirt_keypoints.garment import GarmentCategory
+from experiments.garment_keypoint_dataset.garment import GarmentCategory
 from robokudo.types.tshirt_keypoints import GarmentKeypoint
-from robokudo.datasets.tshirt_keypoints.rendering import RenderedFrame
-from robokudo.datasets.tshirt_keypoints.scene import TShirtScene
+from experiments.garment_keypoint_dataset.rendering import RenderedFrame
+from experiments.garment_keypoint_dataset.scene import TShirtScene
 
 # %% labels
 

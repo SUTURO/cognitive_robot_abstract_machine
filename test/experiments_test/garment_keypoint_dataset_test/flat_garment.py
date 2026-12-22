@@ -16,7 +16,7 @@ from matplotlib.path import Path as Polygon
 from PIL import Image
 from scipy.spatial import Delaunay
 
-from robokudo.datasets.tshirt_keypoints.garment import (
+from experiments.garment_keypoint_dataset.garment import (
     FoldNetGarmentFile,
     FoldNetInformationKey,
     GarmentCategory,

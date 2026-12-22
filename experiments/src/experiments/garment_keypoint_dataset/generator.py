@@ -3,7 +3,7 @@ Generates the synthetic T-shirt keypoint dataset: FoldNet T-shirts, flat or fold
 one arm, front or back up, on random tables among random things, rendered from the HSR's
 head camera and labelled.
 
-Run it as ``MUJOCO_GL=egl python -m robokudo.datasets.tshirt_keypoints.generator --help``.
+Run it as ``MUJOCO_GL=egl python -m experiments.garment_keypoint_dataset.generator --help``.
 """
 
 from __future__ import annotations
@@ -20,14 +20,14 @@ import numpy as np
 import yaml
 
 from krrood.patterns.path_enumeration import PathEnumeration
-from robokudo.datasets.tshirt_keypoints.appearance import (
+from experiments.garment_keypoint_dataset.appearance import (
     ChestPrinting,
     LightSampler,
     PrintGenerator,
     TextureGenerator,
     TextureStyle,
 )
-from robokudo.datasets.tshirt_keypoints.dataset_files import (
+from experiments.garment_keypoint_dataset.dataset_files import (
     CocoAnnotation,
     DatasetCategory,
     CocoImage,
@@ -37,21 +37,21 @@ from robokudo.datasets.tshirt_keypoints.dataset_files import (
     UltralyticsPoseConfiguration,
     YoloPoseLabel,
 )
-from robokudo.datasets.tshirt_keypoints.folding import (
+from experiments.garment_keypoint_dataset.folding import (
     FoldSampler,
     OneArmFoldSampler,
     OutlineDistortion,
     WrinkleField,
 )
-from robokudo.datasets.tshirt_keypoints.exceptions import SceneGenerationFailed
-from robokudo.datasets.tshirt_keypoints.garment import FoldNetDownload, GarmentMesh
-from robokudo.datasets.tshirt_keypoints.labels import (
+from experiments.garment_keypoint_dataset.exceptions import SceneGenerationFailed
+from experiments.garment_keypoint_dataset.garment import FoldNetDownload, GarmentMesh
+from experiments.garment_keypoint_dataset.labels import (
     KeypointLabeller,
     KeypointVisibility,
     PixelBox,
 )
-from robokudo.datasets.tshirt_keypoints.rendering import MujocoSceneRenderer
-from robokudo.datasets.tshirt_keypoints.scene import (
+from experiments.garment_keypoint_dataset.rendering import MujocoSceneRenderer
+from experiments.garment_keypoint_dataset.scene import (
     CameraPlacement,
     GarmentPlacement,
     HSRHeadCamera,

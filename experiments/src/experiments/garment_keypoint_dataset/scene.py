@@ -13,8 +13,8 @@ import numpy as np
 import numpy.typing as npt
 from krrood_spatial_math.spatial_types import Point2
 
-from robokudo.datasets.tshirt_keypoints.appearance import Light
-from robokudo.datasets.tshirt_keypoints.garment import GarmentMesh
+from experiments.garment_keypoint_dataset.appearance import Light
+from experiments.garment_keypoint_dataset.garment import GarmentMesh
 from semantic_digital_twin.datastructures.camera_model import PinholeCameraModel
 from semantic_digital_twin.datastructures.camera_resolution import CameraResolution
 
