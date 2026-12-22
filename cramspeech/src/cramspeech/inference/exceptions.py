@@ -32,19 +32,18 @@ class NotExactlyOneRobot(DataclassException):
 
 # %% turns of a plan model
 @dataclass(kw_only=True)
-class MalformedToolCall(PlanLanguageError):
+class UnfinishedTurn(PlanLanguageError):
     """
-    A turn that begins as a call of the world query tool but is none, such as one that
-    was cut off.
+    A turn that was cut off because the model ran out of tokens.
     """
 
-    tool_call_text: str
+    turn_text: str
     """
     The turn as the model wrote it.
     """
 
     def error_message(self) -> str:
-        return f"The turn {self.tool_call_text!r} is no call of the world query tool."
+        return f"The turn {self.turn_text!r} is cut off."
 
     def suggest_correction(self) -> str:
-        return "Raise the number of tokens the model may write in one turn."
+        return "Raise maximum_output_token_count or context_token_count."

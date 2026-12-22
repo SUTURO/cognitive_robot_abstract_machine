@@ -12,7 +12,6 @@ from enum import StrEnum
 from krrood.patterns.classproperty import classproperty
 from typing_extensions import Self
 
-from cramspeech.inference.exceptions import MalformedToolCall
 from cramspeech.inference.resource_files import InferenceResourcePath
 from cramspeech.planning_core.eql import EqlQuery
 
@@ -145,23 +144,13 @@ class QueryTurn:
         )
 
     @classmethod
-    def read_text(cls, *, text: str) -> Self | MalformedToolCall:
+    def read_text(cls, *, text: str) -> Self:
         """
-        :param text: A turn as the model wrote it.
-        :return: The turn, or why the text is no calls of the world query tool.
+        :param text: A complete turn as the model wrote it.
+        :return: The turn.
         """
-        call = (
-            rf"{re.escape(cls.call_start)}"
-            rf'(?P<{ToolCallField.EQL}>[^"\\\n]*)'
-            rf"{re.escape(cls.call_end)}"
-        )
-        queries = tuple(
-            EqlQuery(eql=match[ToolCallField.EQL]) for match in re.finditer(call, text)
-        )
-        turn = cls(queries=queries)
-        if not queries or turn.to_text() != text:
-            return MalformedToolCall(tool_call_text=text)
-        return turn
+        call = rf'{re.escape(cls.call_start)}([^"]*){re.escape(cls.call_end)}'
+        return cls(queries=tuple(EqlQuery(eql=eql) for eql in re.findall(call, text)))
 
 
 @dataclass(frozen=True, kw_only=True)

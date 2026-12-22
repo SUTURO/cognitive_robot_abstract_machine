@@ -6,12 +6,10 @@ from __future__ import annotations
 
 import pytest
 from cramspeech.inference.conversation import (
-    ChatMarkup,
     PlanningConversation,
     QueryExchange,
     QueryTurn,
 )
-from cramspeech.inference.exceptions import MalformedToolCall
 from cramspeech.inference.resource_files import InferenceResourcePath
 from cramspeech.planning_core.eql import EqlQuery
 
@@ -60,16 +58,3 @@ def test_queries_are_read_back_from_their_text(query_turn: QueryTurn) -> None:
     The turn has more than one query, which stay apart and in order.
     """
     assert QueryTurn.read_text(text=query_turn.to_text()) == query_turn
-
-
-@pytest.mark.parametrize(
-    "removed_ending",
-    [QueryTurn.call_end, f"\n{ChatMarkup.TOOL_CALL_END}", ChatMarkup.TOOL_CALL_END],
-)
-def test_cut_off_turn_is_no_query(query_turn: QueryTurn, removed_ending: str) -> None:
-    """
-    The first query is complete, but the model wanted to ask more.
-    """
-    text = query_turn.to_text().removesuffix(removed_ending)
-
-    assert QueryTurn.read_text(text=text) == MalformedToolCall(tool_call_text=text)
