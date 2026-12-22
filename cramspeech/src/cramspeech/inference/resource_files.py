@@ -26,6 +26,11 @@ class InferenceResourcePath(PathEnumeration):
     its training.
     """
 
+    TURN_GRAMMAR = Path(__file__).parent / "resources" / "turn_grammar.gbnf"
+    """
+    The fixed rules of the llama.cpp grammar of a plan model's turn.
+    """
+
     INTRODUCTION_GRAMMAR = (
         Path(__file__).parent / "resources" / "introduction_grammar.gbnf"
     )

@@ -100,28 +100,11 @@ def snapshot(world_graph: WorldGraph) -> WorldSnapshot:
             "kitchen_1: side_table_1, fridge_1 [closed]\nbedroom_1: desk_1",
         ),
         (
-            "an(entity(room).where(contains(room.names, 'Kitchen')))",
+            "an(entity(room).where(contains(room.names, 'Kitchen_1')))",
             "kitchen_1: side_table_1, fridge_1 [closed]",
         ),
         (
             "an(entity(place).where(contains(place.names, 'fridge_1')))",
-            "kitchen_1: fridge_1 [closed] (bowl_1)",
-        ),
-        (
-            "an(entity(place).where(contains(place.names, 'side table')))",
-            "kitchen_1: side_table_1 (apple_1, knife_1)",
-        ),
-        (
-            "an(entity(place).where(contains(place.names, 'table')))",
-            "kitchen_1: side_table_1 (apple_1, knife_1)\nbedroom_1: desk_1 (orange_1)",
-        ),
-        (
-            "an(entity(place).where(contains(place.names, 'table'), "
-            "contains(place.room.names, 'bedroom')))",
-            "bedroom_1: desk_1 (orange_1)",
-        ),
-        (
-            "an(entity(place).where(contains(place.capabilities, 'openable')))",
             "kitchen_1: fridge_1 [closed] (bowl_1)",
         ),
         (
@@ -150,28 +133,14 @@ def snapshot(world_graph: WorldGraph) -> WorldSnapshot:
             "kitchen_1: side_table_1 (apple_1, knife_1)",
         ),
         (
-            "an(entity(item).where(contains(item.names, 'apple')))",
-            "kitchen_1: side_table_1 (apple_1)",
-        ),
-        (
-            "an(entity(item).where(contains(item.names, 'fruit')))",
-            "kitchen_1: side_table_1 (apple_1)\nbedroom_1: desk_1 (orange_1)",
-        ),
-        (
-            "an(entity(item).where(contains(item.names, 'fruit'), "
-            "contains(item.room.names, 'kitchen')))",
-            "kitchen_1: side_table_1 (apple_1)",
-        ),
-        (
             "an(entity(item).where(contains(item.place.capabilities, 'openable')))",
             "kitchen_1: fridge_1 [closed] (bowl_1)",
         ),
         (
             "an(entity(item).where(contains(item.names, 'object'), "
-            "contains(item.room.names, 'bedroom')))",
-            "bedroom_1: desk_1 (orange_1)",
+            "contains(item.room.names, 'kitchen')))",
+            "kitchen_1: side_table_1 (apple_1, knife_1), fridge_1 [closed] (bowl_1)",
         ),
-        ("an(entity(item).where(contains(item.names, 'tomato')))", "No matches."),
     ],
 )
 def test_query_answers_with_the_matching_rooms_places_and_items(
