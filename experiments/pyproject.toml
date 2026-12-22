@@ -34,7 +34,7 @@ dependencies = [
 [project.optional-dependencies]
 # rendering garments to train keypoint models on, see experiments.garment_keypoint_dataset
 garment-keypoint-dataset = [
-    "mujoco==3.11.0",
+    "mujoco==4.0.1",
     "robokudo>=26.11.0",
 ]
 
