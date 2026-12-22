@@ -493,6 +493,9 @@ class PlanStep(ABC):
         if not has_its_keywords or any(
             keyword in cls.closed_keyword_enums
             and value not in cls.closed_keyword_enums[keyword]
+            or keyword is PlanKeyword.TEXT
+            and value not in SayToken
+            and re.search("[<>]", value)
             for keyword, value in keyword_arguments.items()
         ):
             return MalformedPlanStatement(statement_text=line)
@@ -719,7 +722,7 @@ class SayStep(PlanStep):
 
     text: SayToken | str
     """
-    The text or placeholder to say.
+    The text or placeholder to say. Only a placeholder holds angle brackets.
     """
 
     @classproperty

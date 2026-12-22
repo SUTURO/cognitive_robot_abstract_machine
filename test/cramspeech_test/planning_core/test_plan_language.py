@@ -152,6 +152,10 @@ def test_every_action_and_every_step_class_has_a_line() -> None:
             MalformedPlanStatement,
         ),
         ('find(object="apple", superlative="fastest")', MalformedPlanStatement),
+        ('say(text="<count>")', MalformedPlanStatement),
+        ('say(text="<the time>")', MalformedPlanStatement),
+        ('say(text="There are <result> apples")', MalformedPlanStatement),
+        ('say(text="result>")', MalformedPlanStatement),
         ("navigate(location=kitchen_1)", MalformedPlanStatement),
         ("navigate(location='kitchen_1')", MalformedPlanStatement),
         ('navigate(location="kitchen_1"', MalformedPlanStatement),
@@ -209,7 +213,8 @@ def test_every_character_in_a_value_is_read_back() -> None:
     ending its line or its command.
     """
     characters = "".join(map(chr, range(sys.maxunicode + 1)))
-    command = CommandPlan(steps=(SayStep(text=characters), SayStep(text=characters)))
+    step = FindObjectStep(object_name=characters)
+    command = CommandPlan(steps=(step, step))
     plan = InstructionPlan(commands=(command, command))
 
     assert InstructionPlan.read_python_text(text=plan.to_python_text()) == plan
