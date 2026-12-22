@@ -1,7 +1,5 @@
 """
 Reads CRAM worlds into world graphs, the maps a planner plans on.
-
-This module needs the semantic digital twin.
 """
 
 from __future__ import annotations
@@ -25,9 +23,7 @@ from semantic_digital_twin.semantic_annotations.part_whole.furniture_parts impor
     HasCounterTop,
     HasDoors,
 )
-from semantic_digital_twin.semantic_annotations.part_whole.relationship import (
-    HasParts,
-)
+from semantic_digital_twin.semantic_annotations.part_whole.relationship import HasParts
 from semantic_digital_twin.semantic_annotations.semantic_annotations import (
     Door,
     Drawer,
@@ -44,41 +40,21 @@ from semantic_digital_twin.world_description.world_entity import (
     KinematicStructureEntity,
     SemanticAnnotation,
 )
-from typing_extensions import TYPE_CHECKING, Any, Self, TypeVar
+from typing_extensions import Self
 
-from cramspeech.inference.exceptions import (
-    NotExactlyOneRobot,
-    UnknownRoomKind,
-)
+from cramspeech.inference.exceptions import NotExactlyOneRobot
 from cramspeech.planning_core.world import (
     HouseholdItemNode,
     ObjectNode,
     PlaceCapability,
     PlaceNode,
-    RoomKind,
     RoomNode,
     WorldGraph,
     WorldSnapshot,
 )
 
-if TYPE_CHECKING:
-    from krrood_spatial_math.spatial_types import Point3Dimensional
 
-
-# %% types of rooms and household items
-def type_name_to_room_kind(*, type_name: str) -> RoomKind:
-    """
-    :param type_name: The name of a room type in camel case, such as ``LivingRoom``.
-    :return: The kind of the room.
-    :raises UnknownRoomKind: If no kind has this name.
-    """
-    words = camel_case_to_words(type_name)
-    for kind in RoomKind:
-        if kind == words:
-            return kind
-    raise UnknownRoomKind(type_name=type_name)
-
-
+# %% types of household items
 @dataclass(frozen=True, kw_only=True)
 class HouseholdItemType:
     """
@@ -140,12 +116,6 @@ class HouseholdItemType:
 
 
 # %% building a world graph
-TItemNode = TypeVar("TItemNode", bound=HouseholdItemNode)
-"""
-What a place or an object becomes in a world graph.
-"""
-
-
 @dataclass(kw_only=True)
 class WorldGraphBuilder:
     """
@@ -186,31 +156,11 @@ class WorldGraphBuilder:
         self.label_counts[label] += 1
         return f"{label.replace(' ', '_')}_{self.label_counts[label]}"
 
-    def create_item(
-        self,
-        *,
-        node_class: type[TItemNode],
-        item_type: HouseholdItemType,
-        **placement: Any,
-    ) -> TItemNode:
-        """
-        :param node_class: What the item becomes in the graph.
-        :param item_type: The type of the item.
-        :param placement: The fields ``node_class`` adds to :class:`HouseholdItemNode`.
-        :return: The item, with an identifier of its own.
-        """
-        return node_class(
-            identifier=self.create_identifier(label=item_type.label),
-            label=item_type.label,
-            category_labels=item_type.category_labels,
-            **placement,
-        )
-
-    def add_room(self, *, kind: RoomKind) -> PlaceNode:
+    def add_room(self, *, kind: str) -> PlaceNode:
         """
         Add a room together with its floor.
 
-        :param kind: What the room is for.
+        :param kind: The words for the type of the room.
         :return: The floor of the room.
         """
         room = RoomNode(identifier=self.create_identifier(label=kind), kind=kind)
@@ -231,9 +181,10 @@ class WorldGraphBuilder:
         :param room_identifier: The room the place is in.
         :return: The added place.
         """
-        place = self.create_item(
-            node_class=PlaceNode,
-            item_type=item_type,
+        place = PlaceNode(
+            identifier=self.create_identifier(label=item_type.label),
+            label=item_type.label,
+            category_labels=item_type.category_labels,
             room_identifier=room_identifier,
             capabilities=item_type.capabilities,
         )
@@ -249,9 +200,10 @@ class WorldGraphBuilder:
         :param is_enclosed: Whether the place hides the object while it is closed.
         """
         self.objects.append(
-            self.create_item(
-                node_class=ObjectNode,
-                item_type=item_type,
+            ObjectNode(
+                identifier=self.create_identifier(label=item_type.label),
+                label=item_type.label,
+                category_labels=item_type.category_labels,
                 place_identifier=place.identifier,
                 is_enclosed=is_enclosed,
             )
@@ -262,7 +214,11 @@ class WorldGraphBuilder:
         :param item_type: The type of an object in the hands of the robot.
         """
         self.held_objects.append(
-            self.create_item(node_class=HouseholdItemNode, item_type=item_type)
+            HouseholdItemNode(
+                identifier=self.create_identifier(label=item_type.label),
+                label=item_type.label,
+                category_labels=item_type.category_labels,
+            )
         )
 
     def build(self) -> WorldGraph:
@@ -319,6 +275,11 @@ class WorldGraphReader:
     """
     How far a door or drawer has to stand open for its furniture to count as open, from
     0 for closed to 1 for fully open.
+    """
+
+    undivided_world_kind: str = "apartment"
+    """
+    The words for the one room a world without rooms becomes.
     """
 
     @cached_property
@@ -389,20 +350,14 @@ class WorldGraphReader:
         return {body: item for item in self.objects for body in item.bodies}
 
     @cached_property
-    def object_centers(self) -> dict[IsGraspable, Point3Dimensional]:
+    def object_boxes(self) -> dict[IsGraspable, VolumetricBoundingBox]:
         """
-        The center of the bounding box of each object with geometry, in the frame of the
-        world root.
+        The bounding box of each object with geometry, in the frame of the world root.
         """
         return {
-            item: self.world.transform(
-                spatial_object=item.bounding_box_collection_in_frame(
-                    reference_frame=item.root
-                )
-                .bounding_box()
-                .center,
-                target_frame=self.world.root,
-            )
+            item: item.bounding_box_collection_in_frame(
+                reference_frame=self.world.root
+            ).bounding_box()
             for item in self.objects
             if item.bodies_with_collision
         }
@@ -413,12 +368,10 @@ class WorldGraphReader:
         The bodies straight below the center of each object with geometry, the closest
         first.
         """
-        items = list(self.object_centers)
+        items = list(self.object_boxes)
         if not items:
             return {}
-        origins = np.array(
-            [self.object_centers[item].to_np()[:3] for item in items]
-        ).reshape(-1, 3)
+        origins = np.array([self.object_boxes[item].center[:3] for item in items])
         hits = self.world.ray_tracer.ray_test(
             origin_points=origins,
             target_points=origins - np.array([0.0, 0.0, 1.0]),
@@ -432,15 +385,16 @@ class WorldGraphReader:
         return bodies_below
 
     @cached_property
-    def end_effector_roots(self) -> frozenset[KinematicStructureEntity]:
+    def held_bodies(self) -> frozenset[Body]:
         """
-        The roots of the grippers and other end effectors of all robots.
+        The bodies in the grippers and other end effectors of all robots.
         """
         return frozenset(
-            end_effector.root
+            body
             for end_effector in self.world.get_semantic_annotations_by_type(
                 semantic_annotation_type=EndEffector
             )
+            for body in end_effector.held_bodies
         )
 
     @cached_property
@@ -475,7 +429,6 @@ class WorldGraphReader:
         """
         :return: The graph of the world, with the room the robot is
             in and the furniture that stands open.
-        :raises UnknownRoomKind: If the world has a room of no known kind.
         :raises NotExactlyOneRobot: If the world has no robot or several.
         """
         robots = self.world.get_semantic_annotations_by_type(
@@ -492,42 +445,27 @@ class WorldGraphReader:
             open_containers=frozenset(
                 read_world.furniture_places[furniture].identifier
                 for furniture, closures in self.furniture_closures.items()
-                if any(self.is_open(closure=closure) for closure in closures)
+                if any(
+                    closure.movable_joint is not None
+                    and closure.opening_ratio >= self.minimum_opening_ratio
+                    for closure in closures
+                )
             ),
         )
-
-    def is_open(self, *, closure: Door | Drawer) -> bool:
-        """
-        :param closure: A door or a drawer, which is closed where its joint stands at
-            zero, whichever way it opens.
-        :return: Whether it stands almost fully open. One that cannot move, or whose
-            joint has no limits, does not.
-        """
-        joint = closure.movable_joint
-        if joint is None:
-            return False
-        limits = (joint.dof.limits.lower.position, joint.dof.limits.upper.position)
-        if None in limits:
-            return False
-        travel = max(abs(limit) for limit in limits)
-        return travel > 0 and abs(joint.position) >= self.minimum_opening_ratio * travel
 
     def read_world(self) -> ReadWorld:
         """
         :return: The rooms, places and objects of the world.
-        :raises UnknownRoomKind: If the world has a room of no known kind.
         """
         builder = WorldGraphBuilder()
         floors: dict[Room | None, PlaceNode] = {
-            room: builder.add_room(
-                kind=type_name_to_room_kind(type_name=type(room).__name__)
-            )
+            room: builder.add_room(kind=camel_case_to_words(type(room).__name__))
             for room in self.world.get_semantic_annotations_by_type(
                 semantic_annotation_type=Room
             )
         }
         if not floors:
-            floors[None] = builder.add_room(kind=RoomKind.APARTMENT)
+            floors[None] = builder.add_room(kind=self.undivided_world_kind)
         places: dict[HasRootBody, PlaceNode] = {
             furniture: builder.add_place(
                 item_type=self.read_furniture_type(furniture=furniture),
@@ -539,7 +477,7 @@ class WorldGraphReader:
             item_type = HouseholdItemType.from_annotation_class(
                 annotation_class=type(item)
             )
-            if self.is_held(item=item):
+            if not self.held_bodies.isdisjoint(item.bodies):
                 builder.add_held_object(item_type=item_type)
                 continue
             furniture = self.find_furniture(item=item)
@@ -594,76 +532,48 @@ class WorldGraphReader:
         )
         bounds = floor_boxes.bounding_box().to_array_bounds()
         position = self.world.transform(
-            spatial_object=item.root.global_pose.position,
-            target_frame=room.floor.root,
-        ).to_np()[:3]
+            spatial_object=item.root.global_pose.position, target_frame=room.floor.root
+        )[:3]
         closest_point = np.clip(position, bounds.lower, bounds.upper)
         return float(np.linalg.norm(position - closest_point))
 
-    def is_held(self, *, item: IsGraspable) -> bool:
+    def find_furniture(self, *, item: IsGraspable) -> HasRootBody | None:
         """
         :param item: An object.
-        :return: Whether the object hangs below a gripper of a robot.
-        """
-        return not self.end_effector_roots.isdisjoint(
-            self.world.compute_chain_of_kinematic_structure_entities(
-                root=self.world.root, tip=item.root
-            )
-        )
-
-    def find_furniture(
-        self, *, item: IsGraspable, ignored_items: frozenset[IsGraspable] = frozenset()
-    ) -> HasRootBody | None:
-        """
-        :param item: An object.
-        :param ignored_items: The objects that are where this object is, so that it
-            cannot be where they are.
         :return: The furniture the object is attached to, else the smallest one around
-            it, else the one it rests on, directly or on top of other objects, else the
-            one it would land on. Nothing if it is at no furniture.
+            it, else the one it rests on, else that of an object with a lower bottom it
+            rests on, else that of the first body straight below it, skipping objects
+            without a lower bottom. Nothing if that body belongs to no furniture.
         """
         attached_to = self.find_parent_furniture(entity=item.root)
         if attached_to is not None:
             return attached_to
+        if item not in self.object_boxes:
+            return None
         enclosing_furniture = self.find_enclosing_furniture(item=item)
         if enclosing_furniture:
             return enclosing_furniture[0]
         for body, furniture in self.furniture_by_body.items():
             if self.is_supported(item=item, body=body):
                 return furniture
-        items_at_this_place = ignored_items | {item}
-        for other in self.objects:
-            if other not in items_at_this_place and any(
+        bottom_height = self.object_boxes[item].min_z
+        lower_items = [
+            other
+            for other, box in self.object_boxes.items()
+            if box.min_z < bottom_height
+        ]
+        for lower_item in lower_items:
+            if any(
                 self.is_supported(item=item, body=body)
-                for body in other.bodies_with_collision
+                for body in lower_item.bodies_with_collision
             ):
-                return self.find_furniture(
-                    item=other, ignored_items=items_at_this_place
-                )
-        return self.find_landing_furniture(item=item, ignored_items=items_at_this_place)
-
-    def find_landing_furniture(
-        self, *, item: IsGraspable, ignored_items: frozenset[IsGraspable]
-    ) -> HasRootBody | None:
-        """
-        :param item: An object that rests on nothing, such as one that perception placed
-            a little above a table.
-        :param ignored_items: Objects it falls through, itself included.
-        :return: The furniture the object would land on if it fell straight down,
-            directly or on top of an object with a lower center. It also falls through
-            objects whose center is not lower. Nothing if it would land on any other
-            body first.
-        """
-        for body in self.bodies_below.get(item, ()):
-            if body in self.furniture_by_body:
-                return self.furniture_by_body[body]
-            lower_item = self.objects_by_body.get(body)
-            if lower_item is None:
-                return None
-            if lower_item not in ignored_items and float(
-                self.object_centers[lower_item].z
-            ) < float(self.object_centers[item].z):
-                return self.find_furniture(item=lower_item, ignored_items=ignored_items)
+                return self.find_furniture(item=lower_item)
+        for body in self.bodies_below[item]:
+            item_below = self.objects_by_body.get(body)
+            if item_below is None:
+                return self.furniture_by_body.get(body)
+            if item_below in lower_items:
+                return self.find_furniture(item=item_below)
         return None
 
     def find_parent_furniture(
@@ -691,9 +601,9 @@ class WorldGraphReader:
         :return: The furniture with a body whose bounding box contains the center of the
             object, the smallest one first. Nothing if the object has no geometry.
         """
-        center = self.object_centers.get(item)
-        if center is None:
+        if item not in self.object_boxes:
             return []
+        center = self.object_boxes[item].center
         enclosing_bodies = [
             body
             for body, box in self.furniture_boxes.items()
