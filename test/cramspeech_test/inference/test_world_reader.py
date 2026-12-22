@@ -346,18 +346,34 @@ def test_object_is_where_the_object_below_it_is(
     assert [item.place_identifier for item in graph.objects] == ["table_1", "table_1"]
 
 
-def test_bowl_above_a_table_is_at_the_table_although_an_apple_lies_in_it() -> None:
+@pytest.mark.parametrize(
+    ("bowl_height", "bowl_center", "apple_center"),
+    [
+        pytest.param(0.1, (2, 0, 0.8), (2, 0, 0.775), id="bowl above the table"),
+        pytest.param(
+            0.3, (2.45, 0, 0.87), (2.54, 0, 0.745), id="apple past the table's edge"
+        ),
+    ],
+)
+def test_bowl_and_the_apple_in_it_are_at_the_table_below_the_bowl(
+    bowl_height: float,
+    bowl_center: tuple[float, float, float],
+    apple_center: tuple[float, float, float],
+) -> None:
     """
-    The bowl floats a little above the table, and the first body below its center is the
-    apple, which rests in the bowl itself.
+    The apple rests in the bowl, so the first body below the center of the bowl can be
+    the apple, and the center of the apple can be below that of the bowl.
     """
     world = create_furnished_world()
     hollow_body = Drawer.get_default_root_kinematic_structure_entity_specification(
-        name="bowl", scale=Scale(x=0.3, y=0.3, z=0.1)
+        name="bowl", scale=Scale(x=0.3, y=0.3, z=bowl_height)
     ).spawn(
         world=world,
         parent_T_self=HomogeneousTransformationMatrix3Dimensional.from_xyz_rpy(
-            x=2, y=0, z=0.8, reference_frame=world.root
+            x=bowl_center[0],
+            y=bowl_center[1],
+            z=bowl_center[2],
+            reference_frame=world.root,
         ),
     )
     with world.modify_world():
@@ -366,7 +382,7 @@ def test_bowl_above_a_table_is_at_the_table_although_an_apple_lies_in_it() -> No
         world=world,
         item_class=Apple,
         name="apple",
-        center=(2, 0, 0.775),
+        center=apple_center,
         size=(0.04, 0.04, 0.04),
     )
 

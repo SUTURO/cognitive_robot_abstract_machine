@@ -10,7 +10,6 @@ from functools import cached_property
 
 import numpy as np
 from krrood.entity_query_language.utils import camel_case_to_words
-from krrood_spatial_math.spatial_types import Point3Dimensional
 from semantic_digital_twin.reasoning.predicates import SupportedBy
 from semantic_digital_twin.robots.robot_parts import AbstractRobot, EndEffector
 from semantic_digital_twin.semantic_annotations import semantic_annotations
@@ -351,20 +350,14 @@ class WorldGraphReader:
         return {body: item for item in self.objects for body in item.bodies}
 
     @cached_property
-    def object_centers(self) -> dict[IsGraspable, Point3Dimensional]:
+    def object_boxes(self) -> dict[IsGraspable, VolumetricBoundingBox]:
         """
-        The center of the bounding box of each object with geometry, in the frame of the
-        world root.
+        The bounding box of each object with geometry, in the frame of the world root.
         """
         return {
-            item: self.world.transform(
-                spatial_object=item.bounding_box_collection_in_frame(
-                    reference_frame=item.root
-                )
-                .bounding_box()
-                .center,
-                target_frame=self.world.root,
-            )
+            item: item.bounding_box_collection_in_frame(
+                reference_frame=self.world.root
+            ).bounding_box()
             for item in self.objects
             if item.bodies_with_collision
         }
@@ -375,10 +368,10 @@ class WorldGraphReader:
         The bodies straight below the center of each object with geometry, the closest
         first.
         """
-        items = list(self.object_centers)
+        items = list(self.object_boxes)
         if not items:
             return {}
-        origins = np.array([self.object_centers[item][:3] for item in items])
+        origins = np.array([self.object_boxes[item].center[:3] for item in items])
         hits = self.world.ray_tracer.ray_test(
             origin_points=origins,
             target_points=origins - np.array([0.0, 0.0, 1.0]),
@@ -548,14 +541,14 @@ class WorldGraphReader:
         """
         :param item: An object.
         :return: The furniture the object is attached to, else the smallest one around
-            it, else the one it rests on, else that of an object with a lower center it
+            it, else the one it rests on, else that of an object with a lower bottom it
             rests on, else that of the first body straight below it, skipping objects
-            without a lower center. Nothing if that body belongs to no furniture.
+            without a lower bottom. Nothing if that body belongs to no furniture.
         """
         attached_to = self.find_parent_furniture(entity=item.root)
         if attached_to is not None:
             return attached_to
-        if item not in self.object_centers:
+        if item not in self.object_boxes:
             return None
         enclosing_furniture = self.find_enclosing_furniture(item=item)
         if enclosing_furniture:
@@ -563,11 +556,11 @@ class WorldGraphReader:
         for body, furniture in self.furniture_by_body.items():
             if self.is_supported(item=item, body=body):
                 return furniture
-        height = float(self.object_centers[item].z)
+        bottom_height = self.object_boxes[item].min_z
         lower_items = [
             other
-            for other, center in self.object_centers.items()
-            if float(center.z) < height
+            for other, box in self.object_boxes.items()
+            if box.min_z < bottom_height
         ]
         for lower_item in lower_items:
             if any(
@@ -608,9 +601,9 @@ class WorldGraphReader:
         :return: The furniture with a body whose bounding box contains the center of the
             object, the smallest one first. Nothing if the object has no geometry.
         """
-        center = self.object_centers.get(item)
-        if center is None:
+        if item not in self.object_boxes:
             return []
+        center = self.object_boxes[item].center
         enclosing_bodies = [
             body
             for body, box in self.furniture_boxes.items()
