@@ -60,10 +60,10 @@ from coraplex.robot_plans.actions.core.speech import TalkAction
 from cramph.composites import Sequence
 from cramph.statechart import Statechart
 from krrood_spatial_math.spatial_types import (
-    HomogeneousTransformationMatrix,
-    Pose,
-    Pose2D,
+    HomogeneousTransformationMatrix3Dimensional,
+    Pose3Dimensional,
 )
+from krrood_spatial_math.spatial_types_2_dimensional import Pose2Dimensional
 from semantic_digital_twin.adapters.multi_sim import MujocoSim
 from semantic_digital_twin.collision_checking.collision_rules import (
     AllowCollisionBetweenGroups,
@@ -222,20 +222,20 @@ class SpotOnSurface:
     Which way the object faces, about the z axis of the surface's body.
     """
 
-    def compute_resting_pose(self, *, surface: Body, body: Body) -> Pose:
+    def compute_resting_pose(self, *, surface: Body, body: Body) -> Pose3Dimensional:
         """
         :param surface: The body whose top the object stands on.
         :param body: The body of the object.
         :return: The pose of ``body`` in the frame of ``surface`` at which its lowest
             point rests on the top of ``surface``.
         """
-        surface_box = surface.collision.as_bounding_box_collection_in_frame(
-            surface
+        surface_box = surface.collision.bounding_box_collection_in_frame(
+            reference_frame=surface
         ).bounding_box()
-        body_box = body.collision.as_bounding_box_collection_in_frame(
-            body
+        body_box = body.collision.bounding_box_collection_in_frame(
+            reference_frame=body
         ).bounding_box()
-        return Pose.from_xyz_rpy(
+        return Pose3Dimensional.from_xyz_rpy(
             x=self.x,
             y=self.y,
             z=surface_box.max_z - body_box.min_z,
@@ -259,7 +259,7 @@ class AllowCollisionWithPickedObject(AllowCollisionRule):
     The object being picked up.
     """
 
-    def _update(self, world: World) -> None:
+    def _update(self, *, world: World) -> None:
         self.allowed_collision_bodies = {self.graspable.root}
 
 
@@ -270,6 +270,10 @@ class BaseHoldingPickUpAction(PickUpAction):
     """
 
     def create_temporary_collision_rules(self) -> list[CollisionRule]:
+        """
+        :return: The allowances of a pick-up, and one for the robot to touch the picked
+            object.
+        """
         return [
             *super().create_temporary_collision_rules(),
             AllowCollisionWithPickedObject(graspable=self.grasp_candidate.graspable),
@@ -307,11 +311,30 @@ class DishwasherTabRawDemonstration(RobotDemonstration):
     """
 
     ros_node_name: str = "hsr_dishwasher_tab_raw_demo"
+    """
+    Name of the node this demonstration registers.
+    """
 
     used_robot: type[AbstractRobot] = HSRB
+    """
+    The robot that takes the tab.
+    """
+
     executor_type: type[PlanExecutor] = PhysicallySimulatedPlanExecutor
+    """
+    The executor running the plan, which by default performs it in MuJoCo.
+    """
+
     collision_avoidance: bool = True
+    """
+    Whether collision avoidance is added to every motion state chart of this run.
+    """
+
     scene_joints_movable: bool = False
+    """
+    Whether the joints of the scene can move, see
+    :attr:`~coraplex.demonstrations.RobotDemonstration.scene_joints_movable`.
+    """
 
     talking: bool = False
     """
@@ -356,9 +379,9 @@ class DishwasherTabRawDemonstration(RobotDemonstration):
     How much the physics advances between two refreshes of a window left open.
     """
 
-    robot_start: HomogeneousTransformationMatrix = field(
-        default_factory=lambda: HomogeneousTransformationMatrix.from_xyz_rpy(
-            x=3.7, y=2.5
+    robot_start: HomogeneousTransformationMatrix3Dimensional = field(
+        default_factory=lambda: (
+            HomogeneousTransformationMatrix3Dimensional.from_xyz_rpy(x=3.7, y=2.5)
         )
     )
     """
@@ -444,12 +467,20 @@ class DishwasherTabRawDemonstration(RobotDemonstration):
         self.allow_touching(
             world=world,
             bodies=[
-                floor.root for floor in world.get_semantic_annotations_by_type(Floor)
+                floor.root
+                for floor in world.get_semantic_annotations_by_type(
+                    semantic_annotation_type=Floor
+                )
             ],
         )
         return world
 
-    def build_simulation(self, world: World) -> MujocoSim:
+    def build_simulation(self, *, world: World) -> MujocoSim:
+        """
+        :param world: The world to simulate.
+        :return: The simulation of ``world``, with the friction cone and the solver
+            settings of this demonstration.
+        """
         return MujocoSim(
             world=world,
             headless=self.headless,
@@ -458,8 +489,10 @@ class DishwasherTabRawDemonstration(RobotDemonstration):
             noslip_iterations=self.no_slip_iterations,
         )
 
-    def build_context_extensions(self, world: World) -> list[ContextExtension]:
-        [robot] = world.get_semantic_annotations_by_type(self.used_robot)
+    def build_context_extensions(self, *, world: World) -> list[ContextExtension]:
+        [robot] = world.get_semantic_annotations_by_type(
+            semantic_annotation_type=self.used_robot
+        )
         return [RobotAccess(robot=robot)]
 
     def tear_down(self) -> None:
@@ -469,7 +502,7 @@ class DishwasherTabRawDemonstration(RobotDemonstration):
         """
         if self.keep_viewer_open and self.simulation is not None and not self.headless:
             while self.simulation.simulator.renderer.is_running():
-                self.simulation.step_simulation(self.viewer_refresh_period)
+                self.simulation.step_simulation(duration=self.viewer_refresh_period)
                 time.sleep(self.viewer_refresh_period.total_seconds())
         super().tear_down()
 
@@ -480,10 +513,12 @@ class DishwasherTabRawDemonstration(RobotDemonstration):
         :param world: The world the plan is performed in.
         :param bodies: What collision avoidance then ignores for the whole robot.
         """
-        [robot] = world.get_semantic_annotations_by_type(self.used_robot)
+        [robot] = world.get_semantic_annotations_by_type(
+            semantic_annotation_type=self.used_robot
+        )
         with world.modify_world():
             world.collision_manager.add_ignore_collision_rule(
-                AllowCollisionBetweenGroups(
+                rule=AllowCollisionBetweenGroups(
                     body_group_a=robot.bodies_with_collision, body_group_b=bodies
                 )
             )
@@ -503,13 +538,13 @@ class DishwasherTabRawDemonstration(RobotDemonstration):
         graspable = annotation_type.get_annotation_specification(
             name=name,
             root_specification=BodySpecification.mesh(
-                name,
-                str(mesh_file),
+                name=name,
+                filename=str(mesh_file),
                 connection_specification=Connection6DoFSpecification(),
             ),
-        ).spawn(world)
+        ).spawn(world=world)
         ContactParameters.create_for_grasped_object().apply_to(
-            graspable.bodies_with_collision
+            bodies=graspable.bodies_with_collision
         )
         return graspable
 
@@ -524,18 +559,18 @@ class DishwasherTabRawDemonstration(RobotDemonstration):
             return []
         return [TalkAction(sentence=sentence)]
 
-    def is_scene_populated(self, world: World) -> bool:
+    def is_scene_populated(self, *, world: World) -> bool:
         return world.is_kinematic_structure_entity_in_world_by_name(
-            RawDemoBody.COFFEE_TABLE.value
+            name=RawDemoBody.COFFEE_TABLE.value
         )
 
-    def populate_scene(self, world: World) -> None:
+    def populate_scene(self, *, world: World) -> None:
         """
         Adds nothing: the tab is laid on the table once the robot's position is known,
         see :meth:`start_simulation`.
         """
 
-    def start_simulation(self, world: World) -> None:
+    def start_simulation(self, *, world: World) -> None:
         """
         Lays the tab on the coffee table and stiffens the contacts of the grasp first,
         so the physics starts with both, then does what
@@ -545,19 +580,24 @@ class DishwasherTabRawDemonstration(RobotDemonstration):
             raise PerceptionNotSupported(demonstration_type=type(self))
         tab = self.lay_tab_on_table(world=world)
         self.stiffen_grasp_contacts(tab=tab)
-        super().start_simulation(world)
+        super().start_simulation(world=world)
 
-    def build_statechart(self, context: StatechartContext) -> Statechart:
+    def build_statechart(self, *, context: StatechartContext) -> Statechart:
         """
         Park the arm, raise the torso, take the tab, park the arm with it and lower the
         torso.
         """
         world = context.world
-        tab = world.get_semantic_annotation_by_name(RawDemoBody.DISHWASHER_TAB.value)
-        [robot] = world.get_semantic_annotations_by_type(self.used_robot)
+        tab = world.get_semantic_annotation_by_name(
+            name=RawDemoBody.DISHWASHER_TAB.value
+        )
+        [robot] = world.get_semantic_annotations_by_type(
+            semantic_annotation_type=self.used_robot
+        )
         [arm] = robot.all_arms
         grasp = self._compute_grasp(
-            standing_pose=Pose2D.from_pose(robot.root.global_pose), graspable=tab
+            standing_pose=Pose2Dimensional.from_pose(pose=robot.root.global_pose),
+            graspable=tab,
         )
         pick_up = BaseHoldingPickUpAction(
             grasp_candidate=grasp,
@@ -581,7 +621,12 @@ class DishwasherTabRawDemonstration(RobotDemonstration):
                     FollowToolCenterPointPathAction(
                         arm=arm,
                         target_locations=PoseTrajectory(
-                            poses=[world.transform(pre_grasp_pose, world.root)]
+                            poses=[
+                                world.transform(
+                                    spatial_object=pre_grasp_pose,
+                                    target_frame=world.root,
+                                )
+                            ]
                         ),
                     ),
                     *self.create_saying_steps(
@@ -598,7 +643,7 @@ class DishwasherTabRawDemonstration(RobotDemonstration):
         return statechart
 
     def _compute_grasp(
-        self, *, standing_pose: Pose2D, graspable: IsGraspable
+        self, *, standing_pose: Pose2Dimensional, graspable: IsGraspable
     ) -> GraspCandidate:
         """
         :param standing_pose: Where the robot stands to take ``graspable``.
@@ -610,7 +655,9 @@ class DishwasherTabRawDemonstration(RobotDemonstration):
             fingers close from open until they touch it.
         """
         world = graspable.root._world
-        [robot] = world.get_semantic_annotations_by_type(self.used_robot)
+        [robot] = world.get_semantic_annotations_by_type(
+            semantic_annotation_type=self.used_robot
+        )
         [arm] = robot.all_arms
         [closest] = GraspsByCloseness(
             graspable=graspable, standing_position=standing_pose, number_of_grasps=1
@@ -619,8 +666,10 @@ class DishwasherTabRawDemonstration(RobotDemonstration):
             (
                 closest.grasp_pose,
                 (
-                    closest.grasp_pose.homogeneous_matrix
-                    @ HomogeneousTransformationMatrix.from_xyz_rpy(roll=np.pi)
+                    closest.grasp_pose.to_coordinate_change()
+                    @ HomogeneousTransformationMatrix3Dimensional.from_xyz_rpy(
+                        roll=np.pi
+                    )
                 ).pose,
             ),
             key=lambda pose: self._compute_wrist_turn(
@@ -628,7 +677,9 @@ class DishwasherTabRawDemonstration(RobotDemonstration):
             ),
         )
         bottom_height = (
-            graspable.root.collision.as_bounding_box_collection_in_frame(graspable.root)
+            graspable.root.collision.bounding_box_collection_in_frame(
+                reference_frame=graspable.root
+            )
             .bounding_box()
             .min_z
         )
@@ -650,7 +701,11 @@ class DishwasherTabRawDemonstration(RobotDemonstration):
         return GraspCandidate(graspable=graspable, grasp_pose=grasp_pose)
 
     def compute_closing_sweep(
-        self, *, end_effector: EndEffector, grasp_pose: Pose, graspable: IsGraspable
+        self,
+        *,
+        end_effector: EndEffector,
+        grasp_pose: Pose3Dimensional,
+        graspable: IsGraspable,
     ) -> list[JointState]:
         """
         :param end_effector: The gripper.
@@ -661,9 +716,11 @@ class DishwasherTabRawDemonstration(RobotDemonstration):
             axis at ``grasp_pose``, where the fingers first touch it.
         """
         world = end_effector._world
-        opened = end_effector.get_joint_state_by_type(GripperState.OPEN)
-        closed = end_effector.get_joint_state_by_type(GripperState.CLOSE)
-        object_T_tool = end_effector.tool_frame_goal_for_grasp(grasp_pose).to_np()
+        opened = end_effector.get_joint_state_by_type(state_type=GripperState.OPEN)
+        closed = end_effector.get_joint_state_by_type(state_type=GripperState.CLOSE)
+        object_T_tool = end_effector.tool_frame_goal_for_grasp(
+            grasp_pose=grasp_pose
+        ).to_np()
         closing_direction = (
             object_T_tool[:3, :3] @ end_effector.closing_axis.to_np()[:3]
         )
@@ -677,7 +734,7 @@ class DishwasherTabRawDemonstration(RobotDemonstration):
                 middle = (low + high) / 2
                 if (
                     end_effector.separation_at(
-                        self.interpolate_gripper_state(
+                        joint_state=self.interpolate_gripper_state(
                             opened=opened, closed=closed, fraction=middle
                         )
                     )
@@ -706,14 +763,18 @@ class DishwasherTabRawDemonstration(RobotDemonstration):
         return JointState(
             connections=opened.connections,
             target_values=[
-                open_value + fraction * (closed.target_value(connection) - open_value)
+                open_value
+                + fraction * (closed.target_value(connection=connection) - open_value)
                 for connection, open_value in opened.items()
             ],
         )
 
     @staticmethod
     def compute_lowest_height(
-        *, end_effector: EndEffector, grasp_pose: Pose, joint_state: JointState
+        *,
+        end_effector: EndEffector,
+        grasp_pose: Pose3Dimensional,
+        joint_state: JointState,
     ) -> float:
         """
         :param end_effector: The gripper.
@@ -724,21 +785,29 @@ class DishwasherTabRawDemonstration(RobotDemonstration):
             in, in meters.
         """
         world = end_effector._world
-        reference_T_tool = end_effector.tool_frame_goal_for_grasp(grasp_pose).to_np()
+        reference_T_tool = end_effector.tool_frame_goal_for_grasp(
+            grasp_pose=grasp_pose
+        ).to_np()
         with world.reset_state_context():
-            joint_state.apply_to(world)
+            joint_state.apply_to(world=world)
             lowest_heights = []
             for body in end_effector.bodies_with_collision:
                 mesh = body.collision.combined_mesh.copy()
                 mesh.apply_transform(
                     reference_T_tool
-                    @ world.compute_forward_kinematics_np(end_effector.tool_frame, body)
+                    @ world.compute_forward_kinematics_np(
+                        root=end_effector.tool_frame, tip=body
+                    )
                 )
                 lowest_heights.append(float(mesh.bounds[0][2]))
         return min(lowest_heights)
 
     def _compute_wrist_turn(
-        self, *, grasp_pose: Pose, standing_pose: Pose2D, robot: AbstractRobot
+        self,
+        *,
+        grasp_pose: Pose3Dimensional,
+        standing_pose: Pose2Dimensional,
+        robot: AbstractRobot,
     ) -> float:
         """
         :param grasp_pose: A grasp, in the frame of the object it is on.
@@ -752,11 +821,14 @@ class DishwasherTabRawDemonstration(RobotDemonstration):
         [arm] = robot.all_arms
         gripper = arm.end_effector
         base_R_tool_now = world.compute_forward_kinematics_np(
-            robot.root, gripper.tool_frame
+            root=robot.root, tip=gripper.tool_frame
         )[:3, :3]
-        world_T_standing = world.transform(standing_pose.pose, world.root).to_np()
+        world_T_standing = world.transform(
+            spatial_object=standing_pose.pose, target_frame=world.root
+        ).to_np()
         world_T_tool_goal = world.transform(
-            gripper.tool_frame_goal_for_grasp(grasp_pose), world.root
+            spatial_object=gripper.tool_frame_goal_for_grasp(grasp_pose=grasp_pose),
+            target_frame=world.root,
         ).to_np()
         base_R_tool_goal = (np.linalg.inv(world_T_standing) @ world_T_tool_goal)[:3, :3]
         cosine = (np.trace(base_R_tool_now.T @ base_R_tool_goal) - 1.0) / 2.0
@@ -770,15 +842,15 @@ class DishwasherTabRawDemonstration(RobotDemonstration):
             an earlier run is moved there.
         """
         table = world.get_semantic_annotation_by_name(
-            RawDemoBody.COFFEE_TABLE.value
+            name=RawDemoBody.COFFEE_TABLE.value
         ).root
         name = RawDemoBody.DISHWASHER_TAB.value
-        if world.is_kinematic_structure_entity_in_world_by_name(name):
-            tab = world.get_semantic_annotation_by_name(name)
+        if world.is_kinematic_structure_entity_in_world_by_name(name=name):
+            tab = world.get_semantic_annotation_by_name(name=name)
             # A tab an earlier run picked up still hangs from the hand, where Giskard
             # counts it as part of the robot and aborts on it touching the table.
             with world.modify_world():
-                world.move_branch(tab.root, world.root)
+                world.move_branch(branch_root=tab.root, new_parent=world.root)
         else:
             tab = self.spawn_graspable(
                 world=world,
@@ -789,8 +861,9 @@ class DishwasherTabRawDemonstration(RobotDemonstration):
             # Also while the fingers hold it.
             self.allow_touching(world=world, bodies=tab.bodies_with_collision)
         tab.root.parent_connection.origin = world.transform(
-            self.compute_corner_pose(table=table, tab=tab), world.root
-        ).homogeneous_matrix
+            spatial_object=self.compute_corner_pose(table=table, tab=tab),
+            target_frame=world.root,
+        ).to_coordinate_change()
         return tab
 
     def stiffen_grasp_contacts(self, *, tab: DishwasherTab) -> None:
@@ -800,16 +873,20 @@ class DishwasherTabRawDemonstration(RobotDemonstration):
         """
         ContactParameters.create_for_grasped_object(
             resolution_time_constant=self.grip_contact_time_constant
-        ).apply_to(tab.bodies_with_collision)
+        ).apply_to(bodies=tab.bodies_with_collision)
         world = tab.root._world
-        [robot] = world.get_semantic_annotations_by_type(self.used_robot)
+        [robot] = world.get_semantic_annotations_by_type(
+            semantic_annotation_type=self.used_robot
+        )
         [arm] = robot.all_arms
         ContactParameters.create_for_grasped_object(
             sliding_friction=self.fingertip_friction,
             resolution_time_constant=self.grip_contact_time_constant,
-        ).apply_to([finger.tip for finger in arm.end_effector.fingers])
+        ).apply_to(bodies=[finger.tip for finger in arm.end_effector.fingers])
 
-    def compute_corner_pose(self, *, table: Body, tab: DishwasherTab) -> Pose:
+    def compute_corner_pose(
+        self, *, table: Body, tab: DishwasherTab
+    ) -> Pose3Dimensional:
         """
         :param table: The body of the coffee table.
         :param tab: The tab.
@@ -817,11 +894,15 @@ class DishwasherTabRawDemonstration(RobotDemonstration):
             table :attr:`corner_inset` inside the corner nearest to the robot.
         """
         world = table._world
-        [robot] = world.get_semantic_annotations_by_type(self.used_robot)
-        table_box = table.collision.as_bounding_box_collection_in_frame(
-            table
+        [robot] = world.get_semantic_annotations_by_type(
+            semantic_annotation_type=self.used_robot
+        )
+        table_box = table.collision.bounding_box_collection_in_frame(
+            reference_frame=table
         ).bounding_box()
-        robot_position = world.transform(robot.root.global_pose, table).position.to_np()
+        robot_position = world.transform(
+            spatial_object=robot.root.global_pose, target_frame=table
+        ).position.to_np()
         spot = SpotOnSurface(
             x=float(np.sign(robot_position[0]) * (table_box.max_x - self.corner_inset)),
             y=float(np.sign(robot_position[1]) * (table_box.max_y - self.corner_inset)),
