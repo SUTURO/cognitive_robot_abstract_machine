@@ -191,10 +191,9 @@ class ApartmentEnvironment(WorldSource):
         """
         Spawn the wardrobe with its two hinged doors and their handles.
         """
-        # In this case, each door mesh has its origin on the edge it hangs from, so a hinge at the
-        # door's own frame already sits on the rotation axis. The wardrobe opens towards
-        # -x and the leaves reach it from opposite sides, so they swing about the shared
-        # vertical axis in opposite directions.
+        # Each door mesh has its origin on the edge it hangs from, so its own frame is the
+        # hinge. The wardrobe opens towards -x and its doors hang on opposite sides, so their
+        # vertical axes point in opposite directions.
         doors = [
             Door.get_annotation_specification(
                 name=door_mesh,
@@ -207,11 +206,11 @@ class ApartmentEnvironment(WorldSource):
                 ),
                 parent_connection_specification=ScrewAxisConnectionSpecification(
                     screw_axis=ScrewAxisConnection.create_revolute_screw_axis(
-                        axis=Vector3Dimensional.Z()
+                        axis=axis
                     ),
                     dof_limits=DegreeOfFreedomLimits.from_position_range_and_speed(
-                        lower_position=min(0.0, opening_angle),
-                        upper_position=max(0.0, opening_angle),
+                        lower_position=0.0,
+                        upper_position=np.pi / 2,
                         maximum_speed=self.wardrobe_door_velocity_limit,
                     ),
                 ),
@@ -230,9 +229,21 @@ class ApartmentEnvironment(WorldSource):
                     ),
                 },
             )
-            for side, door_mesh, handle_y, door_y, opening_angle in [
-                ("left", "wardrobe_door_left.dae", -0.460513, 0.5, -np.pi / 2),
-                ("right", "wardrobe_door_right.dae", 0.460513, -0.5, np.pi / 2),
+            for side, door_mesh, handle_y, door_y, axis in [
+                (
+                    "left",
+                    "wardrobe_door_left.dae",
+                    -0.460513,
+                    0.5,
+                    Vector3Dimensional.NEGATIVE_Z(),
+                ),
+                (
+                    "right",
+                    "wardrobe_door_right.dae",
+                    0.460513,
+                    -0.5,
+                    Vector3Dimensional.Z(),
+                ),
             ]
         ]
 
