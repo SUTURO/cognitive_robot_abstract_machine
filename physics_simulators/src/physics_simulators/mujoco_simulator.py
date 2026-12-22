@@ -570,8 +570,9 @@ class MujocoSimulator(BaseSimulator):
                 self._mj_data.xpos[vertex_body_id],
                 self._mj_data.xquat[vertex_body_id],
             )
-            # a weld whose torque scale is zero holds the position alone; MuJoCo reads
-            # its data as the anchor, the relative pose and the torque scale
+            # MuJoCo reads a weld's data as the anchor, the relative pose, the torque
+            # scale and whether to work out the pose itself; a weld whose torque scale is
+            # zero holds the position alone
             self._mj_spec.add_equality(
                 type=mujoco.mjtEq.mjEQ_WELD,
                 objtype=mujoco.mjtObj.mjOBJ_BODY,
@@ -586,6 +587,7 @@ class MujocoSimulator(BaseSimulator):
                     0.0,
                     *body_P_vertex_body,
                     *body_quaternion_vertex_body,
+                    0.0,
                     0.0,
                 ],
             )

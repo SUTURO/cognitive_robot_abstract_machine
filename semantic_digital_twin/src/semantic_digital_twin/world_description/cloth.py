@@ -69,6 +69,8 @@ class ClothSheet(SimulatorAdditionalProperty):
     edge_damping: float = 0.1
     """
     How strongly the edges of the sheet damp their stretching.
+
+    .. note:: MuJoCo's ``discrete`` integrator simulates only cloth without it.
     """
 
     collision_radius: float = 5e-4
