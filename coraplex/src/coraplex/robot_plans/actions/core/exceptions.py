@@ -13,7 +13,7 @@ from krrood.exceptions import DataclassException
 
 if TYPE_CHECKING:
     from coraplex.robot_plans.actions.core.misc import DetectAction
-    from krrood_spatial_math.spatial_types import Pose2D
+    from krrood_spatial_math.spatial_types import Point2, Pose2D
     from semantic_digital_twin.robots.robot_part_mixins import HasTwoFingers
 
 # %% detecting
@@ -105,6 +105,45 @@ class NavigationGoalOutsideFreeSpace(PlanFailure):
         return (
             "choose a goal farther from furniture and walls, or a smaller obstacle "
             "clearance."
+        )
+
+
+@dataclass(kw_only=True)
+class NoPathToNavigationGoal(PlanFailure):
+    """
+    Raised when a drive along a planned path is sent to a goal its base can stand on,
+    but no free path leads there from where the drive starts.
+    """
+
+    start_position: Point2
+    """
+    Where the drive starts.
+    """
+
+    goal: Pose2D
+    """
+    The goal the drive was sent to.
+    """
+
+    def error_message(self) -> str:
+        """
+        :return: Where the drive starts and ends, in place of the generic message of
+            :meth:`~coraplex.plans.failures.PlanFailure.error_message`.
+        """
+        return (
+            f"No free path leads from {self.start_position} to the navigation goal at "
+            f"{self.goal.position}."
+        )
+
+    def suggest_correction(self) -> str:
+        """
+        :return: How to choose a goal the base can drive to, where
+            :meth:`~coraplex.plans.failures.PlanFailure.suggest_correction` suggests
+            nothing.
+        """
+        return (
+            "choose a goal that is not closed off by furniture or walls, or a smaller "
+            "obstacle clearance."
         )
 
 

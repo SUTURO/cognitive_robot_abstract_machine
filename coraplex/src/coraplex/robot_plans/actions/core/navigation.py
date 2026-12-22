@@ -15,6 +15,7 @@ import numpy as np
 from coraplex.exceptions import NoFloorBelowRobot, NotOnASingleLevelException
 from coraplex.robot_plans.actions.core.exceptions import (
     NavigationGoalOutsideFreeSpace,
+    NoPathToNavigationGoal,
     SweepCountNotPositive,
     TurningAngleOutOfRange,
 )
@@ -397,6 +398,7 @@ class PathPlanningNavigateAction(
             position, each waypoint in the frame of the free space above the floor it
             lies on.
         :raises NavigationGoalOutsideFreeSpace: If the base cannot stand at the target.
+        :raises NoPathToNavigationGoal: If no free path leads to the target.
         """
         start_floor = self._floor
         target_position = self.world.transform(
@@ -422,7 +424,7 @@ class PathPlanningNavigateAction(
         )
         if not goal_free_space.is_free(point=target_in_free_space):
             raise NavigationGoalOutsideFreeSpace(goal=self.planar_goal_pose)
-        return AdjoiningFreeSpaces(
+        waypoints = AdjoiningFreeSpaces(
             world=self.world, free_spaces=free_spaces
         ).path_from_to(
             start=PlaceInFreeSpace(
@@ -431,6 +433,11 @@ class PathPlanningNavigateAction(
             ),
             goal=PlaceInFreeSpace(free_space=goal_free_space, position=target_position),
         )
+        if waypoints is None:
+            raise NoPathToNavigationGoal(
+                start_position=self._start_position, goal=self.planar_goal_pose
+            )
+        return waypoints
 
 
 @dataclass(eq=False, repr=False, kw_only=True)

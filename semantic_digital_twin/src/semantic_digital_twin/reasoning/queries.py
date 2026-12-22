@@ -272,6 +272,7 @@ def find_the_room_of_an_object(semantic_annotation: SemanticAnnotation) -> Room 
     )
     return next(query.evaluate(), None)
 
+
 def closest_object_in_a_room(
     main_body: Body,
     object_type: type[HasRootBody] | tuple[type[HasRootBody], ...],
@@ -315,6 +316,7 @@ def closest_object_in_a_room(
         )
     )
 
+
 def find_free_standing_pose(
     *,
     robot: AbstractRobot,
@@ -327,6 +329,8 @@ def find_free_standing_pose(
     Finds where the robot's base can stand near the middle of a goal, facing it: of the
     free spots at most ``tolerance`` farther from that middle than the nearest one, the
     spot nearest ``start``.
+
+    .. note:: The pose is not guaranteed to be reachable from ``start``.
 
     :param robot: A robot with a mobile base, whose size decides where it fits.
     :param goal: The annotation to drive to, such as a room or a table.

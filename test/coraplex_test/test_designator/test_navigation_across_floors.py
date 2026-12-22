@@ -7,6 +7,7 @@ from __future__ import annotations
 import numpy as np
 import pytest
 
+from coraplex.robot_plans.actions.core.exceptions import NoPathToNavigationGoal
 from coraplex.robot_plans.actions.core.navigation import (
     PathPlanningNavigateAction,
 )
@@ -14,7 +15,9 @@ from krrood_spatial_math.spatial_types import HomogeneousTransformationMatrix, P
 from semantic_digital_twin.predefined_maps.kitchen_environment import (
     KitchenEnvironment,
 )
+from semantic_digital_twin.reasoning.queries import find_free_standing_pose
 from semantic_digital_twin.robots.hsrb import HSRB
+from semantic_digital_twin.semantic_annotations.semantic_annotations import Bedroom
 from semantic_digital_twin.specifications.kinematic_structure_entities import (
     BodySpecification,
 )
@@ -106,3 +109,37 @@ def test_path_leads_around_an_obstacle_on_the_straight_line(kitchen_lab):
         np.linalg.norm(outside, axis=1).min()
         >= robot.mobile_base.base_radius + 0.05 - 1e-3
     )
+
+
+def test_drive_to_a_walled_in_goal_finds_no_path(kitchen_lab):
+    """
+    The base fits in the middle of the bedroom, but a closed ring of walls around it
+    leaves no path there.
+    """
+    [robot] = kitchen_lab.get_semantic_annotations_by_type(HSRB)
+    [bedroom] = kitchen_lab.get_semantic_annotations_by_type(Bedroom)
+    goal = find_free_standing_pose(robot=robot, goal=bedroom)
+    distance_to_wall = 0.7
+    wall_length = 2 * distance_to_wall + 0.05
+    beside = Scale(0.05, wall_length, 1.0)
+    across = Scale(wall_length, 0.05, 1.0)
+    for name, x_offset, y_offset, scale in [
+        ("front_wall", distance_to_wall, 0.0, beside),
+        ("back_wall", -distance_to_wall, 0.0, beside),
+        ("left_wall", 0.0, distance_to_wall, across),
+        ("right_wall", 0.0, -distance_to_wall, across),
+    ]:
+        BodySpecification.box(
+            name, scale, Color(hue=0.0, saturation=1.0, value=1.0)
+        ).spawn(
+            kitchen_lab,
+            parent_T_self=HomogeneousTransformationMatrix.from_xyz_rpy(
+                x=float(goal.x) + x_offset, y=float(goal.y) + y_offset, z=0.5
+            ),
+        )
+    action = PathPlanningNavigateAction(planar_goal_pose=goal)
+
+    with pytest.raises(NoPathToNavigationGoal) as raised:
+        expand(action, robot_extensions(robot))
+
+    assert raised.value.goal is goal
