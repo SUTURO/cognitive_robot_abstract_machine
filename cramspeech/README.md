@@ -227,6 +227,35 @@ for plan in instruction_plans.plans:               # one plan per task of the in
       --reinstall-package llama-cpp-python --no-cache
   ```
 
+### Plans that fit the world
+
+`WorldQueryingPlanModel` looks up the world before it plans, so its plans name only rooms and
+furniture that are there:
+
+```python
+from pathlib import Path
+
+from huggingface_hub import hf_hub_download
+
+from cramspeech.inference.world_querying_plan_model import WorldQueryingPlanModel
+from cramspeech.inference.world_reader import WorldGraphReader
+
+plan_model = WorldQueryingPlanModel(          # about 1.9 GB, downloaded once
+    model_path=Path(hf_hub_download("wijan/better-plan-v2", "plan_model_q4_k_m.gguf"))
+)
+plan = plan_model.plan_instruction(
+    instruction="Bring me the milk.",
+    snapshot=WorldGraphReader(world=world).read_snapshot(),
+)
+print(plan.to_python_text())                  # navigate(location="kitchen_1") ...
+```
+
+- The model asks in several turns, such as `an(entity(item).where(contains(item.names, 'milk')))`,
+  and gets the matching rooms, furniture and objects as the answer.
+- [`planning_prompt.md`](src/cramspeech/inference/resources/planning_prompt.md) has to stay word
+  for word what the model was trained with.
+- A plan that is cut off comes back as a `PlanLanguageError`, which says what is wrong with it.
+
 ## Introductions
 
 `cramspeech.inference.introduction_model.IntroductionModel` reads a guest's name and favourite

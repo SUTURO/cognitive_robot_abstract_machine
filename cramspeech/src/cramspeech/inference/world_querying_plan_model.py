@@ -1,0 +1,91 @@
+"""
+Turning a spoken instruction into a plan with a language model that looks up the world
+over several turns.
+"""
+
+from __future__ import annotations
+
+from dataclasses import dataclass
+
+from llama_cpp import LlamaGrammar
+
+from cramspeech.inference.conversation import (
+    ChatMarkup,
+    PlanningConversation,
+    QueryExchange,
+    QueryTurn,
+)
+from cramspeech.inference.language_model import GrammarConstrainedModel
+from cramspeech.inference.turn_grammar import TurnGrammar
+from cramspeech.planning_core.eql import WorldQueryEngine
+from cramspeech.planning_core.exceptions import PlanLanguageError
+from cramspeech.planning_core.plan_language import InstructionPlan
+from cramspeech.planning_core.world import WorldSnapshot
+
+
+# %% plan model
+@dataclass(kw_only=True)
+class WorldQueryingPlanModel(GrammarConstrainedModel):
+    """
+    Turns a spoken instruction into a plan with a trained language model in GGUF format,
+    which looks up every room and place before the plan names it.
+    """
+
+    context_token_count: int = 8192
+    """
+    The most tokens the whole conversation may hold.
+    """
+
+    maximum_query_turn_count: int = 8
+    """
+    How many turns may query the world before the model has to give the plan.
+    """
+
+    def plan_instruction(
+        self, *, instruction: str, snapshot: WorldSnapshot
+    ) -> InstructionPlan | PlanLanguageError:
+        """
+        :param instruction: The spoken instruction.
+        :param snapshot: The world when the instruction is given.
+        :return: The plan, or why a turn of the model is neither a query nor a plan, such
+            as one cut off at :attr:`maximum_output_token_count`.
+        :raises ValueError: If the conversation grows longer than
+            :attr:`context_token_count`.
+        """
+        engine = WorldQueryEngine(snapshot=snapshot)
+        conversation = PlanningConversation(
+            instruction=instruction, robot_location=snapshot.robot_location
+        )
+        turn = self.write_turn(conversation=conversation, engine=engine)
+        while isinstance(turn, QueryTurn):
+            conversation = conversation.append(
+                exchange=QueryExchange(
+                    turn=turn,
+                    answers=tuple(
+                        engine.answer_query(query=query) for query in turn.queries
+                    ),
+                )
+            )
+            turn = self.write_turn(conversation=conversation, engine=engine)
+        return turn
+
+    def write_turn(
+        self, *, conversation: PlanningConversation, engine: WorldQueryEngine
+    ) -> QueryTurn | InstructionPlan | PlanLanguageError:
+        """
+        :param conversation: The conversation so far.
+        :param engine: What answered its queries.
+        :return: The next turn of the model, which is no query once
+            :attr:`maximum_query_turn_count` is reached, or why its text is no turn.
+        """
+        grammar = TurnGrammar(
+            location_identifiers=frozenset(engine.revealed_location_identifiers),
+            allows_queries=len(conversation.exchanges) < self.maximum_query_turn_count,
+        )
+        text = self.complete(
+            prompt=conversation.to_prompt(),
+            grammar=LlamaGrammar.from_string(grammar.to_gbnf_text(), verbose=False),
+        ).text
+        if text.startswith(ChatMarkup.TOOL_CALL_START):
+            return QueryTurn.read_text(text=text)
+        return InstructionPlan.read_python_text(text=text)
