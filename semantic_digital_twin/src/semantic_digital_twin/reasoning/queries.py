@@ -341,6 +341,7 @@ def find_free_standing_pose(
     :return: The pose on the floor of the room the goal's middle lies over, or None if
         it lies over no room's floor.
     :raises MissingMobileBaseError: If the robot has no mobile base.
+    :raises NoFreeSpaceError: If the robot fits nowhere in that room.
     """
     world = goal._world
     middle = goal.as_bounding_box_collection_in_frame(world.root).bounding_box().center
