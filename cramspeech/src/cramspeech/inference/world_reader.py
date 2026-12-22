@@ -1,7 +1,5 @@
 """
 Reads CRAM worlds into world graphs, the maps a planner plans on.
-
-This module needs the semantic digital twin.
 """
 
 from __future__ import annotations
