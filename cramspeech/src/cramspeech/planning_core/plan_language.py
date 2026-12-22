@@ -1,6 +1,9 @@
 """
 The plan language: one Python call per line, with double-quoted keyword
 arguments, and a blank line between the commands of one instruction.
+
+Only the form :meth:`PlanStep.render_call` writes is read: keywords in the order of the
+step's fields, one space after each comma and none elsewhere outside the quotes.
 """
 
 from __future__ import annotations
