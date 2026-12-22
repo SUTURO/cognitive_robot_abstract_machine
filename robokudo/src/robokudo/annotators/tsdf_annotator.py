@@ -1,18 +1,24 @@
-from __future__ import annotations
+"""Tsdf annotator configuration and annotation behavior."""
 
 # %% Imports
+from __future__ import annotations
+
 import copy
-from dataclasses import dataclass
+import logging
+from dataclasses import dataclass, field
 from enum import Enum
 
 import cv2
 import numpy as np
 import open3d
+
 from py_trees.common import Status
 from typing_extensions import TYPE_CHECKING, Any
 
-from robokudo.annotators.core import BaseAnnotator, ThreadedAnnotator
+from robokudo.annotators.core import ThreadedAnnotator
 from robokudo.cas import CASViews
+from robokudo.datastructures.annotator_descriptor import AnnotatorDescriptor
+from robokudo.datastructures.annotator_parameters import AnnotatorParameters
 from robokudo.io.camera_model_adapters import Open3DCameraModelAdapter
 from robokudo.types.annotation import PoseAnnotation, TSDFAnnotation
 from robokudo.types.cv import Rect
@@ -26,9 +32,11 @@ if TYPE_CHECKING:
 
     from robokudo.types.cv import ColorToDepthRatio
 
+logger = logging.getLogger(__name__)
+
 
 # %% Volume integration inputs
-@dataclass
+@dataclass(kw_only=True)
 class VolumeIntegrationInput:
     """An object's pose and image region for volume integration."""
 
@@ -56,7 +64,47 @@ class TSDFAnnotatorVisualizationModes(Enum):
     VOXEL_POINTCLOUD = "voxel_pointcloud"
 
 
-class TSDFAnnotator(ThreadedAnnotator):
+# %% TSDF parameters
+
+
+@dataclass(kw_only=True)
+class TSDFParameters(AnnotatorParameters):
+    """Parameters for configuring the TSDF annotator."""
+
+    voxel_length: float = 0.005
+    """Voxel length for the TSDF volume of each object."""
+
+    signed_distance_truncation: float = 0.04
+    """Signed distance truncation for the TSDF volume of each object."""
+
+    depth_scale: float = 1000.0
+    """Depth scale for the TSDF volume integration."""
+
+    depth_truncation: float = 3.0
+    """Depth truncation distance for the TSDF volume integration."""
+
+    geometry_visualization_mode: TSDFAnnotatorVisualizationModes = (
+        TSDFAnnotatorVisualizationModes.MESH
+    )
+    """Whether to visualize the TSDF as a mesh or a point cloud."""
+
+
+# %% TSDF descriptor
+
+
+@dataclass(kw_only=True)
+class TSDFDescriptor(AnnotatorDescriptor[TSDFParameters]):
+    """Declarative configuration of :class:`TSDFAnnotator`."""
+
+    parameters: TSDFParameters = field(default_factory=TSDFParameters.from_defaults)
+    """Effective settings initialized from application and annotator defaults."""
+
+
+# %% TSDF annotator
+
+
+@dataclass(kw_only=True, eq=False)
+class TSDFAnnotator(ThreadedAnnotator[TSDFDescriptor]):
     """
     Annotator for per-object TSDF volume integration.
 
@@ -65,68 +113,24 @@ class TSDFAnnotator(ThreadedAnnotator):
         To segment objects out of the image a mask is required too. Higher quality masks yield better results.
     """
 
-    class Descriptor(BaseAnnotator.Descriptor):
-        """
-        Configuration descriptor for the TSDF annotator.
-        """
+    translation_comparator: TranslationComparator = field(init=False, repr=False)
+    """Translation comparator for comparing world positions between pipeline iterations."""
 
-        class Parameters(BaseAnnotator.Descriptor.Parameters):
-            """
-            Parameters for configuring the TSDF annotator.
-            """
+    tracked_objects: list[dict[str, Any]] = field(
+        default_factory=list, init=False, repr=False
+    )
+    """A list of tracked object data, including the bounding box and the TSDF volume."""
 
-            def __init__(self) -> None:
-                self.voxel_length: float = 0.005
-                """
-                Voxel length for the TSDF volume of each object.
-                """
-
-                self.signed_distance_truncation: float = 0.04
-                """
-                Signed distance truncation for the TSDF volume of each object.
-                """
-
-                self.depth_scale: float = 1000.0
-                """
-                Depth scale for the TSDF volume integration.
-                """
-
-                self.depth_truncation: float = 3.0
-                """
-                Depth truncation distance for the TSDF volume integration.
-                """
-
-                self.geometry_visualization_mode: TSDFAnnotatorVisualizationModes = (
-                    TSDFAnnotatorVisualizationModes.MESH
-                )
-                """
-                Whether to visualize the TSDF as a mesh or a point cloud.
-                """
-
-        # Overwrite the parameters explicitly to enable auto-completion
-        parameters = Parameters()
-
-    def __init__(
-        self,
-        name: str = "TSDFAnnotator",
-        descriptor: TSDFAnnotator.Descriptor | None = None,
-    ) -> None:
-        super().__init__(name, descriptor)
+    def __post_init__(self) -> None:
+        """Initialize annotator resources after :meth:`robokudo.annotators.core.ThreadedAnnotator.__post_init__`."""
+        super().__post_init__()
 
         self.translation_comparator = TranslationComparator(
             weight=1.0, max_distance=0.4
         )
-        """
-        Translation comparator for comparing world positions between pipeline iterations.
-        """
-
-        self.tracked_objects: list[dict[str, Any]] = []
-        """
-        A list of tracked object data, including the bounding box and the TSDF volume.
-        """
 
     def find_tracked_object(
-        self, pose: PoseAnnotation, threshold: float = 0.75
+        self, *, pose: PoseAnnotation, threshold: float = 0.75
     ) -> dict[str, Any] | None:
         """
         Check whether the given bounding box is similar to one that has been seen before.
@@ -139,7 +143,8 @@ class TSDFAnnotator(ThreadedAnnotator):
         best_object: dict[str, Any] | None = None
         for tracked_object in self.tracked_objects:
             sim = self.translation_comparator.compute_similarity(
-                pose.translation, tracked_object["pose"].translation
+                query_value=pose.translation,
+                obj_value=tracked_object["pose"].translation,
             )
             if sim > best_sim:
                 best_object = tracked_object
@@ -157,7 +162,7 @@ class TSDFAnnotator(ThreadedAnnotator):
             return Status.FAILURE
 
         object_hypotheses: list[ObjectHypothesis] = cas.filter_annotations_by_type(
-            ObjectHypothesis
+            type_to_include=ObjectHypothesis
         )
         if len(object_hypotheses) == 0:
             return Status.FAILURE
@@ -166,15 +171,17 @@ class TSDFAnnotator(ThreadedAnnotator):
 
         volume_integration_inputs: list[VolumeIntegrationInput] = []
         for object_hypothesis in object_hypotheses:
-            poses = cas.filter_by_type(PoseAnnotation, object_hypothesis.annotations)
+            poses = cas.filter_by_type(
+                type_to_include=PoseAnnotation, input_list=object_hypothesis.annotations
+            )
             if len(poses) == 0:
-                self.rk_logger.debug(
+                logger.debug(
                     f"No pose found for object {object_hypothesis.id}, skipping..."
                 )
                 continue
 
             depth_image_region = color_to_depth_ratio.depth_region(
-                object_hypothesis.roi.roi
+                region=object_hypothesis.roi.roi
             )
             volume_integration_inputs.append(
                 VolumeIntegrationInput(
@@ -188,16 +195,16 @@ class TSDFAnnotator(ThreadedAnnotator):
             return Status.FAILURE
 
         camera_intrinsic = Open3DCameraModelAdapter.to_intrinsic(
-            cas.require_camera_observation().effective_camera_model.scaled(
+            camera_model=cas.require_camera_observation().effective_camera_model.scaled(
                 scale_x=color_to_depth_ratio.horizontal,
                 scale_y=color_to_depth_ratio.vertical,
             )
         )
         color_image: npt.NDArray[np.uint8] = get_scaled_color_image_for_depth_image(
-            cas, copy.deepcopy(self.get_cas().get(CASViews.COLOR_IMAGE))
+            cas, copy.deepcopy(self.get_cas().get(view_name=CASViews.COLOR_IMAGE))
         )
         depth_image: npt.NDArray[np.float32] = copy.deepcopy(
-            self.get_cas().get(CASViews.DEPTH_IMAGE)
+            self.get_cas().get(view_name=CASViews.DEPTH_IMAGE)
         )
 
         geometries: list[open3d.geometry.Geometry] = []
@@ -210,7 +217,7 @@ class TSDFAnnotator(ThreadedAnnotator):
             )
             mask: npt.NDArray[np.uint8] = object_hypothesis.roi.mask
             if mask is None:
-                self.rk_logger.debug(
+                logger.debug(
                     f"No mask found for object {object_hypothesis.id}, skipping..."
                 )
                 continue
@@ -255,7 +262,7 @@ class TSDFAnnotator(ThreadedAnnotator):
                 pose.rotation, pose.translation
             )
 
-            tracked_object = self.find_tracked_object(pose)
+            tracked_object = self.find_tracked_object(pose=pose)
             if tracked_object is not None:
                 volume = tracked_object["volume"]
                 tracked_object["pose"] = pose
@@ -279,32 +286,33 @@ class TSDFAnnotator(ThreadedAnnotator):
                 extrinsic=pose_in_camera,
             )
 
-            volume_annotation = TSDFAnnotation(source=self.name)
+            volume_annotation = TSDFAnnotation(source=self.get_class_name())
             volume_annotation.volume = volume
             volume_annotation.transform = pose_in_camera
             object_hypothesis.annotations.append(volume_annotation)
 
             vis_mode = self.descriptor.parameters.geometry_visualization_mode
             if vis_mode != TSDFAnnotatorVisualizationModes.NONE:
-                vis_geom = self.get_visualization_geometries(volume_annotation)
+                vis_geom = self.get_visualization_geometries(volume=volume_annotation)
                 geometries.extend(vis_geom)
 
         vis_image = self.get_visualization_image(
-            color_image, volume_integration_inputs, masks
+            image=color_image,
+            volume_integration_inputs=volume_integration_inputs,
+            masks=masks,
         )
-        self.get_annotator_output_struct().set_image(vis_image)
+        self.get_annotator_output_struct().set_image(img=vis_image)
 
         vis_mode = self.descriptor.parameters.geometry_visualization_mode
         if vis_mode != TSDFAnnotatorVisualizationModes.NONE:
-            self.rk_logger.debug(
-                f"Visualizing geometry for {len(geometries) // 3} objects"
-            )
-            self.get_annotator_output_struct().set_geometries(geometries)
+            logger.debug(f"Visualizing geometry for {len(geometries) // 3} objects")
+            self.get_annotator_output_struct().set_geometries(geometries=geometries)
 
         return Status.SUCCESS
 
     def get_visualization_image(
         self,
+        *,
         image: npt.NDArray[np.uint8],
         volume_integration_inputs: list[VolumeIntegrationInput],
         masks: list[npt.NDArray[np.uint8]],
@@ -317,9 +325,7 @@ class TSDFAnnotator(ThreadedAnnotator):
         :param masks: The masks to visualize.
         :return: The image with the visualizations.
         """
-        self.rk_logger.debug(
-            f"Visualizing image for {len(volume_integration_inputs)} objects"
-        )
+        logger.debug(f"Visualizing image for {len(volume_integration_inputs)} objects")
 
         overlay = np.zeros_like(image, dtype=np.uint8)
         combined_mask = np.zeros(image.shape[:2], dtype=np.uint8)  # 0-1
@@ -346,7 +352,7 @@ class TSDFAnnotator(ThreadedAnnotator):
         return image
 
     def get_visualization_geometries(
-        self, volume: TSDFAnnotation
+        self, *, volume: TSDFAnnotation
     ) -> list[open3d.geometry.Geometry]:
         """
         Get visualization geometries for the TSDF volume depending on the visualization mode.
@@ -362,5 +368,5 @@ class TSDFAnnotator(ThreadedAnnotator):
         elif vis_mode == TSDFAnnotatorVisualizationModes.MESH:
             return [volume.get_mesh(), volume.get_coordinate_frame()]
         else:
-            self.rk_logger.warning(f"Visualization mode '{vis_mode}' not supported!")
+            logger.warning(f"Visualization mode '{vis_mode}' not supported!")
             return []

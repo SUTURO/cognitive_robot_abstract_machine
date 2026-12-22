@@ -111,7 +111,7 @@ class DoorScene(GpsrScene):
             round(self.door_distance * self.depth_image_units_per_meter),
             dtype=np.uint16,
         )
-        cas.set_ref(CASViews.DEPTH_IMAGE, self.depth)
+        cas.set_ref(view_name=CASViews.DEPTH_IMAGE, value=self.depth)
         return cas
 
     def stand_out(self, region: Rect, distances: np.ndarray | float) -> None:
@@ -161,6 +161,6 @@ class DoorScene(GpsrScene):
         )
         return [
             hypothesis
-            for hypothesis in self.cas.filter_annotations_by_type(ObjectHypothesis)
+            for hypothesis in self.cas.filter_annotations_by_type(type_to_include=ObjectHypothesis)
             if grasp_point in hypothesis.annotations
         ]

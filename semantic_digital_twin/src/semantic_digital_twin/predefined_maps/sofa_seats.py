@@ -45,7 +45,7 @@ class SofaSeat(StrEnum):
         :param world: A world whose sofa has a region for every seat place.
         :return: The region above this seat place.
         """
-        return world.get_kinematic_structure_entity_by_name(self.value)
+        return world.get_kinematic_structure_entity_by_name(name=self.value)
 
     def place_person_in(
         self, world: World, person: SemanticAnnotationWithRootSpecification[Human]
@@ -61,7 +61,7 @@ class SofaSeat(StrEnum):
         region = self.region_in(world)
         sofa_body = region.parent_kinematic_structure_entity
         return person.spawn(
-            world,
+            world=world,
             parent=sofa_body,
-            parent_T_self=world.compute_forward_kinematics(sofa_body, region),
+            parent_T_self=world.compute_forward_kinematics(root=sofa_body, tip=region),
         )

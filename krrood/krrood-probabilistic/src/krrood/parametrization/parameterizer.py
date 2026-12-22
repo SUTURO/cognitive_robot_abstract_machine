@@ -18,14 +18,13 @@ from krrood.parametrization.exceptions import (
     AmbiguousVariableName,
     AssignedValueHasNoRandomEventRepresentation,
     AttributeNotParameterized,
-    DomainElementsIndistinguishableInSamples,
     EmptyVariableDomain,
     InvalidEllipsis,
     JointQueryAcrossClassesNotSupported,
     ModelVariableNotBound,
     ValueOutsideVariableDomain,
 )
-import random_events.variable
+import krrood.random_events.variable
 from krrood.entity_query_language.core.base_expressions import (
     Bindings,
     SymbolicExpression,
@@ -43,23 +42,30 @@ from krrood.entity_query_language.operators.core_logical_operators import (
     flatten_operands,
 )
 from krrood.entity_query_language.query.match import Match, AttributeMatch
+from krrood.entity_query_language.query.unstated_field_generation import (
+    UnstatedFieldGeneration,
+)
+from krrood.class_diagrams.factory_parameter import FactoryParameter
 from krrood.parametrization.random_events_translator import (
     WhereExpressionToRandomEventTranslator,
 )
-from krrood.parametrization.feature_extraction.aggregations import get_aggregation_class
+from krrood.parametrization.feature_extraction.feature_definition import (
+    FeatureDefinition,
+)
 from krrood.parametrization.feature_extraction.feature_extractor import FeatureExtractor
 from krrood.entity_query_language.class_diagram_lookup import get_method_return_type
-from random_events.interval import singleton
-from random_events.product_algebra import Event, SimpleEvent
-from random_events.set import Set
-from random_events.variable import (
+from krrood.random_events.interval import singleton
+from krrood.random_events.product_algebra import Event, SimpleEvent
+from krrood.random_events.set import Set
+from krrood.random_events.variable import (
     compatible_types,
+    is_variable_type,
     variable_from_name_and_type,
     most_appropriate_variable_type,
 )
 
 if TYPE_CHECKING:
-    from probabilistic_model.probabilistic_model import ProbabilisticModel
+    from krrood.probabilistic_models.probabilistic_model import ProbabilisticModel
 
 
 class ModelQueryParameters(ABC):
@@ -78,7 +84,7 @@ class ModelQueryParameters(ABC):
 
     @property
     @abstractmethod
-    def variables(self) -> dict[str, random_events.variable.Variable]:
+    def variables(self) -> dict[str, krrood.random_events.variable.Variable]:
         """
         :return: A dictionary that maps variable names to the random events variables
             this query references.
@@ -86,7 +92,7 @@ class ModelQueryParameters(ABC):
 
     def variable_of(
         self, *, attribute: MappedVariable
-    ) -> random_events.variable.Variable:
+    ) -> krrood.random_events.variable.Variable:
         """
         :param attribute: An attribute of the query, such as
             ``query.pose.position.x``.
@@ -147,7 +153,7 @@ class DomainObjectFeature:
     The attribute match whose assigned variable ranges over the objects.
     """
 
-    variable: random_events.variable.Variable
+    variable: krrood.random_events.variable.Variable
     """
     The variable of the model that represents the feature.
     """
@@ -188,10 +194,10 @@ class SampleColumn:
     The variable assigned to the attribute, which the column binds.
     """
 
-    values_by_sample_value: dict[float, Hashable] | None = None
+    values_by_sample_value: dict[int, Hashable] | None = None
     """
-    The value of the attribute for every value of a symbolic column, or ``None`` if the
-    samples are the values themselves.
+    The value of the attribute for every position a symbolic column holds, or ``None``
+    if the samples are the values themselves.
     """
 
     is_integer: bool = False
@@ -206,10 +212,26 @@ class SampleColumn:
         """
         value = sample[self.index]
         if self.values_by_sample_value is not None:
-            return self.values_by_sample_value[float(value)]
+            return self.values_by_sample_value[int(value)]
         if self.is_integer:
             return int(value)
         return value.item()
+
+
+@dataclass(kw_only=True)
+class RandomVariableGeneration(UnstatedFieldGeneration):
+    """
+    Generating the unstated fields of a pattern as random variables of a model.
+    """
+
+    def can_generate(self, *, unstated_field: FactoryParameter) -> bool:
+        """
+        A field of a type a random variable takes can be generated.
+        """
+        value_type = UnderspecifiedParameters._process_attribute_match_type(
+            type_=unstated_field.type_endpoint
+        )
+        return not unstated_field.holds_collection and is_variable_type(value_type)
 
 
 @dataclass(kw_only=True)
@@ -226,6 +248,13 @@ class UnderspecifiedParameters(ModelQueryParameters):
     statement: Match
     """
     The match to extract information from.
+    """
+
+    field_generation: UnstatedFieldGeneration = field(
+        default_factory=RandomVariableGeneration
+    )
+    """
+    What generates the fields the statement does not state.
     """
 
     _random_event_compiler: WhereExpressionToRandomEventTranslator | None = field(
@@ -247,7 +276,7 @@ class UnderspecifiedParameters(ModelQueryParameters):
     """
 
     conditioning_assignments_from_literal_values: dict[
-        random_events.variable.Variable, Any
+        krrood.random_events.variable.Variable, Any
     ] = field(init=False, default_factory=dict)
     """
     Dictionary of events that are created from literal values, e.g. actual values.
@@ -270,7 +299,8 @@ class UnderspecifiedParameters(ModelQueryParameters):
     """
 
     _symbolic_expression_event_cache: dict[
-        SymbolicExpression, tuple[Event, dict[str, random_events.variable.Variable]]
+        SymbolicExpression,
+        tuple[Event, dict[str, krrood.random_events.variable.Variable]],
     ] = field(init=False, default_factory=dict)
     """
     A cache for events that are created from symbolic expressions.
@@ -284,7 +314,7 @@ class UnderspecifiedParameters(ModelQueryParameters):
     values anew on every evaluation offers the same objects wherever its domain is read.
     """
 
-    search_cause_variables: list[random_events.variable.Variable] = field(
+    search_cause_variables: list[krrood.random_events.variable.Variable] = field(
         init=False, default_factory=list
     )
     """
@@ -292,7 +322,7 @@ class UnderspecifiedParameters(ModelQueryParameters):
     `ProbabilisticBackend` should search over.
     """
 
-    search_confounder_variables: list[random_events.variable.Variable] = field(
+    search_confounder_variables: list[krrood.random_events.variable.Variable] = field(
         init=False, default_factory=list
     )
     """
@@ -302,9 +332,9 @@ class UnderspecifiedParameters(ModelQueryParameters):
     cause and effect.
     """
 
-    effect_variables_from_causes_effect: list[random_events.variable.Variable] = field(
-        init=False, default_factory=list
-    )
+    effect_variables_from_causes_effect: list[
+        krrood.random_events.variable.Variable
+    ] = field(init=False, default_factory=list)
     """
     Variables compared in a `causes_effect(...)` condition: the effect(s) a `Cause`
     search should optimize the interventional probability of.
@@ -319,19 +349,27 @@ class UnderspecifiedParameters(ModelQueryParameters):
     """
 
     derived_adjustment_variables: dict[
-        random_events.variable.Variable, list[random_events.variable.Variable]
+        krrood.random_events.variable.Variable,
+        list[krrood.random_events.variable.Variable],
     ] = field(init=False, default_factory=dict)
     """
     Per cause variable, the variables a learned causal structure chose to adjust for,
     among those the query names, in place of those marked ``confounder``.
     """
 
-    def __post_init__(self):
+    def __post_init__(self) -> None:
+        """
+        Leaves the fields the statement does not state to :attr:`field_generation`,
+        builds the statement and translates its conditions into the truncation of the
+        model.
+        """
+        self.field_generation.state_fields_to_generate(expression=self.statement)
         self.statement._get_expression_().build()
+        conditions = self.statement._where_conditions_beyond_stated_values_
         self._random_event_compiler = WhereExpressionToRandomEventTranslator(
-            conditions_root=and_(*self.statement._where_conditions_)
+            conditions_root=and_(*conditions)
         )
-        if self.statement._where_conditions_:
+        if conditions:
             self.truncation_assignments_from_where_conditions = (
                 self._random_event_compiler.translate()
             )
@@ -339,8 +377,8 @@ class UnderspecifiedParameters(ModelQueryParameters):
         self._extract_effect_variables_from_causes_effect_conditions()
 
     def adjustment_variables_of(
-        self, *, cause_variable: random_events.variable.Variable
-    ) -> list[random_events.variable.Variable]:
+        self, *, cause_variable: krrood.random_events.variable.Variable
+    ) -> list[krrood.random_events.variable.Variable]:
         """
         :param cause_variable: A cause variable of the query.
         :return: The variables intervening on it adjusts for: those a learned causal
@@ -351,7 +389,7 @@ class UnderspecifiedParameters(ModelQueryParameters):
         )
 
     @property
-    def adjustment_variables(self) -> list[random_events.variable.Variable]:
+    def adjustment_variables(self) -> list[krrood.random_events.variable.Variable]:
         """
         :return: The variables any cause of the query adjusts for, each once.
         """
@@ -384,7 +422,7 @@ class UnderspecifiedParameters(ModelQueryParameters):
                 )
 
     @cached_property
-    def variables(self) -> dict[str, random_events.variable.Variable]:
+    def variables(self) -> dict[str, krrood.random_events.variable.Variable]:
         """
         :return: A dictionary that maps variable names to random events variables that appear in
         the `where` or `Match` statement.
@@ -424,14 +462,14 @@ class UnderspecifiedParameters(ModelQueryParameters):
         :return: The resulting model, or ``None`` if any step leaves no solution.
         """
         conditioned = model.conditional(
-            self.conditioning_assignments_from_literal_values
+            point=self.conditioning_assignments_from_literal_values
         ).distribution
         if conditioned is None:
             return None
 
         if self.truncation_assignments_from_where_conditions:
             truncated = conditioned.truncated(
-                self.truncation_assignments_from_where_conditions
+                event=self.truncation_assignments_from_where_conditions
             ).distribution
         else:
             truncated = conditioned
@@ -454,14 +492,16 @@ class UnderspecifiedParameters(ModelQueryParameters):
         if not self.truncation_assignments_from_krrood_variables:
             return model
         complete_event = self.truncation_assignments_from_krrood_variables[0]
-        complete_event.fill_missing_variables(self.variables.values())
+        complete_event.fill_missing_variables(variables=self.variables.values())
         for event in self.truncation_assignments_from_krrood_variables[1:]:
-            complete_event = complete_event.intersection_with(event)
-        return model.truncated(complete_event, singleton_allowed=True).distribution
+            complete_event = complete_event.intersection_with(other=event)
+        return model.truncated(
+            event=complete_event, singleton_allowed=True
+        ).distribution
 
     def _extract_variables_from_attribute_match(
         self, *, attribute_match: AttributeMatch
-    ) -> dict[str, random_events.variable.Variable]:
+    ) -> dict[str, krrood.random_events.variable.Variable]:
         """
         Extract variables from an attribute match by dispatching to specific handlers.
 
@@ -494,7 +534,7 @@ class UnderspecifiedParameters(ModelQueryParameters):
 
     def _handle_cause_attribute_match(
         self, *, attribute_match: AttributeMatch
-    ) -> dict[str, random_events.variable.Variable]:
+    ) -> dict[str, krrood.random_events.variable.Variable]:
         """
         Handle attribute matches assigned a
         :class:`~krrood.entity_query_language.operators.causal.Cause` (``cause``) marker:
@@ -519,7 +559,7 @@ class UnderspecifiedParameters(ModelQueryParameters):
 
     def _handle_confounder_attribute_match(
         self, *, attribute_match: AttributeMatch
-    ) -> dict[str, random_events.variable.Variable]:
+    ) -> dict[str, krrood.random_events.variable.Variable]:
         """
         Handle attribute matches assigned a
         :class:`~krrood.entity_query_language.operators.causal.Confounder`
@@ -554,11 +594,11 @@ class UnderspecifiedParameters(ModelQueryParameters):
         gives the right qualified name and whose type
         :meth:`AttributeMatch.assigned_variable` already carries. One that instead
         names an aggregation statistic (e.g. ``chlorine_count`` on a class whose
-        :class:`~krrood.parametrization.feature_extraction.aggregations.AggregationStatistic`
-        subclass declares it) has no field of its own on the owner class: its type
+        :class:`~krrood.parametrization.feature_extraction.feature_definition.FeatureDefinition`
+        declares it) has no field of its own on the owner class: its type
         falls back to that statistic's own return annotation, and its name is built
-        the same way EQL's own ``variable(AggregationClass).method()`` attribute
-        access names it (``"{AggregationClass}.{method}()"``), matching how grounding
+        the same way EQL's own ``variable(Definition).method()`` attribute
+        access names it (``"{Definition}.{method}()"``), matching how grounding
         actually names that variable on the circuit -- the owner class's own dotted
         access path does not.
 
@@ -575,18 +615,16 @@ class UnderspecifiedParameters(ModelQueryParameters):
         owner_class = attribute_match.attribute._owner_class_
         if owner_class is None:
             return attribute_match.name_from_variable_access_path, None
-        aggregation_class = get_aggregation_class(owner_class)
-        if aggregation_class is None:
+        definition = FeatureDefinition.nearest_bound_class(domain_class=owner_class)
+        if definition is None:
             return attribute_match.name_from_variable_access_path, None
-        name = f"{aggregation_class.__name__}.{attribute_match.attribute_name}()"
-        type_ = get_method_return_type(
-            aggregation_class, attribute_match.attribute_name
-        )
+        name = f"{definition.__name__}.{attribute_match.attribute_name}()"
+        type_ = get_method_return_type(definition, attribute_match.attribute_name)
         return name, type_
 
     def _handle_literal_attribute_match(
         self, *, attribute_match: AttributeMatch
-    ) -> dict[str, random_events.variable.Variable]:
+    ) -> dict[str, krrood.random_events.variable.Variable]:
         """
         Handle attribute matches where the assigned value is a literal.
 
@@ -638,7 +676,7 @@ class UnderspecifiedParameters(ModelQueryParameters):
         name: str,
         value: Any,
         type_: type,
-    ) -> dict[str, random_events.variable.Variable]:
+    ) -> dict[str, krrood.random_events.variable.Variable]:
         """
         Handle a literal whose value or declared type is a primitive compatible type.
 
@@ -665,7 +703,7 @@ class UnderspecifiedParameters(ModelQueryParameters):
 
     def _extract_variables_from_iterable_literal(
         self, *, name: str, value: list | tuple
-    ) -> dict[str, random_events.variable.Variable]:
+    ) -> dict[str, krrood.random_events.variable.Variable]:
         """
         Extract variables from an iterable literal by processing each element with an
         indexed name prefix (e.g. ``walls[0].height``, ``walls[1].start_point.x``).
@@ -706,7 +744,7 @@ class UnderspecifiedParameters(ModelQueryParameters):
 
     def _extract_variables_from_non_primitive_literal(
         self, *, value: Any, name_prefix: str
-    ) -> dict[str, random_events.variable.Variable]:
+    ) -> dict[str, krrood.random_events.variable.Variable]:
         """
         Extract variables from a single non-primitive literal value.
 
@@ -738,7 +776,7 @@ class UnderspecifiedParameters(ModelQueryParameters):
 
     def _handle_variable_attribute_match(
         self, *, attribute_match: AttributeMatch
-    ) -> dict[str, random_events.variable.Variable]:
+    ) -> dict[str, krrood.random_events.variable.Variable]:
         """
         Handle attribute matches where the assigned value is a KRROOD variable or an
         expression derived from one.
@@ -773,7 +811,7 @@ class UnderspecifiedParameters(ModelQueryParameters):
 
     def _extract_variables_from_primitive_krrood_variable(
         self, *, attribute_match: AttributeMatch, domain_objects: list[Any]
-    ) -> dict[str, random_events.variable.Variable]:
+    ) -> dict[str, krrood.random_events.variable.Variable]:
         """
         Extract variables from a KRROOD variable with a primitive type.
 
@@ -790,7 +828,9 @@ class UnderspecifiedParameters(ModelQueryParameters):
 
         if isinstance(type_, EnumType):
             simple_events = [
-                SimpleEvent.from_data({re_variable: Set.from_iterable(domain_objects)})
+                SimpleEvent.from_data(
+                    {re_variable: Set.from_iterable(iterable=domain_objects)}
+                )
             ]
         else:
             simple_events = [
@@ -804,7 +844,7 @@ class UnderspecifiedParameters(ModelQueryParameters):
 
     def _extract_variables_from_non_primitive_krrood_variable(
         self, *, attribute_match: AttributeMatch, domain_objects: list[Any]
-    ) -> dict[str, random_events.variable.Variable]:
+    ) -> dict[str, krrood.random_events.variable.Variable]:
         """
         Extract variables from a KRROOD variable with a non-primitive type.
 
@@ -828,8 +868,8 @@ class UnderspecifiedParameters(ModelQueryParameters):
             )
 
         identifier_name = f"{attribute_match.name_from_variable_access_path}"
-        identifier_variable = random_events.variable.Symbolic(
-            name=identifier_name, domain=Set.from_iterable(hashes)
+        identifier_variable = krrood.random_events.variable.Symbolic(
+            name=identifier_name, domain=Set.from_iterable(iterable=hashes)
         )
         result[identifier_variable.name] = identifier_variable
 
@@ -872,7 +912,7 @@ class UnderspecifiedParameters(ModelQueryParameters):
         return attribute_matches_by_name
 
     def _attribute_match_of(
-        self, *, variable_: random_events.variable.Variable
+        self, *, variable_: krrood.random_events.variable.Variable
     ) -> AttributeMatch | None:
         """
         :param variable_: A variable of a probabilistic model.
@@ -894,7 +934,7 @@ class UnderspecifiedParameters(ModelQueryParameters):
     def bindings_from_model_samples(
         self,
         *,
-        variables: Iterable[random_events.variable.Variable],
+        variables: Iterable[krrood.random_events.variable.Variable],
         samples: np.ndarray,
     ) -> Iterator[Bindings]:
         """
@@ -908,8 +948,6 @@ class UnderspecifiedParameters(ModelQueryParameters):
             the order of the samples.
         :raises AmbiguousVariableName: If several attributes of the statement have the
             name of a variable.
-        :raises DomainElementsIndistinguishableInSamples: If two elements of the domain
-            of a symbolic variable have hashes that a sample cannot tell apart.
         """
         columns = self._sample_columns_of(variables=variables)
         for sample in samples:
@@ -919,7 +957,7 @@ class UnderspecifiedParameters(ModelQueryParameters):
             }
 
     def _sample_columns_of(
-        self, *, variables: Iterable[random_events.variable.Variable]
+        self, *, variables: Iterable[krrood.random_events.variable.Variable]
     ) -> list[SampleColumn]:
         """
         :param variables: The variables of a model, in the order of the columns of its
@@ -941,7 +979,9 @@ class UnderspecifiedParameters(ModelQueryParameters):
                     values_by_sample_value=self._values_by_sample_value(
                         variable_=variable_, attribute_match=attribute_match
                     ),
-                    is_integer=isinstance(variable_, random_events.variable.Integer),
+                    is_integer=isinstance(
+                        variable_, krrood.random_events.variable.Integer
+                    ),
                 )
             )
         return columns
@@ -959,7 +999,7 @@ class UnderspecifiedParameters(ModelQueryParameters):
     def model_sample_from_bindings(
         self,
         *,
-        variables: Iterable[random_events.variable.Variable],
+        variables: Iterable[krrood.random_events.variable.Variable],
         bindings: Bindings,
     ) -> np.ndarray:
         """
@@ -990,7 +1030,7 @@ class UnderspecifiedParameters(ModelQueryParameters):
         )
 
     def _model_sample_value(
-        self, *, variable_: random_events.variable.Variable, bindings: Bindings
+        self, *, variable_: krrood.random_events.variable.Variable, bindings: Bindings
     ) -> Any:
         """
         :param variable_: A variable of a probabilistic model.
@@ -1048,7 +1088,7 @@ class UnderspecifiedParameters(ModelQueryParameters):
     def _value_to_model_sample(
         cls,
         *,
-        variable_: random_events.variable.Variable,
+        variable_: krrood.random_events.variable.Variable,
         value: Any,
         attribute_match: AttributeMatch | None = None,
     ) -> Any:
@@ -1071,9 +1111,9 @@ class UnderspecifiedParameters(ModelQueryParameters):
                 variable_=variable_,
                 value=value,
                 sample_values=[
-                    key
-                    for key, domain_hash in variable_.domain.hash_map.items()
-                    if domain_hash == hash(value)
+                    index
+                    for element, index in variable_.domain.element_indices.items()
+                    if element == hash(value)
                 ],
             )
         if not variable_.is_numeric:
@@ -1081,7 +1121,7 @@ class UnderspecifiedParameters(ModelQueryParameters):
                 variable_=variable_,
                 value=value,
                 sample_values=[
-                    hash(domain_value)
+                    domain_value.element_index
                     for domain_value in variable_.domain
                     if domain_value.element == value
                 ],
@@ -1091,7 +1131,7 @@ class UnderspecifiedParameters(ModelQueryParameters):
     @staticmethod
     def _single_sample_value(
         *,
-        variable_: random_events.variable.Variable,
+        variable_: krrood.random_events.variable.Variable,
         value: Any,
         sample_values: list[Any],
     ) -> Any:
@@ -1111,67 +1151,31 @@ class UnderspecifiedParameters(ModelQueryParameters):
     def _values_by_sample_value(
         self,
         *,
-        variable_: random_events.variable.Variable,
+        variable_: krrood.random_events.variable.Variable,
         attribute_match: AttributeMatch,
-    ) -> dict[float, Hashable] | None:
+    ) -> dict[int, Hashable] | None:
         """
         :param variable_: A variable of a model.
         :param attribute_match: The attribute the variable belongs to.
-        :return: The value of the attribute for every value a sample of a symbolic
-            variable can have, or ``None`` for a numeric variable, whose samples are the
+        :return: The value of the attribute for every position a sample of a symbolic
+            variable can hold, or ``None`` for a numeric variable, whose samples are the
             values themselves.
-        :raises DomainElementsIndistinguishableInSamples: If two elements of the domain
-            of a symbolic variable have hashes that a sample cannot tell apart.
         """
         if self._is_assigned_a_domain_variable(attribute_match=attribute_match):
-            domain_values_by_hash = {
-                hash(domain_value): domain_value
-                for domain_value in self._domain_objects_of(
+            domain_objects_by_hash = {
+                hash(domain_object): domain_object
+                for domain_object in self._domain_objects_of(
                     assigned_value=attribute_match.assigned_value
                 )
             }
-            return self._by_sample_value(
-                variable_=variable_,
-                values_by_hash={
-                    sample_value: domain_values_by_hash[domain_index]
-                    for sample_value, domain_index in variable_.domain.hash_map.items()
-                    if domain_index in domain_values_by_hash
-                },
-            )
+            return {
+                index: domain_objects_by_hash[element]
+                for element, index in variable_.domain.element_indices.items()
+                if element in domain_objects_by_hash
+            }
         if not variable_.is_numeric:
-            return self._by_sample_value(
-                variable_=variable_,
-                values_by_hash={
-                    hash(domain_value): domain_value.element
-                    for domain_value in variable_.domain
-                },
-            )
+            return dict(enumerate(variable_.domain.all_elements))
         return None
-
-    @staticmethod
-    def _by_sample_value(
-        *,
-        variable_: random_events.variable.Variable,
-        values_by_hash: dict[int, Hashable],
-    ) -> dict[float, Hashable]:
-        """
-        :param variable_: A symbolic variable of a model.
-        :param values_by_hash: The value of the attribute for the hash of every element
-            of the domain of the variable.
-        :return: The value of the attribute for every hash as a sample holds it, which
-            is a float and rounds hashes larger than ``2**53``.
-        :raises DomainElementsIndistinguishableInSamples: If two hashes round to the
-            same float.
-        """
-        result: dict[float, Hashable] = {}
-        for hash_, value in values_by_hash.items():
-            sample_value = float(hash_)
-            if sample_value in result:
-                raise DomainElementsIndistinguishableInSamples(
-                    variable=variable_, elements=[result[sample_value], value]
-                )
-            result[sample_value] = value
-        return result
 
     @staticmethod
     def _process_attribute_match_type(*, type_):
@@ -1219,7 +1223,7 @@ class SelectedAttributesParameters(ModelQueryParameters):
         return self._single_owner_class(attributes=self.attributes)
 
     @cached_property
-    def variables(self) -> dict[str, random_events.variable.Variable]:
+    def variables(self) -> dict[str, krrood.random_events.variable.Variable]:
         """
         :return: A dictionary that maps variable names to random events variables for
             the selected attributes.
@@ -1258,7 +1262,7 @@ class ConditionParameters(ModelQueryParameters):
         return self._translator.translate()
 
     @cached_property
-    def variables(self) -> dict[str, random_events.variable.Variable]:
+    def variables(self) -> dict[str, krrood.random_events.variable.Variable]:
         """
         :return: A dictionary that maps variable names to random events variables that
             appear in the condition.

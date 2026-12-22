@@ -5,6 +5,7 @@ The GPSR subtree that finds the persons with the queried posture.
 from __future__ import annotations
 
 # %% Imports
+from robokudo.annotators.human_and_pose import HumanAndPoseDescriptor
 import py_trees
 import robokudo.analysis_engine
 from robokudo.annotators.cluster_position import ClusterPositionAnnotator
@@ -29,11 +30,11 @@ class Subtree(robokudo.analysis_engine.SubtreeInterface):
         :param name: Name of this subtree.
         :return: The sequence that answers with the persons in the queried posture.
         """
-        human_descriptor = HumanAndPoseAnnotator.Descriptor()
+        human_descriptor = HumanAndPoseDescriptor()
         human_descriptor.parameters.global_with_depth = True
 
         sequence = py_trees.composites.Sequence(
-            "subtree_human_posture_pipeline", memory=True
+            name="subtree_human_posture_pipeline", memory=True
         )
         sequence.add_children(
             [

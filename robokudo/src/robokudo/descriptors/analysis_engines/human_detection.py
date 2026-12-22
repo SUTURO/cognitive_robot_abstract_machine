@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 # %% imports
+from robokudo.annotators.human_and_pose import HumanAndPoseDescriptor
 from enum import StrEnum
 
 from py_trees.composites import Sequence
@@ -21,6 +22,7 @@ from robokudo.annotators.gpsr.standing import HumanStandingAnnotator
 from robokudo.annotators.human_and_pose import HumanAndPoseAnnotator
 from robokudo.annotators.image_preprocessor import ImagePreprocessorAnnotator
 from robokudo.annotators.query import GenerateQueryResult, QueryAnnotator
+from robokudo.annotators.world_updating import WorldUpdatingAnnotator
 from robokudo.descriptors.factories.cr_descriptor_factory import (
     CollectionReaderDescriptorFactory,
 )
@@ -59,9 +61,11 @@ class AnalysisEngine(AnalysisEngineInterface):
             route a query selects.
         """
         camera = CollectionReaderAnnotator(
-            descriptor=CollectionReaderDescriptorFactory.create_descriptor("hsr_ros2")
+            descriptor=CollectionReaderDescriptorFactory.create_descriptor(
+                camera="hsr_ros2"
+            )
         )
-        human_descriptor = HumanAndPoseAnnotator.Descriptor()
+        human_descriptor = HumanAndPoseDescriptor()
         human_descriptor.parameters.global_with_depth = True
 
         def select_route(query: Query.Goal) -> HumanRoute | None:
@@ -80,9 +84,9 @@ class AnalysisEngine(AnalysisEngineInterface):
                 return HumanRoute.POSTURE
             return None
 
-        detection = Sequence("Human detection", memory=True)
-        detection.add_child(GenerateQueryResult())
-        posture = Sequence("HumanPosture", memory=True)
+        detection = Sequence(name="Human detection", memory=True)
+        detection.add_child(child=GenerateQueryResult())
+        posture = Sequence(name="HumanPosture", memory=True)
         posture.add_children(
             [
                 HumanSittingAnnotator(),
@@ -91,11 +95,11 @@ class AnalysisEngine(AnalysisEngineInterface):
                 GenerateHumanPostureResult(),
             ]
         )
-        task_scheduling = Sequence("Task Scheduling", memory=True)
+        task_scheduling = Sequence(name="Task Scheduling", memory=True)
         task_scheduling.add_child(
-            QueryBasedScheduler(
+            child=QueryBasedScheduler(
                 tasks={HumanRoute.DETECTION: detection, HumanRoute.POSTURE: posture},
-                filter_fn=select_route,
+                filter_function=select_route,
             )
         )
         pipeline = Pipeline("HumanDetection")
@@ -107,6 +111,7 @@ class AnalysisEngine(AnalysisEngineInterface):
                 ImagePreprocessorAnnotator(),
                 HumanAndPoseAnnotator(descriptor=human_descriptor),
                 ClusterPositionAnnotator(),
+                WorldUpdatingAnnotator(),
                 task_scheduling,
             ]
         )

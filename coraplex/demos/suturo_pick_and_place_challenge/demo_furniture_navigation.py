@@ -21,10 +21,10 @@ from cramph.statechart import Statechart
 from krrood.entity_query_language.factories import a, variable
 from krrood.entity_query_language.query.match import Match
 from krrood_spatial_math.spatial_types import (
-    HomogeneousTransformationMatrix,
-    Pose,
-    Pose2D,
+    HomogeneousTransformationMatrix3Dimensional,
+    Pose3Dimensional,
 )
+from krrood_spatial_math.spatial_types_2_dimensional import Pose2Dimensional
 from semantic_digital_twin.collision_checking.collision_rules import (
     AllowCollisionBetweenGroups,
 )
@@ -88,8 +88,8 @@ class NavigationDemonstration(RobotDemonstration):
     Whether collision avoidance is added to every motion state chart of this run.
     """
 
-    robot_start: HomogeneousTransformationMatrix = field(
-        default_factory=lambda: HomogeneousTransformationMatrix.from_xyz_rpy(x=0, y=0)
+    robot_start: HomogeneousTransformationMatrix3Dimensional = field(
+        default_factory=lambda: HomogeneousTransformationMatrix3Dimensional.from_xyz_rpy(x=0, y=0)
     )
     """
     Where the HSR stands before the plan begins.
@@ -110,9 +110,9 @@ class NavigationDemonstration(RobotDemonstration):
             odometry_T_robot_start=self.robot_start,
         )
 
-    def is_scene_populated(self, world: World) -> bool:
+    def is_scene_populated(self, *, world: World) -> bool:
         return world.is_kinematic_structure_entity_in_world_by_name(
-            SceneBody.KITCHEN_SURFACE
+            name=SceneBody.KITCHEN_SURFACE
         )
 
     def acquire_world(self) -> World:
@@ -121,30 +121,30 @@ class NavigationDemonstration(RobotDemonstration):
         whole HSR may touch the kitchen's floors.
         """
         world = super().acquire_world()
-        [robot] = world.get_semantic_annotations_by_type(self.used_robot)
+        [robot] = world.get_semantic_annotations_by_type(semantic_annotation_type=self.used_robot)
         with world.modify_world():
             world.collision_manager.add_ignore_collision_rule(
-                AllowCollisionBetweenGroups(
+                rule=AllowCollisionBetweenGroups(
                     body_group_a=robot.bodies_with_collision,
                     body_group_b=[
                         floor.root
-                        for floor in world.get_semantic_annotations_by_type(Floor)
+                        for floor in world.get_semantic_annotations_by_type(semantic_annotation_type=Floor)
                     ],
                 )
             )
         return world
 
-    def build_context_extensions(self, world: World) -> list[ContextExtension]:
+    def build_context_extensions(self, *, world: World) -> list[ContextExtension]:
         return [
             RobotAccess(
-                robot=world.get_semantic_annotations_by_type(self.used_robot)[0]
+                robot=world.get_semantic_annotations_by_type(semantic_annotation_type=self.used_robot)[0]
             )
         ]
 
-    def build_statechart(self, context: StatechartContext) -> Statechart:
+    def build_statechart(self, *, context: StatechartContext) -> Statechart:
         robot = context.require_extension(extension_type=RobotAccess).robot
         [arm] = robot.all_arms
-        [dining_table] = context.world.get_semantic_annotations_by_type(DiningTable)
+        [dining_table] = context.world.get_semantic_annotations_by_type(semantic_annotation_type=DiningTable)
         statechart = Statechart(context=context)
         statechart.add_node(
             node=Sequence(
@@ -170,10 +170,10 @@ class NavigationDemonstration(RobotDemonstration):
             such spot tried until one can be driven to.
         """
         standing_poses = ReachabilityLocation(
-            target_pose=Pose(reference_frame=furniture.root), arm=arm, context=context
+            target_pose=Pose3Dimensional(reference_frame=furniture.root), arm=arm, context=context
         )
         return a(PathPlanningNavigateAction)(
-            planar_goal_pose=variable(Pose2D, domain=standing_poses),
+            planar_goal_pose=variable(Pose2Dimensional, domain=standing_poses),
             obstacle_clearance=self.obstacle_clearance,
         )
 
