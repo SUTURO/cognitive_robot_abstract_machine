@@ -7,6 +7,7 @@ twin.
 from __future__ import annotations
 
 from dataclasses import dataclass, field
+from enum import Enum
 from pathlib import Path
 from unittest.mock import MagicMock
 
@@ -566,8 +567,8 @@ def test_the_side_towards_the_top_right_is_renamed_right() -> None:
 
 def test_keypoints_the_estimator_is_not_sure_of_do_not_name_the_sides() -> None:
     """
-    Unconfident keypoints named left lying towards the image's top-right leave the
-    names as they are.
+    Unconfident keypoints named left lying towards the image's top-right leave the names
+    as they are.
     """
     estimate = sides_apart(left=(10.0, -10.0))
     unconfident = TShirtKeypointPixels(
@@ -737,6 +738,263 @@ def test_the_estimate_has_a_pixel_and_a_confidence_for_every_keypoint(
 
     assert estimate.pixels.shape == (len(GarmentKeypoint), 2)
     assert estimate.confidences.shape == (len(GarmentKeypoint),)
+
+
+# %% combining the views of a T-shirt whose sides the model confuses
+
+
+class HemCorner(Enum):
+    """
+    The color image pixel of each hem corner of the T-shirt the model is shown.
+    """
+
+    BOTTOM_LEFT = (50.0, 80.0)
+    TOP_RIGHT = (110.0, 40.0)
+
+
+@dataclass(kw_only=True)
+class ModelResponse:
+    """
+    A Gaussian peak in the heatmap the model gives for a keypoint.
+    """
+
+    keypoint: GarmentKeypoint
+    """
+    The keypoint the model takes the pixel for.
+    """
+
+    pixel: tuple[float, float]
+    """
+    The (x, y) of the color image pixel the heatmap peaks at.
+    """
+
+    strength: float
+    """
+    The heatmap's value at the peak.
+    """
+
+
+@dataclass(kw_only=True)
+class ChosenResponsesEstimator(TShirtKeypointEstimator):
+    """
+    A keypoint estimator whose model answers with chosen responses instead of looking at
+    the crops.
+    """
+
+    region: Rect
+    """
+    The region the estimator is asked about.
+    """
+
+    responses: list[ModelResponse] = field(default_factory=list)
+    """
+    What the model finds in the crop of the region.
+    """
+
+    mirrored_responses: list[ModelResponse] = field(default_factory=list)
+    """
+    What the model finds in the region's mirror image, given for the keypoints and the
+    pixels of the image that is not mirrored.
+    """
+
+    def heatmaps(self, *, crops: npt.NDArray[np.float32]) -> npt.NDArray[np.float32]:
+        """
+        :meth:`TShirtKeypointEstimator.heatmaps`, with one cell per pixel of the crop.
+        """
+        keypoints = list(GarmentKeypoint)
+        _, _, rows, columns = crops.shape
+        heatmaps = np.zeros((len(crops), len(keypoints), rows, columns), np.float32)
+        cell_rows, cell_columns = np.mgrid[0:rows, 0:columns]
+        for view, responses in enumerate((self.responses, self.mirrored_responses)):
+            mirror = bool(view)
+            transform = self.crop_transform(region=self.region, mirror=mirror)
+            for response in responses:
+                keypoint = response.keypoint.mirrored if mirror else response.keypoint
+                column, row = transform @ [*response.pixel, 1.0]
+                squared_distance = (cell_columns - column) ** 2 + (cell_rows - row) ** 2
+                heatmap = heatmaps[view, keypoints.index(keypoint)]
+                np.maximum(
+                    heatmap,
+                    response.strength
+                    * np.exp(-squared_distance / (2 * self.heatmap_smoothing**2)),
+                    out=heatmap,
+                )
+        return heatmaps
+
+    def estimated_pixel(self, *, keypoint: GarmentKeypoint) -> npt.NDArray[np.float64]:
+        """
+        :return: The pixel the estimator puts the keypoint at.
+        """
+        image = np.zeros((120, 160, 3), dtype=np.uint8)
+        estimate = self.estimate(image=image, region=self.region)
+        return estimate.pixels[list(GarmentKeypoint).index(keypoint)]
+
+
+def hem_responses(
+    *, left: HemCorner, right: HemCorner, strength: float = 0.5
+) -> list[ModelResponse]:
+    """
+    :return: The model naming the given corners the left and the right hem corner, and
+        sure of which sleeve is which.
+    """
+    return [
+        ModelResponse(
+            keypoint=GarmentKeypoint.WAIST_LEFT, pixel=left.value, strength=strength
+        ),
+        ModelResponse(
+            keypoint=GarmentKeypoint.WAIST_RIGHT, pixel=right.value, strength=strength
+        ),
+        ModelResponse(
+            keypoint=GarmentKeypoint.SLEEVE_LEFT_TOP, pixel=(42.0, 88.0), strength=1.0
+        ),
+        ModelResponse(
+            keypoint=GarmentKeypoint.SLEEVE_LEFT_BOTTOM,
+            pixel=(48.0, 88.0),
+            strength=1.0,
+        ),
+        ModelResponse(
+            keypoint=GarmentKeypoint.SLEEVE_RIGHT_TOP, pixel=(118.0, 32.0), strength=1.0
+        ),
+        ModelResponse(
+            keypoint=GarmentKeypoint.SLEEVE_RIGHT_BOTTOM,
+            pixel=(112.0, 32.0),
+            strength=1.0,
+        ),
+    ]
+
+
+@pytest.fixture
+def chosen_responses_estimator() -> ChosenResponsesEstimator:
+    """
+    :return: An estimator asked about a region holding both hem corners, whose model has
+        no responses yet.
+    """
+    return ChosenResponsesEstimator(
+        model=small_untrained_keypoint_model(),
+        region=Rect.from_corner_points(40, 30, 120, 90),
+    )
+
+
+def test_hem_corners_named_the_other_way_round_in_the_mirror_image_stay_apart(
+    chosen_responses_estimator: ChosenResponsesEstimator,
+) -> None:
+    """
+    Where the two views find the same hem corners but swap their names, each corner is
+    named as in the view surer of them, not placed midway between the two.
+    """
+    chosen_responses_estimator.responses = hem_responses(
+        left=HemCorner.BOTTOM_LEFT, right=HemCorner.TOP_RIGHT, strength=0.6
+    )
+    chosen_responses_estimator.mirrored_responses = hem_responses(
+        left=HemCorner.TOP_RIGHT, right=HemCorner.BOTTOM_LEFT, strength=0.4
+    )
+
+    left = chosen_responses_estimator.estimated_pixel(
+        keypoint=GarmentKeypoint.WAIST_LEFT
+    )
+    right = chosen_responses_estimator.estimated_pixel(
+        keypoint=GarmentKeypoint.WAIST_RIGHT
+    )
+
+    assert left == pytest.approx(HemCorner.BOTTOM_LEFT.value, abs=0.5)
+    assert right == pytest.approx(HemCorner.TOP_RIGHT.value, abs=0.5)
+
+
+def test_a_view_finding_both_hem_corners_wins_over_one_finding_a_single_corner(
+    chosen_responses_estimator: ChosenResponsesEstimator,
+) -> None:
+    """
+    Where one view gives both hem corners' names to one corner, both come from the other
+    view, even though that one is less sure.
+    """
+    chosen_responses_estimator.responses = hem_responses(
+        left=HemCorner.BOTTOM_LEFT, right=HemCorner.TOP_RIGHT, strength=0.4
+    )
+    chosen_responses_estimator.mirrored_responses = hem_responses(
+        left=HemCorner.TOP_RIGHT, right=HemCorner.TOP_RIGHT, strength=0.6
+    )
+
+    left = chosen_responses_estimator.estimated_pixel(
+        keypoint=GarmentKeypoint.WAIST_LEFT
+    )
+
+    assert left == pytest.approx(HemCorner.BOTTOM_LEFT.value, abs=0.5)
+
+
+def test_the_second_hem_corner_is_found_by_its_weaker_response(
+    chosen_responses_estimator: ChosenResponsesEstimator,
+) -> None:
+    """
+    Where both views give both hem corners' names to one corner, the left one moves to
+    the corner the model responds to less strongly.
+    """
+    single_corner = hem_responses(left=HemCorner.TOP_RIGHT, right=HemCorner.TOP_RIGHT)
+    chosen_responses_estimator.responses = [
+        *single_corner,
+        ModelResponse(
+            keypoint=GarmentKeypoint.WAIST_LEFT,
+            pixel=HemCorner.BOTTOM_LEFT.value,
+            strength=0.2,
+        ),
+    ]
+    chosen_responses_estimator.mirrored_responses = single_corner
+
+    left = chosen_responses_estimator.estimated_pixel(
+        keypoint=GarmentKeypoint.WAIST_LEFT
+    )
+
+    assert left == pytest.approx(HemCorner.BOTTOM_LEFT.value, abs=0.5)
+
+
+def test_a_second_hem_corner_the_model_does_not_respond_to_is_not_made_up(
+    chosen_responses_estimator: ChosenResponsesEstimator,
+) -> None:
+    """
+    With no response anywhere else, both hem corners stay on the only corner found.
+    """
+    single_corner = hem_responses(left=HemCorner.TOP_RIGHT, right=HemCorner.TOP_RIGHT)
+    chosen_responses_estimator.responses = single_corner
+    chosen_responses_estimator.mirrored_responses = single_corner
+
+    left = chosen_responses_estimator.estimated_pixel(
+        keypoint=GarmentKeypoint.WAIST_LEFT
+    )
+
+    assert left == pytest.approx(HemCorner.TOP_RIGHT.value, abs=0.5)
+
+
+@pytest.mark.parametrize(
+    "mirrored_pixel, expected_pixel",
+    [
+        pytest.param((82.0, 60.0), (81.0, 60.0), id="views agree: their mean"),
+        pytest.param((60.0, 60.0), (80.0, 60.0), id="views disagree: the surer one"),
+    ],
+)
+def test_the_neck_middle_is_averaged_only_where_the_views_agree(
+    chosen_responses_estimator: ChosenResponsesEstimator,
+    mirrored_pixel: tuple[float, float],
+    expected_pixel: tuple[float, float],
+) -> None:
+    """
+    Two views finding the neck middle on the same spot are averaged; of two finding it
+    on different spots, the surer one counts.
+    """
+    chosen_responses_estimator.responses = [
+        ModelResponse(
+            keypoint=GarmentKeypoint.NECK_MIDDLE, pixel=(80.0, 60.0), strength=0.6
+        )
+    ]
+    chosen_responses_estimator.mirrored_responses = [
+        ModelResponse(
+            keypoint=GarmentKeypoint.NECK_MIDDLE, pixel=mirrored_pixel, strength=0.4
+        )
+    ]
+
+    neck_middle = chosen_responses_estimator.estimated_pixel(
+        keypoint=GarmentKeypoint.NECK_MIDDLE
+    )
+
+    assert neck_middle == pytest.approx(expected_pixel, abs=0.5)
 
 
 # %% answering the query

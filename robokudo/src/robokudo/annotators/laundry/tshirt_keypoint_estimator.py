@@ -11,6 +11,7 @@ import cv2
 import numpy as np
 import numpy.typing as npt
 import torch
+from krrood.patterns.classproperty import classproperty
 from transformers import VitPoseForPoseEstimation
 
 from robokudo.annotators.laundry.exceptions import KeypointModelMismatch
@@ -83,17 +84,161 @@ class TShirtKeypointPixels:
             return self.mirrored
         return self
 
-    @classmethod
-    def mean(cls, *, estimates: list[TShirtKeypointPixels]) -> TShirtKeypointPixels:
+    @classproperty
+    def hem_corner_indices(cls) -> list[int]:
         """
-        :param estimates: Estimates of the same keypoints.
-        :return: The mean pixel and the mean confidence of each keypoint.
+        The places of the left and the right hem corner of a top in the order of
+        :class:`GarmentKeypoint`.
         """
-        return cls(
-            pixels=np.mean([estimate.pixels for estimate in estimates], axis=0),
-            confidences=np.mean(
-                [estimate.confidences for estimate in estimates], axis=0
+        keypoints = list(GarmentKeypoint)
+        return [
+            keypoints.index(GarmentKeypoint.WAIST_LEFT),
+            keypoints.index(GarmentKeypoint.WAIST_RIGHT),
+        ]
+
+    def hem_corners_coincide(self, *, same_spot_distance: float) -> bool:
+        """
+        :param same_spot_distance: How far apart, in pixels, two estimates of one spot
+            lie at most.
+        :return: Whether both hem corners were found on the same spot, though a garment
+            has them apart.
+        """
+        left, right = self.pixels[self.hem_corner_indices]
+        return bool(np.linalg.norm(left - right) < same_spot_distance)
+
+    def is_on_same_spot(
+        self, *, other: TShirtKeypointPixels, same_spot_distance: float
+    ) -> npt.NDArray[np.bool_]:
+        """
+        :param other: Another estimate of the same keypoints.
+        :param same_spot_distance: How far apart, in pixels, two estimates of one spot
+            lie at most.
+        :return: For each keypoint, whether both estimates found it on the same spot.
+        """
+        return np.linalg.norm(self.pixels - other.pixels, axis=1) < same_spot_distance
+
+    def combined_with(
+        self, *, other: TShirtKeypointPixels, same_spot_distance: float
+    ) -> TShirtKeypointPixels:
+        """
+        :param other: Another estimate of the same keypoints.
+        :param same_spot_distance: How far apart, in pixels, two estimates of one spot
+            lie at most.
+        :return: The mean of each keypoint both estimates found on the same spot, and
+            the surer estimate of every other one, the hem corners chosen as a pair.
+        """
+        same_spot = self.is_on_same_spot(
+            other=other, same_spot_distance=same_spot_distance
+        )
+        combined = self.mean_or_surer(other=other, averaged=same_spot)
+        hem_corners = self.hem_corner_indices
+        if same_spot[hem_corners].all():
+            return combined
+        pair = self.surer_hem_corners(
+            other=other, same_spot_distance=same_spot_distance
+        )
+        combined.pixels[hem_corners] = pair.pixels[hem_corners]
+        combined.confidences[hem_corners] = pair.confidences[hem_corners]
+        return combined
+
+    def mean_or_surer(
+        self, *, other: TShirtKeypointPixels, averaged: npt.NDArray[np.bool_]
+    ) -> TShirtKeypointPixels:
+        """
+        :param other: Another estimate of the same keypoints.
+        :param averaged: For each keypoint, whether to average the two estimates.
+        :return: The mean of the averaged keypoints, and the more confident estimate of
+            each of the others.
+        """
+        surer = self.confidences >= other.confidences
+        return TShirtKeypointPixels(
+            pixels=np.where(
+                averaged[:, np.newaxis],
+                (self.pixels + other.pixels) / 2,
+                np.where(surer[:, np.newaxis], self.pixels, other.pixels),
             ),
+            confidences=np.where(
+                averaged,
+                (self.confidences + other.confidences) / 2,
+                np.maximum(self.confidences, other.confidences),
+            ),
+        )
+
+    def surer_hem_corners(
+        self, *, other: TShirtKeypointPixels, same_spot_distance: float
+    ) -> TShirtKeypointPixels:
+        """
+        :param other: Another estimate of the same keypoints, which places the hem
+            corners differently.
+        :param same_spot_distance: How far apart, in pixels, two estimates of one spot
+            lie at most.
+        :return: An estimate to take both hem corners from: the mean of the two if they
+            only name the corners the other way round, otherwise the surer one that
+            finds two corners.
+        """
+        hem_corners = self.hem_corner_indices
+        surer, less_sure = self, other
+        if other.confidences[hem_corners].sum() > self.confidences[hem_corners].sum():
+            surer, less_sure = other, self
+        renamed = less_sure.mirrored
+        only_named_differently = surer.is_on_same_spot(
+            other=renamed, same_spot_distance=same_spot_distance
+        )
+        if only_named_differently[hem_corners].all():
+            return surer.mean_or_surer(other=renamed, averaged=only_named_differently)
+        if surer.hem_corners_coincide(
+            same_spot_distance=same_spot_distance
+        ) and not less_sure.hem_corners_coincide(same_spot_distance=same_spot_distance):
+            return less_sure
+        return surer
+
+
+# %% the model's answer for one crop
+
+
+@dataclass(kw_only=True)
+class CropHeatmaps:
+    """
+    The heatmaps the keypoint model gave for one crop of a color image.
+    """
+
+    heatmaps: npt.NDArray[np.float32]
+    """
+    One heatmap per keypoint.
+    """
+
+    cells_from_pixels: npt.NDArray[np.float64]
+    """
+    The 2x3 affine transform from color image pixels to heatmap cells.
+    """
+
+    def to_image_pixels(
+        self, *, cells: npt.NDArray[np.float64]
+    ) -> npt.NDArray[np.float64]:
+        """
+        :param cells: The (x, y) of points in heatmap cells, one point per row.
+        :return: The color image pixels of the same points.
+        """
+        inverse = cv2.invertAffineTransform(self.cells_from_pixels)
+        return cells @ inverse[:, :2].T + inverse[:, 2]
+
+    def outside(
+        self, *, pixel: npt.NDArray[np.float64], radius: float, keypoints: list[int]
+    ) -> npt.NDArray[np.float32]:
+        """
+        :param pixel: The (x, y) of a color image pixel.
+        :param radius: How far around it the heatmaps are blanked, in pixels.
+        :param keypoints: The places of the keypoints whose heatmaps to give.
+        :return: Those heatmaps, zero around the pixel.
+        """
+        _, rows, columns = self.heatmaps.shape
+        cell_rows, cell_columns = np.mgrid[0:rows, 0:columns]
+        cells = np.stack([cell_columns, cell_rows], axis=-1).reshape(-1, 2)
+        distances = np.linalg.norm(
+            self.to_image_pixels(cells=cells) - pixel, axis=1
+        ).reshape(rows, columns)
+        return np.where(distances < radius, 0.0, self.heatmaps[keypoints]).astype(
+            np.float32
         )
 
 
@@ -104,7 +249,7 @@ class TShirtKeypointPixels:
 class TShirtKeypointEstimator:
     """
     Estimates where the keypoints of a garment lie in a color image with a ViTPose model
-    trained on garment crops, averaging its estimates of the detected region and of the
+    trained on garment crops, combining its estimates of the detected region and of the
     region's mirror image.
     """
 
@@ -117,6 +262,18 @@ class TShirtKeypointEstimator:
     """
     How sure the model has to be of a keypoint for it to count towards naming the sides,
     see :meth:`TShirtKeypointPixels.left_towards_bottom_left`.
+    """
+
+    same_spot_share: float = 0.05
+    """
+    How far apart two estimates of one spot lie at most, as a share of the detected
+    region's diagonal.
+    """
+
+    second_hem_corner_confidence: float = 0.1
+    """
+    How strongly the model has to respond to a second hem corner for it to be used where
+    it was surest of both on the same one.
     """
 
     heatmap_smoothing: float = 2.0
@@ -199,29 +356,86 @@ class TShirtKeypointEstimator:
                 for transform in crop_transforms
             ]
         )
-        all_heatmaps = self.heatmaps(crops=crops)
-        estimates = []
-        for heatmaps, transform, mirror in zip(
-            all_heatmaps, crop_transforms, (False, True)
-        ):
-            heatmap_pixels, peaks = self.heatmap_peaks(heatmaps=heatmaps)
-            crop_pixels = heatmap_pixels * (
-                width / heatmaps.shape[2],
-                height / heatmaps.shape[1],
+        views = [
+            CropHeatmaps(
+                heatmaps=heatmaps,
+                cells_from_pixels=np.diag(
+                    [heatmaps.shape[2] / width, heatmaps.shape[1] / height]
+                )
+                @ transform,
             )
-            inverse = cv2.invertAffineTransform(transform)
-            estimate = TShirtKeypointPixels(
-                pixels=crop_pixels @ inverse[:, :2].T + inverse[:, 2],
-                confidences=peaks,
+            for heatmaps, transform in zip(self.heatmaps(crops=crops), crop_transforms)
+        ]
+        plain, mirrored = [self.strongest_responses(view=view) for view in views]
+        plain, mirrored = [
+            estimate.left_towards_bottom_left(
+                minimum_confidence=self.side_naming_confidence
             )
-            if mirror:
-                estimate = estimate.mirrored
-            estimates.append(
-                estimate.left_towards_bottom_left(
-                    minimum_confidence=self.side_naming_confidence
+            for estimate in (plain, mirrored.mirrored)
+        ]
+        same_spot_distance = self.same_spot_share * float(
+            np.hypot(region.width, region.height)
+        )
+        return self.separate_hem_corners(
+            estimate=plain.combined_with(
+                other=mirrored, same_spot_distance=same_spot_distance
+            ),
+            views=views,
+            same_spot_distance=same_spot_distance,
+        )
+
+    def strongest_responses(self, *, view: CropHeatmaps) -> TShirtKeypointPixels:
+        """
+        :param view: The model's answer for one crop.
+        :return: The color image pixel each heatmap peaks at, for the keypoint the
+            heatmap was given for.
+        """
+        cells, values = self.heatmap_peaks(heatmaps=view.heatmaps)
+        return TShirtKeypointPixels(
+            pixels=view.to_image_pixels(cells=cells), confidences=values
+        )
+
+    def separate_hem_corners(
+        self,
+        *,
+        estimate: TShirtKeypointPixels,
+        views: list[CropHeatmaps],
+        same_spot_distance: float,
+    ) -> TShirtKeypointPixels:
+        """
+        :param estimate: An estimate of the keypoints.
+        :param views: The model's answers it was made from.
+        :param same_spot_distance: How far apart, in pixels, two estimates of one spot
+            lie at most.
+        :return: The estimate, with the less sure of two hem corners on the same spot
+            moved to the strongest response to a hem corner elsewhere, if the model is
+            sure enough of it.
+        """
+        if not estimate.hem_corners_coincide(same_spot_distance=same_spot_distance):
+            return estimate
+        hem_corners = estimate.hem_corner_indices
+        found_corner = estimate.pixels[hem_corners].mean(axis=0)
+        pixels, strengths = [], []
+        for view in views:
+            cells, values = self.heatmap_peaks(
+                heatmaps=view.outside(
+                    pixel=found_corner,
+                    radius=2 * same_spot_distance,
+                    keypoints=hem_corners,
                 )
             )
-        return TShirtKeypointPixels.mean(estimates=estimates)
+            pixels.extend(view.to_image_pixels(cells=cells))
+            strengths.extend(values)
+        strongest = int(np.argmax(strengths))
+        if strengths[strongest] < self.second_hem_corner_confidence:
+            return estimate
+        less_sure = hem_corners[int(estimate.confidences[hem_corners].argmin())]
+        moved = TShirtKeypointPixels(
+            pixels=estimate.pixels.copy(), confidences=estimate.confidences.copy()
+        )
+        moved.pixels[less_sure] = pixels[strongest]
+        moved.confidences[less_sure] = strengths[strongest]
+        return moved
 
     def crop_transform(self, *, region: Rect, mirror: bool) -> npt.NDArray[np.float64]:
         """
