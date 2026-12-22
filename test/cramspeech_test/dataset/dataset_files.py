@@ -10,7 +10,19 @@ from pathlib import Path
 from krrood.patterns.path_enumeration import PathEnumeration
 
 
-# %% Language model outputs
+# %% Language model texts
+class ModelPromptFile(PathEnumeration):
+    """
+    Text a language model reads, kept next to the tests that compare a prompt with it.
+    """
+
+    PLANNING_CONVERSATION = Path(__file__).parent / "planning_conversation.chatml"
+    """
+    A conversation of a plan model after one turn of two queries, with the field
+    ``planning_prompt``.
+    """
+
+
 class ModelOutputFile(PathEnumeration):
     """
     Text a language model writes, kept next to the tests that script a model with it.

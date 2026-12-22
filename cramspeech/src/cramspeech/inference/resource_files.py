@@ -20,6 +20,12 @@ class InferenceResourcePath(PathEnumeration):
     The llama.cpp grammar that holds the model to the plan format.
     """
 
+    PLANNING_PROMPT = Path(__file__).parent / "resources" / "planning_prompt.md"
+    """
+    What tells a plan model about its task and the world query tool, word for word as in
+    its training.
+    """
+
     INTRODUCTION_GRAMMAR = (
         Path(__file__).parent / "resources" / "introduction_grammar.gbnf"
     )
