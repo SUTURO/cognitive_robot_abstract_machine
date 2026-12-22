@@ -38,34 +38,8 @@ class MalformedPlanStatement(PlanLanguageError):
 
     def suggest_correction(self) -> str:
         return (
-            'Write one call per line as action(keyword="value"). Give every required '
-            "keyword of the action, no keyword it does not take, and none twice. "
-            "Take a superlative, a feature or a placeholder in angle brackets only from "
-            "the plan language."
+            'Write one call per line as action(keyword="value"), with an action of the '
+            "plan language. Give every required keyword of the action, no keyword it does "
+            "not take, and none twice. Take a superlative, a feature or a placeholder in "
+            "angle brackets only from the plan language."
         )
-
-
-@dataclass(kw_only=True)
-class UnknownPlanStep(PlanLanguageError):
-    """
-    A call of an unknown action, or of a known action with a first keyword that belongs
-    to the plan language but starts no step of that action.
-    """
-
-    action_name: str
-    """
-    The name of the called action.
-    """
-
-    first_keyword: str
-    """
-    The first keyword argument of the call.
-    """
-
-    def error_message(self) -> str:
-        return (
-            f"No plan step is called as {self.action_name}({self.first_keyword}=...)."
-        )
-
-    def suggest_correction(self) -> str:
-        return "Use one of the actions and keywords of the plan language."

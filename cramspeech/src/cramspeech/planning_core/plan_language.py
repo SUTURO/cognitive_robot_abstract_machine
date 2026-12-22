@@ -22,7 +22,6 @@ from typing_extensions import Any
 from cramspeech.planning_core.exceptions import (
     MalformedPlanStatement,
     PlanLanguageError,
-    UnknownPlanStep,
 )
 
 
@@ -401,17 +400,15 @@ class PlanStep(ABC):
             return malformed
         action_name, argument_text = call.groups()
         arguments = cls.argument_pattern.findall(argument_text)
-        first_keyword = arguments[0][0]
-        values = {keyword: json.loads(value) for keyword, value in arguments}
-        if action_name in PlanAction and (
-            len(values) != len(arguments) or not values.keys() <= set(PlanKeyword)
-        ):
-            return malformed
-        step_class = PlanStep.parse_table.get((action_name, first_keyword))
+        step_class = PlanStep.parse_table.get((action_name, arguments[0][0]))
         if step_class is None:
-            return UnknownPlanStep(action_name=action_name, first_keyword=first_keyword)
+            return malformed
+        values = {keyword: json.loads(value) for keyword, value in arguments}
         step_fields = step_class.keyword_fields()
-        if not step_class.required_keywords() <= values.keys() <= step_fields.keys():
+        if (
+            len(values) != len(arguments)
+            or not step_class.required_keywords() <= values.keys() <= step_fields.keys()
+        ):
             return malformed
         vocabularies = cls.closed_keyword_enums
         if re.search("[<>]", values.get(PlanKeyword.TEXT, "")):
@@ -761,8 +758,6 @@ class InstructionPlan:
         commands = []
         for command_text in text.split("\n\n"):
             lines = command_text.removesuffix("\n").split("\n")
-            if any(not line.strip() for line in lines):
-                return MalformedPlanStatement(statement_text=command_text)
             steps = [PlanStep.read_call(line=line) for line in lines]
             for step in steps:
                 if isinstance(step, PlanLanguageError):

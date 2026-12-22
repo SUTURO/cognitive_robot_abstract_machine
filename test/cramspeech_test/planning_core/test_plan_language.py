@@ -7,11 +7,7 @@ from __future__ import annotations
 import sys
 
 import pytest
-from cramspeech.planning_core.exceptions import (
-    MalformedPlanStatement,
-    PlanLanguageError,
-    UnknownPlanStep,
-)
+from cramspeech.planning_core.exceptions import MalformedPlanStatement
 from cramspeech.planning_core.plan_language import (
     AnswerQuestionStep,
     CloseStep,
@@ -137,39 +133,33 @@ def test_every_action_and_every_step_class_has_a_line() -> None:
 
 # %% lines that call no step
 @pytest.mark.parametrize(
-    ("line", "expected_error"),
+    "line",
     [
-        ('dance(location="kitchen_1")', UnknownPlanStep),
-        ('pick_up(person="operator")', UnknownPlanStep),
-        ('place(location="table_1", object="apple_1")', UnknownPlanStep),
-        ('find(superlative="biggest", object="apple")', UnknownPlanStep),
-        ('navigate(foo="kitchen_1")', MalformedPlanStatement),
-        ("answer_question()", MalformedPlanStatement),
-        ('give(object="apple_1")', MalformedPlanStatement),
-        ('navigate(location="kitchen_1", object="apple_1")', MalformedPlanStatement),
-        (
-            'navigate(location="kitchen_1", location="bedroom_1")',
-            MalformedPlanStatement,
-        ),
-        ('find(object="apple", superlative="fastest")', MalformedPlanStatement),
-        ('say(text="<count>")', MalformedPlanStatement),
-        ('say(text="<the time>")', MalformedPlanStatement),
-        ('say(text="There are <result> apples")', MalformedPlanStatement),
-        ('say(text="result>")', MalformedPlanStatement),
-        ("navigate(location=kitchen_1)", MalformedPlanStatement),
-        ("navigate(location='kitchen_1')", MalformedPlanStatement),
-        ('navigate(location="kitchen_1"', MalformedPlanStatement),
-        ('navigate(location="kitchen_1") trailing', MalformedPlanStatement),
+        'dance(location="kitchen_1")',
+        'pick_up(person="operator")',
+        'place(location="table_1", object="apple_1")',
+        'find(superlative="biggest", object="apple")',
+        'navigate(foo="kitchen_1")',
+        "answer_question()",
+        'give(object="apple_1")',
+        'navigate(location="kitchen_1", object="apple_1")',
+        'navigate(location="kitchen_1", location="bedroom_1")',
+        'find(object="apple", superlative="fastest")',
+        'say(text="<count>")',
+        'say(text="<the time>")',
+        'say(text="There are <result> apples")',
+        'say(text="result>")',
+        "navigate(location=kitchen_1)",
+        "navigate(location='kitchen_1')",
+        'navigate(location="kitchen_1"',
+        'navigate(location="kitchen_1") trailing',
     ],
 )
-def test_a_line_that_calls_no_step_is_rejected(
-    line: str, expected_error: type[PlanLanguageError]
-) -> None:
+def test_a_line_that_calls_no_step_is_rejected(line: str) -> None:
     """
-    A line outside the plan language is read as the error that tells what is wrong with
-    it.
+    A line outside the plan language is read as an error.
     """
-    assert type(PlanStep.read_call(line=line)) is expected_error
+    assert type(PlanStep.read_call(line=line)) is MalformedPlanStatement
 
 
 # %% plans
@@ -221,25 +211,21 @@ def test_every_character_in_a_value_is_read_back() -> None:
 
 
 @pytest.mark.parametrize(
-    ("text", "expected_error"),
+    "text",
     [
-        pytest.param("", MalformedPlanStatement, id="no text"),
+        pytest.param("", id="no text"),
         pytest.param(
             'navigate(location="kitchen_1")\n\n',
-            MalformedPlanStatement,
             id="command without steps",
         ),
         pytest.param(
             'navigate(location="kitchen_1")\ndance(location="kitchen_1")',
-            UnknownPlanStep,
             id="line that calls no step",
         ),
     ],
 )
-def test_text_that_is_no_plan_is_read_as_its_error(
-    text: str, expected_error: type[PlanLanguageError]
-) -> None:
+def test_text_that_is_no_plan_is_read_as_its_error(text: str) -> None:
     """
     Text that is no plan is read as the error of its first unreadable part.
     """
-    assert type(InstructionPlan.read_python_text(text=text)) is expected_error
+    assert type(InstructionPlan.read_python_text(text=text)) is MalformedPlanStatement
