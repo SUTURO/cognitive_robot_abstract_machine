@@ -12,7 +12,9 @@ from pathlib import Path
 from py_trees.composites import Sequence
 
 from robokudo.analysis_engine import SubtreeInterface
-from robokudo.annotators.cluster_pose_bb import ClusterPoseBBAnnotator
+from robokudo.annotators.cluster_pose_bounding_box import (
+    ClusterPoseBoundingBoxAnnotator,
+)
 from robokudo.annotators.laundry.cloth_edges import ClothEdgeAnnotator
 from robokudo.annotators.laundry.tshirt_keypoint_estimator import (
     TShirtKeypointEstimator,
@@ -54,7 +56,7 @@ class Subtree(SubtreeInterface):
         :return: The sequence that detects the surface and the T-shirts, locates their
             keypoints and answers the query.
         """
-        detection_descriptor = OpenVocabularyObjectDetectionAnnotator.Descriptor()
+        detection_descriptor = OpenVocabularyObjectDetectionAnnotator.descriptor_type()
         detection_descriptor.parameters.classes = list(TShirtClassName)
         detection_descriptor.parameters.precision_mode = True
 
@@ -72,7 +74,7 @@ class Subtree(SubtreeInterface):
                 ),
                 ClothEdgeAnnotator(),
                 MaskPointCloudAnnotator(name="TShirtMaskPointCloud"),
-                ClusterPoseBBAnnotator(name="TShirtClusterPoseBB"),
+                ClusterPoseBoundingBoxAnnotator(name="TShirtClusterPoseBB"),
                 GenerateQueryResult(name="TShirtKeypointsQueryResult"),
             ]
         )

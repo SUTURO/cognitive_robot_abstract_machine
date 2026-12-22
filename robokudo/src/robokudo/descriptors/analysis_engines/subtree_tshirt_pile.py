@@ -44,7 +44,7 @@ class Subtree(SubtreeInterface):
         :return: The sequence that detects the baskets and their laundry, finds the
             grasp and answers the query with it.
         """
-        detection_descriptor = OpenVocabularyObjectDetectionAnnotator.Descriptor()
+        detection_descriptor = OpenVocabularyObjectDetectionAnnotator.descriptor_type()
         detection_descriptor.parameters.classes = [
             *LaundryBasketClassName,
             *LaundryClassName,

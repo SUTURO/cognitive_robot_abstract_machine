@@ -11,7 +11,6 @@ import dataclasses
 
 import numpy as np
 import pytest
-import robokudo.world
 from robokudo.annotators.laundry.exceptions import GripperOpeningMissing
 from robokudo.annotators.laundry.laundry_grasp_pose import LaundryGraspPoseAnnotator
 from robokudo.cas import CAS
@@ -23,7 +22,7 @@ from semantic_digital_twin.datastructures.camera_resolution import CameraResolut
 from semantic_digital_twin.robots.hsrb import HSRBGripper
 from semantic_digital_twin.world import World
 
-from ..dataset.annotator_pipeline import update_in_pipeline
+from ..dataset.annotator_pipeline import place_in_pipeline, update_in_pipeline
 from ..dataset.laundry_basket_on_floor import LaundryBasketScene
 from .test_laundry_pickup import (
     laundry_grasps,
@@ -87,27 +86,27 @@ def test_the_grasp_keeps_half_the_gripper_opening_from_the_walls(
 
 def test_without_the_gripper_opening_the_walls_cannot_be_kept_clear(cas: CAS) -> None:
     """
-    Without a configured opening, and with no gripper in RoboKudo's world to read it
+    Without a configured opening, and with no gripper in the pipeline's world to read it
     off, the walls cannot be kept clear.
     """
     with pytest.raises(GripperOpeningMissing):
         update_in_pipeline(LaundryGraspPoseAnnotator(), cas)
 
 
-def test_the_gripper_opening_is_read_off_the_robot_in_robokudos_world(
-    hsr_world_copy: World,
+def test_the_gripper_opening_is_read_off_the_robot_in_the_pipelines_world(
+    cas: CAS, hsr_world_copy: World
 ) -> None:
     """
     Without a configured opening, the grasp keeps clear by as much as the only two-
-    fingered gripper in RoboKudo's world opens.
+    fingered gripper in the pipeline's world opens.
     """
-    robokudo.world.set_world(hsr_world_copy)
-    [hand] = hsr_world_copy.get_semantic_annotations_by_type(HSRBGripper)
-
-    assert (
-        LaundryGraspPoseAnnotator().gripper_maximum_opening()
-        == hand.separation_when_open
+    annotator = LaundryGraspPoseAnnotator()
+    place_in_pipeline(annotator, cas, world=hsr_world_copy)
+    [hand] = hsr_world_copy.get_semantic_annotations_by_type(
+        semantic_annotation_type=HSRBGripper
     )
+
+    assert annotator.gripper_maximum_opening() == hand.separation_when_open
 
 
 # %% finding a top wide enough to be laundry

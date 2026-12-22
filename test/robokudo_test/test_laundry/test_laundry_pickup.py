@@ -37,7 +37,9 @@ def laundry_grasps(hypothesis: ObjectHypothesis) -> list[LaundryGraspAnnotation]
     """
     :return: The laundry grasps the hypothesis is annotated with.
     """
-    return CAS.filter_by_type(LaundryGraspAnnotation, hypothesis.annotations)
+    return CAS.filter_by_type(
+        type_to_include=LaundryGraspAnnotation, input_list=hypothesis.annotations
+    )
 
 
 # %% the point cloud of a detected object
@@ -135,7 +137,7 @@ def test_the_laundry_farthest_from_a_tilted_floor_is_grasped(
     farthest from the floor, not where it is highest in the world, as far toward that
     side as the open fingers still clear the wall.
     """
-    [floor] = CAS.filter_by_type(Plane, cas.annotations)
+    [floor] = CAS.filter_by_type(type_to_include=Plane, input_list=cas.annotations)
     floor.model = [np.sqrt(0.5), 0.0, np.sqrt(0.5), -1.0]
 
     update_in_pipeline(grasp_annotator, cas)
@@ -173,7 +175,7 @@ def test_without_a_detected_floor_the_laundry_has_no_height(
     """
     Heights are measured from the floor, so plane detection has to find it first.
     """
-    [floor] = CAS.filter_by_type(Plane, cas.annotations)
+    [floor] = CAS.filter_by_type(type_to_include=Plane, input_list=cas.annotations)
     cas.annotations.remove(floor)
 
     with pytest.raises(FloorPlaneMissing):
@@ -213,7 +215,9 @@ def test_a_laundry_mask_bleeding_onto_the_rim_is_grasped_at_its_peak(
     not move the grasp onto the rim.
     """
     left, top, right, bottom = scene.laundry_region().get_corner_points()
-    bleeding_region = Rect.from_corner_points(left - 2, top - 2, right + 2, bottom + 2)
+    bleeding_region = Rect.from_corner_points(
+        x1=left - 2, y1=top - 2, x2=right + 2, y2=bottom + 2
+    )
     detected_laundry(
         cas,
         bleeding_region,
@@ -242,7 +246,9 @@ def test_laundry_reaching_onto_the_rim_is_not_grasped_there(
     """
     left, top, right, bottom = scene.laundry_region().get_corner_points()
     basket_right = scene.basket_region.get_corner_points()[2]
-    hanging_region = Rect.from_corner_points(left, top, basket_right, bottom)
+    hanging_region = Rect.from_corner_points(
+        x1=left, y1=top, x2=basket_right, y2=bottom
+    )
     detected_laundry(
         cas,
         hanging_region,
@@ -282,7 +288,7 @@ def test_laundry_outside_the_basket_is_not_grasped_from_it(
     """
     image_size = scene.image_size
     floor_region = Rect.from_corner_points(
-        image_size - 40, image_size - 40, image_size - 10, image_size - 10
+        x1=image_size - 40, y1=image_size - 40, x2=image_size - 10, y2=image_size - 10
     )
     detected_laundry(
         cas,
@@ -439,7 +445,8 @@ def test_the_grasp_marker_is_red() -> None:
     The grasp is marked in pure red, in the image and in the point cloud.
     """
     assert np.allclose(
-        LaundryGraspPoseAnnotator.grasp_marker_color.to_rgb(), (1.0, 0.0, 0.0)
+        LaundryGraspPoseAnnotator.grasp_marker_color.to_red_green_blue(),
+        (1.0, 0.0, 0.0),
     )
 
 
@@ -455,7 +462,7 @@ def test_the_grasp_is_shown_as_a_dot_in_the_image(
     """
     update_in_pipeline(grasp_annotator, cas)
 
-    red, green, blue = grasp_annotator.grasp_marker_color.to_rgb()
+    red, green, blue = grasp_annotator.grasp_marker_color.to_red_green_blue()
     marker_bgr = np.round(np.array([blue, green, red]) * np.iinfo(np.uint8).max)
     image = grasp_annotator.get_annotator_output_struct().image
     assert (image[scene.peak_pixel.y, scene.peak_pixel.x] == marker_bgr).all()
@@ -471,7 +478,7 @@ def test_the_grasp_is_shown_as_an_arrow_in_the_point_cloud(
     An arrow in the grasp marker's color points along the grasp's approach, its tip
     where the grasp takes hold.
     """
-    cas.set(CASViews.CLOUD, open3d.geometry.PointCloud())
+    cas.set(view_name=CASViews.CLOUD, value=open3d.geometry.PointCloud())
 
     update_in_pipeline(grasp_annotator, cas)
 
@@ -492,5 +499,6 @@ def test_the_grasp_is_shown_as_an_arrow_in_the_point_cloud(
     assert np.allclose(tip, grasp_point)
     assert np.allclose(axis / np.linalg.norm(axis), approach)
     assert np.allclose(
-        np.asarray(arrow.vertex_colors), grasp_annotator.grasp_marker_color.to_rgb()
+        np.asarray(arrow.vertex_colors),
+        grasp_annotator.grasp_marker_color.to_red_green_blue(),
     )

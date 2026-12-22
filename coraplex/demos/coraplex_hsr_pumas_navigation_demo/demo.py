@@ -16,7 +16,10 @@ from coraplex.robot_plans.actions.core.navigation import NavigateAction
 from cramph.composites import Sequence
 from cramph.context import ContextExtension, StatechartContext
 from cramph.statechart import Statechart
-from krrood_spatial_math.spatial_types import HomogeneousTransformationMatrix, Pose2D
+from krrood_spatial_math.spatial_types import (
+    HomogeneousTransformationMatrix3Dimensional,
+)
+from krrood_spatial_math.spatial_types_2_dimensional import Pose2Dimensional
 from semantic_digital_twin.predefined_maps.kitchen_environment import (
     KitchenEnvironment,
 )
@@ -58,8 +61,8 @@ class IslandCornerDemonstration(RobotDemonstration):
     limiter of the real HSR stops at.
     """
 
-    robot_start: HomogeneousTransformationMatrix = field(
-        default_factory=lambda: HomogeneousTransformationMatrix.from_xyz_rpy(
+    robot_start: HomogeneousTransformationMatrix3Dimensional = field(
+        default_factory=lambda: HomogeneousTransformationMatrix3Dimensional.from_xyz_rpy(
             x=2.3, y=-1.0, yaw=np.pi / 2
         )
     )
@@ -68,8 +71,8 @@ class IslandCornerDemonstration(RobotDemonstration):
     and the island, facing north.
     """
 
-    map_T_scene: HomogeneousTransformationMatrix = field(
-        default_factory=lambda: HomogeneousTransformationMatrix.from_xyz_rpy(
+    map_T_scene: HomogeneousTransformationMatrix3Dimensional = field(
+        default_factory=lambda: HomogeneousTransformationMatrix3Dimensional.from_xyz_rpy(
             x=0.44, y=0.14, yaw=-0.058
         )
     )
@@ -88,26 +91,26 @@ class IslandCornerDemonstration(RobotDemonstration):
         )
 
     def is_scene_populated(self, *, world: World) -> bool:
-        return bool(world.get_semantic_annotations_by_type(KitchenIsland))
+        return bool(world.get_semantic_annotations_by_type(semantic_annotation_type=KitchenIsland))
 
     def build_context_extensions(self, *, world: World) -> list[ContextExtension]:
         return [
             RobotAccess(
-                robot=world.get_semantic_annotations_by_type(self.used_robot)[0]
+                robot=world.get_semantic_annotations_by_type(semantic_annotation_type=self.used_robot)[0]
             )
         ]
 
     def build_statechart(self, *, context: StatechartContext) -> Statechart:
-        [island] = context.world.get_semantic_annotations_by_type(KitchenIsland)
+        [island] = context.world.get_semantic_annotations_by_type(semantic_annotation_type=KitchenIsland)
         kitchen = island.root.parent_connection.parent
-        outline = island.as_bounding_box_collection_in_frame(kitchen).bounding_box()
+        outline = island.bounding_box_collection_in_frame(reference_frame=kitchen).bounding_box()
         west_of_island = outline.min_x - self.island_clearance
         statechart = Statechart(context=context)
         statechart.add_node(
             node=Sequence(
                 nodes=[
                     NavigateAction(
-                        planar_goal_pose=Pose2D.from_xy_yaw(
+                        planar_goal_pose=Pose2Dimensional.from_xy_yaw(
                             x=west_of_island,
                             y=outline.min_y - self.island_clearance,
                             yaw=np.pi / 2,
@@ -115,7 +118,7 @@ class IslandCornerDemonstration(RobotDemonstration):
                         )
                     ),
                     NavigateAction(
-                        planar_goal_pose=Pose2D.from_xy_yaw(
+                        planar_goal_pose=Pose2Dimensional.from_xy_yaw(
                             x=west_of_island,
                             y=outline.max_y + self.island_clearance,
                             yaw=0.0,

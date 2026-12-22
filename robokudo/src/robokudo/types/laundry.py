@@ -10,7 +10,7 @@ from enum import StrEnum
 import cv2
 import numpy as np
 import numpy.typing as npt
-from krrood_spatial_math.spatial_types import Pose
+from krrood_spatial_math.spatial_types import Pose3Dimensional
 
 from robokudo.types.annotation import Classification
 from robokudo.types.core import Annotation
@@ -195,7 +195,7 @@ class LaundryGraspAnnotation(Annotation):
     How high the highest point of the laundry lies above the floor, in metres.
     """
 
-    grasp_pose: Pose
+    grasp_pose: Pose3Dimensional
     """
     The grasp in the world frame, approached along its x-axis and closed along its
     y-axis.

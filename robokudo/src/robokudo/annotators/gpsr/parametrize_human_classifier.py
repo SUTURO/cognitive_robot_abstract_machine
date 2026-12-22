@@ -35,7 +35,7 @@ class ParametrizeHumanClassifyAnnotator(robokudo.annotators.core.BaseAnnotator):
         :param face_directory: Directory containing face images.
         :param name: Name of this annotator in the tree.
         """
-        super().__init__(str(name))
+        super().__init__(name=str(name))
 
         self.classify_annotator = classify_annotator
         """

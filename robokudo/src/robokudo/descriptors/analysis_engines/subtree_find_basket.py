@@ -40,7 +40,7 @@ class Subtree(SubtreeInterface):
         :return: The sequence that detects the baskets, estimates their poses and
             answers the query.
         """
-        detection_descriptor = OpenVocabularyObjectDetectionAnnotator.Descriptor()
+        detection_descriptor = OpenVocabularyObjectDetectionAnnotator.descriptor_type()
         detection_descriptor.parameters.classes = list(LaundryBasketClassName)
         detection_descriptor.parameters.precision_mode = True
 

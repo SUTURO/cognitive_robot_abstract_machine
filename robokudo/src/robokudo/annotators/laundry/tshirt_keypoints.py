@@ -5,7 +5,7 @@ shirts lie on, or on the cloth hanging straight down past the table's edges.
 
 from __future__ import annotations
 
-from dataclasses import replace
+from dataclasses import dataclass, field, replace
 from timeit import default_timer
 
 import cv2
@@ -13,19 +13,23 @@ import numpy as np
 import numpy.typing as npt
 import open3d
 from krrood.patterns.classproperty import classproperty
-from krrood_spatial_math.spatial_types import HomogeneousTransformationMatrix, Point3
+from krrood_spatial_math.spatial_types import (
+    HomogeneousTransformationMatrix3Dimensional,
+    Point3Dimensional,
+)
 from py_trees.common import Status
 from semantic_digital_twin.semantic_annotations.semantic_annotations import Table
-from semantic_digital_twin.world_description.geometry import Color
+from krrood_image.color import Color
 
-from robokudo import world
-from robokudo.annotators.core import BaseAnnotator, ThreadedAnnotator
+from robokudo.annotators.core import ThreadedAnnotator
 from robokudo.annotators.laundry.exceptions import SurfacePlaneMissing
 from robokudo.annotators.laundry.tshirt_keypoint_estimator import (
     TShirtKeypointEstimator,
     TShirtKeypointPixels,
 )
 from robokudo.cas import CAS, CASViews
+from robokudo.datastructures.annotator_descriptor import AnnotatorDescriptor
+from robokudo.datastructures.annotator_parameters import AnnotatorParameters
 from robokudo.types.annotation import Plane, PlaneOutline
 from robokudo.types.camera import CameraObservation
 from robokudo.types.cv import Point2D, Rect
@@ -38,10 +42,47 @@ from robokudo.types.tshirt_keypoints import (
     TShirtKeypointPosition,
 )
 
+# %% configuration
+
+
+@dataclass(kw_only=True)
+class TShirtKeypointParameters(AnnotatorParameters):
+    """
+    Parameters for the TShirtKeypointAnnotator.
+    """
+
+    cloth_thickness: float = 0.001
+    """
+    The thickness of the cloth in metres: how far above the surface plane, and out from
+    the sides below its edges, the keypoints lie.
+    """
+
+    minimum_confidence: float = 0.3
+    """
+    The least confidence a keypoint needs to be annotated; keypoints hidden from the
+    camera are estimated with a low confidence at a meaningless pixel.
+    """
+
+
+@dataclass(kw_only=True)
+class TShirtKeypointDescriptor(AnnotatorDescriptor[TShirtKeypointParameters]):
+    """
+    Declarative configuration of :class:`TShirtKeypointAnnotator`.
+    """
+
+    parameters: TShirtKeypointParameters = field(
+        default_factory=TShirtKeypointParameters.from_defaults
+    )
+    """
+    Effective settings initialized from application and annotator defaults.
+    """
+
+
 # %% annotator
 
 
-class TShirtKeypointAnnotator(ThreadedAnnotator):
+@dataclass(kw_only=True, eq=False)
+class TShirtKeypointAnnotator(ThreadedAnnotator[TShirtKeypointDescriptor]):
     """
     Annotates each T-shirt hypothesis with its keypoints, where the camera ray through
     each meets the surface under the T-shirt, or the cloth hanging straight down past
@@ -52,40 +93,17 @@ class TShirtKeypointAnnotator(ThreadedAnnotator):
        an edge other than straight down, is placed where it is not.
     """
 
-    class Descriptor(BaseAnnotator.Descriptor):
-        """
-        Descriptor for the TShirtKeypointAnnotator.
-        """
-
-        class Parameters:
-            """
-            Parameters for the TShirtKeypointAnnotator.
-            """
-
-            def __init__(self) -> None:
-                """
-                Set the default parameters.
-                """
-                self.cloth_thickness: float = 0.001
-                """
-                The thickness of the cloth in metres: how far above the surface plane,
-                and out from the sides below its edges, the keypoints lie.
-                """
-                self.minimum_confidence: float = 0.3
-                """
-                The least confidence a keypoint needs to be annotated; keypoints hidden
-                from the camera are estimated with a low confidence at a meaningless
-                pixel.
-                """
-
-        parameters = Parameters()
+    estimator: TShirtKeypointEstimator = field(repr=False)
+    """
+    Estimates the keypoints' pixels in a T-shirt's region.
+    """
 
     @classproperty
     def keypoint_marker_color(cls) -> Color:
         """
         The color the keypoints are marked in, in the image and in the point cloud.
         """
-        return Color.from_rgba(red=1.0, green=0.0, blue=0.0)
+        return Color.from_red_green_blue(red=1.0, green=0.0, blue=0.0)
 
     @classproperty
     def keypoint_marker_radius(cls) -> float:
@@ -93,24 +111,6 @@ class TShirtKeypointAnnotator(ThreadedAnnotator):
         The radius of the sphere marking a keypoint in the point cloud, in metres.
         """
         return 0.01
-
-    def __init__(
-        self,
-        *,
-        estimator: TShirtKeypointEstimator,
-        name: str = "TShirtKeypointAnnotator",
-        descriptor: TShirtKeypointAnnotator.Descriptor | None = None,
-    ) -> None:
-        """
-        :param estimator: Estimates the keypoints' pixels in a T-shirt's region.
-        :param name: The name of the behaviour.
-        :param descriptor: The annotator's configuration.
-        """
-        super().__init__(name, descriptor)
-        self.estimator = estimator
-        """
-        Estimates the keypoints' pixels in a T-shirt's region.
-        """
 
     def compute(self) -> Status:
         """
@@ -120,15 +120,17 @@ class TShirtKeypointAnnotator(ThreadedAnnotator):
         """
         start_timer = default_timer()
         cas = self.get_cas()
-        planes = CAS.filter_by_type(Plane, cas.annotations)
+        planes = CAS.filter_by_type(type_to_include=Plane, input_list=cas.annotations)
         if len(planes) == 0:
             raise SurfacePlaneMissing()
         camera_observation = cas.require_camera_observation()
-        color_image = cas.get(CASViews.COLOR_IMAGE)
+        color_image = cas.get(view_name=CASViews.COLOR_IMAGE)
         rgb_image = cv2.cvtColor(color_image, cv2.COLOR_BGR2RGB)
         visualization_image = color_image.copy()
         shown_keypoints = []
-        for hypothesis in cas.filter_annotations_by_type(ObjectHypothesis):
+        for hypothesis in cas.filter_annotations_by_type(
+            type_to_include=ObjectHypothesis
+        ):
             if not TShirtClassName.classifies(hypothesis=hypothesis):
                 continue
             keypoints = self.detected_keypoints(
@@ -149,7 +151,7 @@ class TShirtKeypointAnnotator(ThreadedAnnotator):
             )
             self.draw_keypoints(image=visualization_image, keypoints=keypoints)
             shown_keypoints.extend(keypoints)
-        self.get_annotator_output_struct().set_image(visualization_image)
+        self.get_annotator_output_struct().set_image(img=visualization_image)
         self.show_keypoints_in_cloud(
             cas=cas,
             keypoints=shown_keypoints,
@@ -181,7 +183,9 @@ class TShirtKeypointAnnotator(ThreadedAnnotator):
         center = plane.point_on_ray(direction=center_direction, height=0.0)
         if center is None:
             return plane
-        for table in world.world_instance().get_semantic_annotations_by_type(Table):
+        for table in self.world.get_semantic_annotations_by_type(
+            semantic_annotation_type=Table
+        ):
             outline = PlaneOutline.from_table_top(
                 table=table, world_T_camera=world_T_camera
             )
@@ -232,7 +236,7 @@ class TShirtKeypointAnnotator(ThreadedAnnotator):
                     pixel=image_pixel,
                     position=TShirtKeypointPosition(
                         keypoint=keypoint,
-                        point=Point3(
+                        point=Point3Dimensional(
                             *world_point[:3],
                             reference_frame=world_T_camera.reference_frame,
                         ),
@@ -268,7 +272,7 @@ class TShirtKeypointAnnotator(ThreadedAnnotator):
         keypoint_indices = {
             keypoint: index for index, keypoint in enumerate(GarmentKeypoint)
         }
-        red, green, blue = self.keypoint_marker_color.to_rgb()
+        red, green, blue = self.keypoint_marker_color.to_red_green_blue()
         marker_bgr = tuple(
             round(channel * np.iinfo(np.uint8).max) for channel in (blue, green, red)
         )
@@ -290,7 +294,7 @@ class TShirtKeypointAnnotator(ThreadedAnnotator):
         *,
         cas: CAS,
         keypoints: list[DetectedTShirtKeypoint],
-        world_T_camera: HomogeneousTransformationMatrix,
+        world_T_camera: HomogeneousTransformationMatrix3Dimensional,
     ) -> None:
         """
         Show a sphere of :attr:`keypoint_marker_radius` in :attr:`keypoint_marker_color`
@@ -301,19 +305,21 @@ class TShirtKeypointAnnotator(ThreadedAnnotator):
         :param world_T_camera: The pose of the camera's optical frame in the world.
         """
         geometries = []
-        if cas.contains(CASViews.CLOUD):
-            geometries.append({"name": "Cloud", "geometry": cas.get(CASViews.CLOUD)})
+        if cas.contains(view_name=CASViews.CLOUD):
+            geometries.append(
+                {"name": "Cloud", "geometry": cas.get(view_name=CASViews.CLOUD)}
+            )
         camera_T_world = np.linalg.inv(world_T_camera.to_np())
         for index, detected in enumerate(keypoints):
             sphere = open3d.geometry.TriangleMesh.create_sphere(
                 radius=self.keypoint_marker_radius
             )
             sphere.translate((camera_T_world @ detected.position.point.to_np())[:3])
-            sphere.paint_uniform_color(self.keypoint_marker_color.to_rgb())
+            sphere.paint_uniform_color(self.keypoint_marker_color.to_red_green_blue())
             geometries.append(
                 {
                     "name": f"Keypoint {index} {detected.position.keypoint.name}",
                     "geometry": sphere,
                 }
             )
-        self.get_annotator_output_struct().set_geometries(geometries)
+        self.get_annotator_output_struct().set_geometries(geometries=geometries)

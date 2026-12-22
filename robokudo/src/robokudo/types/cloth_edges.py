@@ -8,7 +8,7 @@ from dataclasses import dataclass, field
 
 import numpy as np
 import numpy.typing as npt
-from krrood_spatial_math.spatial_types import Point3, Vector3
+from krrood_spatial_math.spatial_types import Point3Dimensional, Vector3Dimensional
 from scipy.spatial.transform import Rotation
 
 from robokudo.types.core import Annotation
@@ -22,22 +22,22 @@ class ClothEdge:
     A straight stretch of the outline of a cloth lying on a surface.
     """
 
-    start: Point3
+    start: Point3Dimensional
     """
     The edge's one end, on the surface.
     """
 
-    end: Point3
+    end: Point3Dimensional
     """
     The edge's other end, on the surface.
     """
 
-    outward: Vector3
+    outward: Vector3Dimensional
     """
     The direction of unit length along the surface, square to the edge, off the cloth.
     """
 
-    grasp_point: Point3
+    grasp_point: Point3Dimensional
     """
     The point of the edge level with the middle of the cloth, on the surface.
 
@@ -73,7 +73,7 @@ class ClothEdge:
         up = np.array([0.0, 0.0, 1.0])
         return Rotation.from_matrix(np.column_stack([inward, np.cross(up, inward), up]))
 
-    def reach(self, *, direction: Vector3) -> float:
+    def reach(self, *, direction: Vector3Dimensional) -> float:
         """
         :param direction: A direction of unit length in the frame of the edge.
         :return: How far the middle of the edge lies in that direction, in metres.
@@ -113,7 +113,7 @@ class ClothEdgeAnnotation(Annotation):
     def outermost_edge(
         self,
         *,
-        direction: Vector3,
+        direction: Vector3Dimensional,
         largest_turn: float = np.pi / 4,
         tolerance: float = 0.012,
         largest_overhang: float = 0.03,

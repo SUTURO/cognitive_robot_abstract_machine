@@ -1,5 +1,6 @@
 """
-Subtree that estimates the poses of the detected laundry baskets and the laundry in them.
+Subtree that estimates the poses of the detected laundry baskets and the laundry in
+them.
 """
 
 from __future__ import annotations
@@ -10,7 +11,9 @@ from dataclasses import dataclass
 from py_trees.composites import Sequence
 
 from robokudo.analysis_engine import SubtreeInterface
-from robokudo.annotators.cluster_pose_bb import ClusterPoseBBAnnotator
+from robokudo.annotators.cluster_pose_bounding_box import (
+    ClusterPoseBoundingBoxAnnotator,
+)
 from robokudo.annotators.mask_point_cloud import MaskPointCloudAnnotator
 from robokudo.annotators.outlier_removal_objecthypothesis import (
     OutlierRemovalOnObjectHypothesisAnnotator,
@@ -44,11 +47,11 @@ class Subtree(SubtreeInterface):
             laundry.
         """
         outlier_removal_descriptor = (
-            OutlierRemovalOnObjectHypothesisAnnotator.Descriptor()
+            OutlierRemovalOnObjectHypothesisAnnotator.descriptor_type()
         )
         # wide enough that the basket's walls stay one cluster once the points smeared
         # behind its rim are removed, so its pose is not estimated from one wall
-        outlier_removal_descriptor.parameters.dbscan_epsilon = 0.08
+        outlier_removal_descriptor.parameters.clustering_epsilon = 0.08
 
         prefix = self.behaviour_name_prefix
         sequence = Sequence(f"{prefix}LaundryPoses", memory=True)
@@ -59,7 +62,7 @@ class Subtree(SubtreeInterface):
                     name=f"{prefix}OutlierRemoval",
                     descriptor=outlier_removal_descriptor,
                 ),
-                ClusterPoseBBAnnotator(name=f"{prefix}ClusterPoseBB"),
+                ClusterPoseBoundingBoxAnnotator(name=f"{prefix}ClusterPoseBB"),
             ]
         )
         return sequence

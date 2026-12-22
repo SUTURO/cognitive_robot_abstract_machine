@@ -1,19 +1,19 @@
-from typing_extensions import Any
+"""
+Verify task scheduling and pipeline execution in behavior trees.
+"""
+
+from __future__ import annotations
 
 import py_trees
-import pytest
 from py_trees.blackboard import Blackboard
-from py_trees.composites import Sequence
-
 from robokudo.cas import CASViews
 from robokudo.identifier import BBIdentifier
 from robokudo.pipeline import Pipeline
 from robokudo.tree_components.query_based_task_scheduler import QueryBasedScheduler
 from robokudo.tree_components.task_scheduler import (
-    TaskSchedulerBase,
     IterativeTaskScheduler,
 )
-from robokudo_msgs.action import Query
+from typing_extensions import Any
 
 
 class DummyBehaviour(py_trees.behaviour.Behaviour):
@@ -29,6 +29,10 @@ class DummyBehaviour(py_trees.behaviour.Behaviour):
 
 
 class TestTreeComponents:
+    """
+    Check task scheduling and completion through behavior trees.
+    """
+
     def test_iterative_task_scheduler(self):
         leaf_behaviour1 = DummyBehaviour("Behaviour1")
         par1 = py_trees.composites.Parallel(
@@ -82,7 +86,7 @@ class TestTreeComponents:
                 "detect": par1,
                 "track": par2,
             },
-            filter_fn=lambda query: query["query"],
+            filter_function=lambda query: query["query"],
         )
         pipe = Pipeline("Seq", memory=True, children=[scheduler])
 
@@ -92,7 +96,7 @@ class TestTreeComponents:
         assert all([leaf_behaviour1._setup, leaf_behaviour2._setup])
 
         query_goal = {"query": "detect"}
-        scheduler.get_cas().set(CASViews.QUERY, query_goal)
+        scheduler.get_cas().set(view_name=CASViews.QUERY, value=query_goal)
 
         status = scheduler.update()
         assert status == py_trees.common.Status.SUCCESS
@@ -100,7 +104,7 @@ class TestTreeComponents:
         assert task.children[0].name == par1.name
 
         query_goal = {"query": "track"}
-        scheduler.get_cas().set(CASViews.QUERY, query_goal)
+        scheduler.get_cas().set(view_name=CASViews.QUERY, value=query_goal)
 
         status = scheduler.update()
         assert status == py_trees.common.Status.SUCCESS
@@ -108,7 +112,7 @@ class TestTreeComponents:
         assert task.children[0].name == par2.name
 
         query_goal = {"query": "non-existent-query-goal"}
-        scheduler.get_cas().set(CASViews.QUERY, query_goal)
+        scheduler.get_cas().set(view_name=CASViews.QUERY, value=query_goal)
 
         status = scheduler.update()
         assert status == py_trees.common.Status.FAILURE

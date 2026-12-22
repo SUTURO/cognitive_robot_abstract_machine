@@ -25,8 +25,10 @@ def grasp_annotator(_hsr_world_setup: World) -> LaundryGraspPoseAnnotator:
     """
     :return: A laundry grasp annotator for the HSRB's hand.
     """
-    [hand] = _hsr_world_setup.get_semantic_annotations_by_type(HSRBGripper)
-    descriptor = LaundryGraspPoseAnnotator.Descriptor()
+    [hand] = _hsr_world_setup.get_semantic_annotations_by_type(
+        semantic_annotation_type=HSRBGripper
+    )
+    descriptor = LaundryGraspPoseAnnotator.descriptor_type()
     descriptor.parameters.gripper_maximum_opening = hand.separation_when_open
     return LaundryGraspPoseAnnotator(descriptor=descriptor)
 

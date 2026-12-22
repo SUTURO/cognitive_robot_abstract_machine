@@ -101,7 +101,7 @@ def _reader(
     source = TimedFrameSource(clock=clock, grab_seconds=grab_seconds)
     camera_config = OpenCVCameraConfig()
     reader = object.__new__(OpenCVCameraWithoutDepthInterface)
-    reader.camera_config = camera_config
+    reader.camera_configuration = camera_config
     reader.video_capture = source
     reader.stream_type = stream_type
     reader._has_new_data = False

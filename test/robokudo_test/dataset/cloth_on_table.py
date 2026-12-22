@@ -23,7 +23,7 @@ class ClothOnTableScene(TableFromAboveScene):
     """
 
     cloth_region: Rect = field(
-        default_factory=lambda: Rect.from_corner_points(110, 110, 190, 190)
+        default_factory=lambda: Rect.from_corner_points(x1=110, y1=110, x2=190, y2=190)
     )
     """
     The pixels the cloth covers.

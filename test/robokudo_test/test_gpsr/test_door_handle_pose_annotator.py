@@ -5,6 +5,8 @@ Tests for estimating a grasp pose for a door handle from the depth image of the 
 from __future__ import annotations
 
 # %% Imports
+from robokudo.annotators.gpsr.door_handle_pose_annotator import DoorHandlePoseAnnotatorDescriptor
+from robokudo.annotators.gpsr.door_handle_pose_annotator import DoorHandlePoseAnnotatorParameters
 import numpy as np
 import pytest
 from py_trees.common import Status
@@ -40,7 +42,7 @@ def handle_estimator() -> DoorHandlePoseAnnotator:
     """
     :return: A door handle annotator with its own default parameters.
     """
-    return DoorHandlePoseAnnotator(descriptor=DoorHandlePoseAnnotator.Descriptor())
+    return DoorHandlePoseAnnotator(descriptor=DoorHandlePoseAnnotatorDescriptor())
 
 
 def horizontal_handle() -> Rect:
@@ -69,7 +71,7 @@ def handle_axis(handle: ObjectHypothesis) -> np.ndarray:
     :param handle: The handle with its pose.
     :return: The direction from the handle's pose toward its free end.
     """
-    [pose] = CAS.filter_by_type(PoseAnnotation, handle.annotations)
+    [pose] = CAS.filter_by_type(type_to_include=PoseAnnotation, input_list=handle.annotations)
     return get_rotation_matrix_from_q(np.array(pose.rotation))[:, 1]
 
 
@@ -108,7 +110,7 @@ def test_handle_standing_out_of_the_door_gets_a_grasp_pose(
     status = handle_estimator.update()
 
     assert status == Status.SUCCESS
-    [handle_pose] = CAS.filter_by_type(PoseAnnotation, handle.annotations)
+    [handle_pose] = CAS.filter_by_type(type_to_include=PoseAnnotation, input_list=handle.annotations)
     assert handle_pose.source == DoorObjectClass.HANDLE.value
     assert handle_pose.translation[2] == pytest.approx(
         door_scene.door_distance - 0.05, abs=0.005
@@ -116,7 +118,7 @@ def test_handle_standing_out_of_the_door_gets_a_grasp_pose(
     [grasp_point] = door_scene.grasp_points()
     assert [
         pose.source
-        for pose in CAS.filter_by_type(PoseAnnotation, grasp_point.annotations)
+        for pose in CAS.filter_by_type(type_to_include=PoseAnnotation, input_list=grasp_point.annotations)
     ] == [DoorObjectClass.GRASP_POINT.value]
 
 
@@ -132,7 +134,7 @@ def test_grasp_approaches_the_door_from_the_camera(
 
     handle_estimator.update()
 
-    [pose] = CAS.filter_by_type(PoseAnnotation, handle.annotations)
+    [pose] = CAS.filter_by_type(type_to_include=PoseAnnotation, input_list=handle.annotations)
     approach = get_rotation_matrix_from_q(np.array(pose.rotation))[:, 0]
     np.testing.assert_allclose(approach, [0.0, 0.0, 1.0], atol=1e-3)
 
@@ -190,7 +192,7 @@ def test_grasp_pose_lies_on_the_middle_line_of_the_handle(
 
     handle_estimator.update()
 
-    [pose] = CAS.filter_by_type(PoseAnnotation, handle.annotations)
+    [pose] = CAS.filter_by_type(type_to_include=PoseAnnotation, input_list=handle.annotations)
     middle = door_scene.camera_position_of(
         handle_region, door_scene.door_distance - 0.05
     )
@@ -247,7 +249,7 @@ def test_handle_axis_of_an_even_handle_points_to_the_door_center(
 def test_handle_outside_the_reach_of_the_gripper_is_dropped(
     door_scene: DoorScene,
     handle_estimator: DoorHandlePoseAnnotator,
-    standing_out: Callable[[DoorHandlePoseAnnotator.Descriptor.Parameters], float],
+    standing_out: Callable[[DoorHandlePoseAnnotatorParameters], float],
 ) -> None:
     """
     Handle outside the reach of the gripper is dropped.
@@ -306,7 +308,7 @@ def test_dropping_can_be_turned_off(
     handle_estimator.update()
 
     assert cas.annotations == [handle]
-    assert CAS.filter_by_type(PoseAnnotation, handle.annotations) == []
+    assert CAS.filter_by_type(type_to_include=PoseAnnotation, input_list=handle.annotations) == []
 
 
 # %% door plane
@@ -326,7 +328,7 @@ def test_door_gets_a_pose_on_its_plane(
     status = handle_estimator.update()
 
     assert status == Status.SUCCESS
-    [door_pose] = CAS.filter_by_type(PoseAnnotation, door.annotations)
+    [door_pose] = CAS.filter_by_type(type_to_include=PoseAnnotation, input_list=door.annotations)
     assert door_pose.source == DoorObjectClass.DOOR.value
     assert door_pose.translation[2] == pytest.approx(door_scene.door_distance)
 
@@ -348,8 +350,8 @@ def test_largest_of_several_doors_gets_the_pose(
 
     handle_estimator.update()
 
-    assert CAS.filter_by_type(PoseAnnotation, small_door.annotations) == []
-    [door_pose] = CAS.filter_by_type(PoseAnnotation, large_door.annotations)
+    assert CAS.filter_by_type(type_to_include=PoseAnnotation, input_list=small_door.annotations) == []
+    [door_pose] = CAS.filter_by_type(type_to_include=PoseAnnotation, input_list=large_door.annotations)
     assert door_pose.source == DoorObjectClass.DOOR.value
 
 
@@ -369,7 +371,7 @@ def test_door_too_small_for_a_plane_falls_back_to_the_whole_image(
 
     handle_estimator.update()
 
-    [handle_pose] = CAS.filter_by_type(PoseAnnotation, handle.annotations)
+    [handle_pose] = CAS.filter_by_type(type_to_include=PoseAnnotation, input_list=handle.annotations)
     assert handle_pose.source == DoorObjectClass.HANDLE.value
 
 
@@ -387,7 +389,7 @@ def test_without_door_plane_nothing_is_estimated(
 
     assert status == Status.SUCCESS
     assert cas.annotations == [handle]
-    assert CAS.filter_by_type(PoseAnnotation, handle.annotations) == []
+    assert CAS.filter_by_type(type_to_include=PoseAnnotation, input_list=handle.annotations) == []
 
 
 def test_door_beyond_the_valid_depth_has_no_plane() -> None:
@@ -395,7 +397,7 @@ def test_door_beyond_the_valid_depth_has_no_plane() -> None:
     Door beyond the valid depth has no plane.
     """
     handle_estimator = DoorHandlePoseAnnotator(
-        descriptor=DoorHandlePoseAnnotator.Descriptor()
+        descriptor=DoorHandlePoseAnnotatorDescriptor()
     )
     _, farthest_valid_depth = handle_estimator.descriptor.parameters.valid_depth_range
     door_scene = DoorScene(door_distance=farthest_valid_depth + 1.0)
@@ -407,7 +409,7 @@ def test_door_beyond_the_valid_depth_has_no_plane() -> None:
     handle_estimator.update()
 
     assert cas.annotations == [door]
-    assert CAS.filter_by_type(PoseAnnotation, door.annotations) == []
+    assert CAS.filter_by_type(type_to_include=PoseAnnotation, input_list=door.annotations) == []
 
 
 def test_without_handle_only_the_door_is_posed(

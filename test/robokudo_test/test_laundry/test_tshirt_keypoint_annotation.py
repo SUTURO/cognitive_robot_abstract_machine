@@ -153,7 +153,7 @@ def keypoint_annotator(
     """
     :return: A keypoint annotator whose estimator answers with the given pixels.
     """
-    descriptor = TShirtKeypointAnnotator.Descriptor()
+    descriptor = TShirtKeypointAnnotator.descriptor_type()
     descriptor.parameters.cloth_thickness = cloth_thickness
     return TShirtKeypointAnnotator(
         estimator=FixedKeypointEstimator(
@@ -164,18 +164,22 @@ def keypoint_annotator(
 
 
 def annotate_keypoints(
-    *, annotator: TShirtKeypointAnnotator, cas: CAS
+    *, annotator: TShirtKeypointAnnotator, cas: CAS, world: World | None = None
 ) -> list[TShirtKeypointAnnotation]:
     """
+    :param world: The world the annotator's pipeline perceives into, an empty one if
+        ``None``.
     :return: The keypoint annotations of every hypothesis after the annotator ran.
     """
-    place_in_pipeline(annotator, cas)
+    place_in_pipeline(annotator, cas, world=world)
     annotator.compute()
     return [
         annotation
-        for hypothesis in cas.filter_annotations_by_type(ObjectHypothesis)
+        for hypothesis in cas.filter_annotations_by_type(
+            type_to_include=ObjectHypothesis
+        )
         for annotation in CAS.filter_by_type(
-            TShirtKeypointAnnotation, hypothesis.annotations
+            type_to_include=TShirtKeypointAnnotation, input_list=hypothesis.annotations
         )
     ]
 
@@ -341,7 +345,9 @@ def table_under_the_t_shirt(perception_world: World) -> Table:
 
 
 @pytest.mark.usefixtures("t_shirt_hypothesis", "table_under_the_t_shirt")
-def test_a_keypoint_over_the_table_lies_on_it(cas: CAS) -> None:
+def test_a_keypoint_over_the_table_lies_on_it(
+    cas: CAS, perception_world: World
+) -> None:
     """
     The ray through the cloth's middle meets the table's top.
     """
@@ -351,7 +357,9 @@ def test_a_keypoint_over_the_table_lies_on_it(cas: CAS) -> None:
         cloth_thickness=height,
     )
 
-    [annotation] = annotate_keypoints(annotator=annotator, cas=cas)
+    [annotation] = annotate_keypoints(
+        annotator=annotator, cas=cas, world=perception_world
+    )
 
     depth = 1.0 - height
     assert np.allclose(
@@ -363,7 +371,7 @@ def test_a_keypoint_over_the_table_lies_on_it(cas: CAS) -> None:
 
 @pytest.mark.usefixtures("t_shirt_hypothesis", "table_under_the_t_shirt")
 def test_a_keypoint_beyond_the_tables_edge_lies_on_the_cloth_hanging_down(
-    cas: CAS,
+    cas: CAS, perception_world: World
 ) -> None:
     """
     The ray through a pixel left of the table passes its edge and meets the cloth
@@ -375,7 +383,9 @@ def test_a_keypoint_beyond_the_tables_edge_lies_on_the_cloth_hanging_down(
         cloth_thickness=thickness,
     )
 
-    [annotation] = annotate_keypoints(annotator=annotator, cas=cas)
+    [annotation] = annotate_keypoints(
+        annotator=annotator, cas=cas, world=perception_world
+    )
 
     ray_length = (0.3 - thickness) / 0.2
     assert np.allclose(
@@ -387,7 +397,7 @@ def test_a_keypoint_beyond_the_tables_edge_lies_on_the_cloth_hanging_down(
 
 @pytest.mark.usefixtures("t_shirt_hypothesis", "table_under_the_t_shirt")
 def test_a_keypoint_beyond_a_side_the_camera_cannot_see_is_left_out(
-    cas: CAS,
+    cas: CAS, perception_world: World
 ) -> None:
     """
     Right of the table the ray only meets its far side above the table, where no cloth
@@ -397,7 +407,9 @@ def test_a_keypoint_beyond_a_side_the_camera_cannot_see_is_left_out(
         estimate=pixels_with(pixel=(190.0, 150.0), confidence=0.9)
     )
 
-    [annotation] = annotate_keypoints(annotator=annotator, cas=cas)
+    [annotation] = annotate_keypoints(
+        annotator=annotator, cas=cas, world=perception_world
+    )
 
     assert annotation.keypoints == []
 
@@ -418,7 +430,9 @@ def test_a_table_not_under_the_t_shirt_does_not_bound_its_surface(
         cloth_thickness=height,
     )
 
-    [annotation] = annotate_keypoints(annotator=annotator, cas=cas)
+    [annotation] = annotate_keypoints(
+        annotator=annotator, cas=cas, world=perception_world
+    )
 
     depth = 1.0 - height
     assert np.allclose(
@@ -442,7 +456,7 @@ def test_the_keypoints_are_marked_in_the_color_image(cas: CAS) -> None:
 
     annotate_keypoints(annotator=annotator, cas=cas)
 
-    red, green, blue = annotator.keypoint_marker_color.to_rgb()
+    red, green, blue = annotator.keypoint_marker_color.to_red_green_blue()
     marker_bgr = np.round(np.array([blue, green, red]) * np.iinfo(np.uint8).max)
     image = annotator.get_annotator_output_struct().image
     assert (image[150, 150] == marker_bgr).all()
@@ -455,7 +469,7 @@ def test_each_keypoint_is_shown_as_a_sphere_in_the_point_cloud(cas: CAS) -> None
     is given in.
     """
     cloud = open3d.geometry.PointCloud()
-    cas.set_ref(CASViews.CLOUD, cloud)
+    cas.set_ref(view_name=CASViews.CLOUD, value=cloud)
     annotator = keypoint_annotator(
         estimate=pixels_with(pixel=(150.0, 150.0), confidence=0.9)
     )
@@ -480,7 +494,8 @@ def test_each_keypoint_is_shown_as_a_sphere_in_the_point_cloud(cas: CAS) -> None
             (camera_T_world @ detected.position.point.to_np())[:3],
         )
         assert np.allclose(
-            np.asarray(sphere.vertex_colors), annotator.keypoint_marker_color.to_rgb()
+            np.asarray(sphere.vertex_colors),
+            annotator.keypoint_marker_color.to_red_green_blue(),
         )
 
 
@@ -638,7 +653,7 @@ def test_the_crop_is_centered_on_the_region(
     """
     height, width = vitpose_estimator.input_size
     transform = vitpose_estimator.crop_transform(
-        region=Rect.from_corner_points(40, 60, 140, 110), mirror=False
+        region=Rect.from_corner_points(x1=40, y1=60, x2=140, y2=110), mirror=False
     )
 
     assert np.allclose(transform @ [90.0, 85.0, 1.0], [width / 2, height / 2])
@@ -652,7 +667,7 @@ def test_the_padded_region_fills_the_crops_width(
     side.
     """
     _, width = vitpose_estimator.input_size
-    region = Rect.from_corner_points(40, 60, 140, 110)
+    region = Rect.from_corner_points(x1=40, y1=60, x2=140, y2=110)
     transform = vitpose_estimator.crop_transform(region=region, mirror=False)
 
     padded_width = (transform @ [140.0, 85.0, 1.0] - transform @ [40.0, 85.0, 1.0])[0]
@@ -667,7 +682,7 @@ def test_the_mirrored_crop_shows_the_left_of_the_region_on_its_right(
     The mirrored crop flips the region about the crop's vertical center line.
     """
     _, width = vitpose_estimator.input_size
-    region = Rect.from_corner_points(40, 60, 140, 110)
+    region = Rect.from_corner_points(x1=40, y1=60, x2=140, y2=110)
     pixel = np.array([50.0, 70.0, 1.0])
 
     plain = vitpose_estimator.crop_transform(region=region, mirror=False) @ pixel
@@ -734,7 +749,7 @@ def test_the_estimate_has_a_pixel_and_a_confidence_for_every_keypoint(
     image = np.random.default_rng(0).integers(0, 255, (120, 160, 3), dtype=np.uint8)
 
     estimate = vitpose_estimator.estimate(
-        image=image, region=Rect.from_corner_points(40, 30, 120, 90)
+        image=image, region=Rect.from_corner_points(x1=40, y1=30, x2=120, y2=90)
     )
 
     assert estimate.pixels.shape == (len(GarmentKeypoint), 2)
@@ -872,7 +887,7 @@ def chosen_responses_estimator() -> ChosenResponsesEstimator:
     """
     return ChosenResponsesEstimator(
         model=small_untrained_keypoint_model(),
-        region=Rect.from_corner_points(40, 30, 120, 90),
+        region=Rect.from_corner_points(x1=40, y1=30, x2=120, y2=90),
     )
 
 
@@ -1014,7 +1029,9 @@ def test_the_query_answer_holds_a_named_pose_per_keypoint(
     [annotation] = annotate_keypoints(annotator=annotator, cas=cas)
     object_designator = ObjectDesignator()
 
-    TShirtKeypoints2ODConverter().convert(annotation, cas, object_designator)
+    TShirtKeypoints2ODConverter().convert(
+        annotation=annotation, cas=cas, object_designator=object_designator
+    )
 
     assert object_designator.pose_source == [
         keypoint.value for keypoint in GarmentKeypoint

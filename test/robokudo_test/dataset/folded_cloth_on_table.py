@@ -35,7 +35,7 @@ class FoldedClothScene(TableFromAboveScene):
     """
 
     cloth_region: Rect = field(
-        default_factory=lambda: Rect.from_corner_points(170, 180, 230, 220)
+        default_factory=lambda: Rect.from_corner_points(x1=170, y1=180, x2=230, y2=220)
     )
     """
     The pixels the cloth covers where nothing hides it.
