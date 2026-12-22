@@ -54,7 +54,7 @@ class TexturedObject(StrEnum):
         :raises OSError: If ``iai_objects`` or the mesh is not installed.
         """
         return FileLoader.get_path_to_file_in_ros_package(
-            ros_pkg_name="iai_objects",
+            ros_package_name="iai_objects",
             relative_path=f"objects/{self.mesh_directory_name}/textured.obj",
         )
 

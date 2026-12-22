@@ -8,7 +8,7 @@ from dataclasses import dataclass
 
 import numpy as np
 from coraplex.perception import RoboKudoQuerying
-from krrood_spatial_math.spatial_types import Pose
+from krrood_spatial_math.spatial_types import Pose3Dimensional
 from typing_extensions import TYPE_CHECKING
 
 if TYPE_CHECKING:
@@ -32,7 +32,7 @@ class SeenObjectPose:
     The class the YOLO model detects the object as.
     """
 
-    robot_T_object: Pose
+    robot_T_object: Pose3Dimensional
     """
     The pose of the object in the frame of the robot's base.
     """
@@ -57,7 +57,10 @@ class SeenObjectPose:
             cls(
                 class_name=designator.type,
                 robot_T_object=world.transform(
-                    RoboKudoQuerying.pose_in(world, designator.pose[0]), robot_base
+                    spatial_object=RoboKudoQuerying.pose_in(
+                        world=world, pose_stamped=designator.pose[0]
+                    ),
+                    target_frame=robot_base,
                 ),
             )
             for designator in designators
@@ -78,7 +81,7 @@ class SeenObjectPose:
             reverse=True,
         )
 
-    def compute_upright_pose(self, *, origin_height: float) -> Pose:
+    def compute_upright_pose(self, *, origin_height: float) -> Pose3Dimensional:
         """
         :param origin_height: How high above the robot's base the object's origin lies,
             in meters.
@@ -86,7 +89,7 @@ class SeenObjectPose:
             about the vertical, in the frame of the robot's base.
         """
         robot_V_object_x = self.robot_T_object.rotation_matrix.x_vector().to_np()
-        return Pose.from_xyz_rpy(
+        return Pose3Dimensional.from_xyz_rpy(
             x=self.robot_T_object.x,
             y=self.robot_T_object.y,
             z=origin_height,

@@ -12,7 +12,9 @@ from __future__ import annotations
 from dataclasses import dataclass
 
 from robokudo.analysis_engine import AnalysisEngineInterface
-from robokudo.annotators.cluster_pose_bb import ClusterPoseBBAnnotator
+from robokudo.annotators.cluster_pose_bounding_box import (
+    ClusterPoseBoundingBoxAnnotator,
+)
 from robokudo.annotators.collection_reader import CollectionReaderAnnotator
 from robokudo.annotators.foundation_pose import (
     EstimateAllObjects,
@@ -57,12 +59,12 @@ class AnalysisEngine(AnalysisEngineInterface):
         return "shelf_objects"
 
     def implementation(self) -> Pipeline:
-        detection_descriptor = YoloAnnotator.Descriptor()
+        detection_descriptor = YoloAnnotator.descriptor_type()
         detection_descriptor.parameters.pretrained_model = self.pretrained_model
         detection_descriptor.parameters.threshold = self.detection_threshold
         detection_descriptor.parameters.precision_mode = True
 
-        pose_descriptor = FoundationPoseAnnotator.Descriptor()
+        pose_descriptor = FoundationPoseAnnotator.descriptor_type()
         pose_descriptor.parameters.class_meshes = [
             textured_object.class_mesh for textured_object in TexturedObject
         ]
@@ -76,7 +78,7 @@ class AnalysisEngine(AnalysisEngineInterface):
                 QueryAnnotator(),
                 CollectionReaderAnnotator(
                     descriptor=CollectionReaderDescriptorFactory.create_descriptor(
-                        "hsr_ros2"
+                        camera="hsr_ros2"
                     )
                 ),
                 ImagePreprocessorAnnotator(),
@@ -85,7 +87,7 @@ class AnalysisEngine(AnalysisEngineInterface):
                     pose_estimator=FoundationPoseEstimator(),
                     descriptor=pose_descriptor,
                 ),
-                ClusterPoseBBAnnotator(),
+                ClusterPoseBoundingBoxAnnotator(),
                 GenerateQueryResult(),
                 ActionServerCheck(),
             ]
