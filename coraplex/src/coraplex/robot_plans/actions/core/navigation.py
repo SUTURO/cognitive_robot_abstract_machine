@@ -34,6 +34,7 @@ from coraplex.robot_plans.mixins import (
 )
 from cramph.composites import Parallel, PausedUntilTrue
 from giskardpy.motion_statechart.tasks.drive_tasks import (
+    BaseTranslationLock,
     MobileBasePoseGoal,
     DifferentialDriveBaseGoal,
     HolonomicBaseGoal,
@@ -42,7 +43,6 @@ from giskardpy.motion_statechart.mixins import HasThresholdParameter
 from giskardpy.motion_statechart.monitors.joint_monitors import (
     JointPositionReached,
 )
-from giskardpy.motion_statechart.tasks.cartesian_tasks import CartesianPosition
 from giskardpy.motion_statechart.tasks.pointing import Pointing
 from semantic_digital_twin.datastructures.definitions import TorsoState
 from semantic_digital_twin.exceptions import MissingMovableJointError
@@ -209,8 +209,8 @@ class FaceAtAction(ParallelAction, HasLookTargetParameter):
     Turns the robot's base on the spot until its front faces a target, of which only
     the horizontal position matters.
 
-    The base keeps the position it has when the action starts, so the turn is towards
-    the target from wherever an earlier action left it.
+    The base is kept from driving while it turns, so the turn is towards the target from
+    wherever an earlier action left it.
     """
 
     def create_steps(self) -> list[StatechartNode]:
@@ -225,12 +225,7 @@ class FaceAtAction(ParallelAction, HasLookTargetParameter):
                     reference_frame=self.robot.root,
                 ),
             ),
-            CartesianPosition(
-                kinematic_chain=KinematicChain(
-                    root=self.world.root, tip=self.robot.root
-                ),
-                goal_point=Point3(reference_frame=self.robot.root),
-            ),
+            BaseTranslationLock(drive=self.robot.mobile_base.drive),
         ]
 
     def _target_at_base_height(self) -> Point3:
