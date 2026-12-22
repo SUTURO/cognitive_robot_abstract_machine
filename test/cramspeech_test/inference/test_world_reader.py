@@ -5,7 +5,7 @@ Reading CRAM worlds into world graphs.
 from __future__ import annotations
 
 import pytest
-from cramspeech.inference.exceptions import NotExactlyOneRobot, UnknownRoomKind
+from cramspeech.inference.exceptions import NotExactlyOneRobot
 from cramspeech.inference.world_reader import (
     HouseholdItemType,
     WorldGraphReader,
@@ -14,14 +14,12 @@ from cramspeech.planning_core.world import (
     HouseholdItemNode,
     ObjectNode,
     PlaceCapability,
-    RoomKind,
     RoomNode,
     WorldGraph,
 )
 from krrood.entity_query_language.utils import camel_case_to_words
 from krrood_spatial_math.spatial_types import (
     HomogeneousTransformationMatrix3Dimensional,
-    ScrewAxis,
     Vector3Dimensional,
 )
 from semantic_digital_twin.datastructures.prefixed_name import PrefixedName
@@ -30,6 +28,7 @@ from semantic_digital_twin.robots.robot_parts import EndEffector
 from semantic_digital_twin.semantic_annotations.mixins import HasRootBody
 from semantic_digital_twin.semantic_annotations.semantic_annotations import (
     Apple,
+    Banana,
     Bathroom,
     Bed,
     Bedroom,
@@ -59,6 +58,7 @@ from semantic_digital_twin.specifications.connections import (
     ScrewAxisConnectionSpecification,
 )
 from semantic_digital_twin.world import World
+from semantic_digital_twin.world_description.connections import ScrewAxisConnection
 from semantic_digital_twin.world_description.degree_of_freedom import (
     DegreeOfFreedomLimits,
 )
@@ -85,15 +85,13 @@ def add_box(
     :param size: The outer size of the item, in meters.
     :return: The new item, which is hollow if its class is a case.
     """
-    x, y, z = center
-    width, depth, height = size
     return item_class.create_with_new_body_in_world(
         name=name,
         world=world,
         world_root_T_self=HomogeneousTransformationMatrix3Dimensional.from_xyz_rpy(
-            x=x, y=y, z=z, reference_frame=world.root
+            x=center[0], y=center[1], z=center[2], reference_frame=world.root
         ),
-        scale=Scale(x=width, y=depth, z=height),
+        scale=Scale(x=size[0], y=size[1], z=size[2]),
     )
 
 
@@ -315,25 +313,31 @@ def test_object_is_at_the_furniture_around_or_below_it(
 @pytest.mark.parametrize(
     "items",
     [
-        pytest.param(((Apple, 0.87), (Bowl, 0.77)), id="on a bowl"),
-        pytest.param(((Apple, 0.9), (Bowl, 0.77)), id="above a bowl"),
-        pytest.param(((Apple, 0.8), (Apple, 0.79)), id="overlapping a second apple"),
+        pytest.param(((Apple, 2, 0.87), (Bowl, 2, 0.77)), id="on a bowl"),
+        pytest.param(((Apple, 2, 0.9), (Bowl, 2, 0.77)), id="above a bowl"),
+        pytest.param(
+            ((Apple, 2, 0.8), (Apple, 2, 0.79)), id="overlapping a second apple"
+        ),
+        pytest.param(
+            ((Banana, 2.54, 0.87), (Apple, 2.46, 0.77)),
+            id="overhanging an apple at the edge",
+        ),
     ],
 )
 def test_object_is_where_the_object_below_it_is(
-    items: tuple[tuple[type[HasRootBody], float], ...],
+    items: tuple[tuple[type[HasRootBody], float, float], ...],
 ) -> None:
     """
     An object that touches at most another one, or that overlaps it as when perception
     sees one apple twice, is at the table the other one stands on.
     """
     world = create_furnished_world()
-    for index, (item_class, height) in enumerate(items):
+    for index, (item_class, x, height) in enumerate(items):
         add_box(
             world=world,
             item_class=item_class,
             name=f"{item_class.__name__}_{index}",
-            center=(2, 0, height),
+            center=(x, 0, height),
             size=(0.1, 0.1, 0.1),
         )
 
@@ -342,18 +346,34 @@ def test_object_is_where_the_object_below_it_is(
     assert [item.place_identifier for item in graph.objects] == ["table_1", "table_1"]
 
 
-def test_bowl_above_a_table_is_at_the_table_although_an_apple_lies_in_it() -> None:
+@pytest.mark.parametrize(
+    ("bowl_height", "bowl_center", "apple_center"),
+    [
+        pytest.param(0.1, (2, 0, 0.8), (2, 0, 0.775), id="bowl above the table"),
+        pytest.param(
+            0.3, (2.45, 0, 0.87), (2.54, 0, 0.745), id="apple past the table's edge"
+        ),
+    ],
+)
+def test_bowl_and_the_apple_in_it_are_at_the_table_below_the_bowl(
+    bowl_height: float,
+    bowl_center: tuple[float, float, float],
+    apple_center: tuple[float, float, float],
+) -> None:
     """
-    The bowl floats a little above the table, and the first body below its center is the
-    apple, which rests in the bowl itself.
+    The apple rests in the bowl, so the first body below the center of the bowl can be
+    the apple, and the center of the apple can be below that of the bowl.
     """
     world = create_furnished_world()
     hollow_body = Drawer.get_default_root_kinematic_structure_entity_specification(
-        name="bowl", scale=Scale(x=0.3, y=0.3, z=0.1)
+        name="bowl", scale=Scale(x=0.3, y=0.3, z=bowl_height)
     ).spawn(
         world=world,
         parent_T_self=HomogeneousTransformationMatrix3Dimensional.from_xyz_rpy(
-            x=2, y=0, z=0.8, reference_frame=world.root
+            x=bowl_center[0],
+            y=bowl_center[1],
+            z=bowl_center[2],
+            reference_frame=world.root,
         ),
     )
     with world.modify_world():
@@ -362,7 +382,7 @@ def test_bowl_above_a_table_is_at_the_table_although_an_apple_lies_in_it() -> No
         world=world,
         item_class=Apple,
         name="apple",
-        center=(2, 0, 0.775),
+        center=apple_center,
         size=(0.04, 0.04, 0.04),
     )
 
@@ -510,12 +530,14 @@ def test_geometry_below_the_root_of_an_object_counts(
     The root of the milk has no geometry, and its carton is two meters below the root.
     """
     world = create_furnished_world()
-    x, y, z = root_position
     milk = Milk.create_with_new_body_in_world(
         name="milk",
         world=world,
         world_root_T_self=HomogeneousTransformationMatrix3Dimensional.from_xyz_rpy(
-            x=x, y=y, z=z, reference_frame=world.root
+            x=root_position[0],
+            y=root_position[1],
+            z=root_position[2],
+            reference_frame=world.root,
         ),
     )
     Milk.get_default_root_kinematic_structure_entity_specification(
@@ -533,7 +555,7 @@ def test_geometry_below_the_root_of_an_object_counts(
     assert [item.place_identifier for item in graph.objects] == [expected_place]
 
 
-@pytest.mark.parametrize("room_class", [Bathroom, Bedroom, Laundryroom])
+@pytest.mark.parametrize("room_class", [Bathroom, Bedroom, Laundryroom, Room])
 def test_every_room_has_the_kind_of_its_class(room_class: type[Room]) -> None:
     """
     The kind is the class name in the words of a person.
@@ -545,16 +567,6 @@ def test_every_room_has_the_kind_of_its_class(room_class: type[Room]) -> None:
     assert room.kind == camel_case_to_words(room_class.__name__)
 
 
-def test_room_of_no_known_kind_cannot_be_read() -> None:
-    """
-    The bare room class says nothing about what the room is for.
-    """
-    world = create_world_with_room(room_class=Room)
-
-    with pytest.raises(UnknownRoomKind):
-        WorldGraphReader(world=world).read_world()
-
-
 def test_world_without_rooms_is_one_apartment() -> None:
     """
     An object without geometry is at no furniture, so it lies on the floor.
@@ -564,7 +576,7 @@ def test_world_without_rooms_is_one_apartment() -> None:
 
     graph = read_graph(world=world)
 
-    assert graph.rooms == (RoomNode(identifier="apartment_1", kind=RoomKind.APARTMENT),)
+    assert graph.rooms == (RoomNode(identifier="apartment_1", kind="apartment"),)
     assert [item.place_identifier for item in graph.objects] == ["floor_1"]
 
 
@@ -624,7 +636,9 @@ def test_furniture_is_open_only_once_its_drawer_is_almost_fully_out(
     lower_position, upper_position = limits
     joint = drawer.mount_on_movable_joint(
         connection_specification=ScrewAxisConnectionSpecification(
-            screw_axis=ScrewAxis(translation_per_unit_position=Vector3Dimensional.X()),
+            screw_axis=ScrewAxisConnection.create_prismatic_screw_axis(
+                axis=Vector3Dimensional.X()
+            ),
             dof_limits=DegreeOfFreedomLimits.from_position_range_and_speed(
                 lower_position=lower_position,
                 upper_position=upper_position,
@@ -637,6 +651,33 @@ def test_furniture_is_open_only_once_its_drawer_is_almost_fully_out(
     snapshot = WorldGraphReader(world=world).read_snapshot()
 
     assert snapshot.open_containers == open_containers
+
+
+def test_two_rooms_of_one_class_stay_apart() -> None:
+    """
+    Each table is in its own bedroom, and the robot stands in the first one.
+    """
+    world = World.create_with_root_body(root_body_name="root")
+    with world.modify_world():
+        for x in (-2.0, 2.0):
+            add_room(world=world, room_class=Bedroom, center_x=x)
+            add_box(
+                world=world,
+                item_class=Table,
+                name=f"table_{x}",
+                center=(x, 0, 0.7),
+                size=(1, 1, 0.04),
+            )
+    add_robot(world=world, x=-2.0)
+
+    snapshot = WorldGraphReader(world=world).read_snapshot()
+
+    assert {
+        place.identifier: place.room_identifier
+        for place in snapshot.world_graph.places
+        if place.label == "table"
+    } == {"table_1": "bedroom_1", "table_2": "bedroom_2"}
+    assert snapshot.robot_location == "bedroom_1"
 
 
 @pytest.mark.parametrize("robot_count", [0, 2])

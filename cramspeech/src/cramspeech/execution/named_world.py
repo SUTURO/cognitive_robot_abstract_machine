@@ -101,6 +101,13 @@ class NamedWorld(WorldGraphReader):
         )
 
     # %% what a name stands for
+    def is_held(self, *, item: IsGraspable) -> bool:
+        """
+        :param item: An object.
+        :return: Whether the robot has the object in its hand.
+        """
+        return not self.held_bodies.isdisjoint(item.bodies)
+
     def get_room(self, *, identifier: str) -> Room:
         """
         :param identifier: The identifier of a room or a place.
@@ -182,7 +189,7 @@ class NamedWorld(WorldGraphReader):
         :return: The highest surface of the furniture below the middle of the object, or
             nothing if there is none.
         """
-        height = float(self.object_centers[item].z)
+        height = float(self.object_boxes[item].center.z)
         return max(
             (
                 surface
@@ -223,6 +230,13 @@ class NamedWorld(WorldGraphReader):
             ),
             key=lambda closure: isinstance(closure, Drawer),
         )
+
+    def is_open(self, *, closure: Door | Drawer) -> bool:
+        """
+        :param closure: A door or a drawer that moves.
+        :return: Whether it stands almost fully open.
+        """
+        return closure.opening_ratio >= self.minimum_opening_ratio
 
     def is_closed(self, *, identifier: str) -> bool:
         """
