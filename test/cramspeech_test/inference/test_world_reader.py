@@ -19,7 +19,10 @@ from cramspeech.planning_core.world import (
     WorldGraph,
 )
 from krrood.entity_query_language.utils import camel_case_to_words
-from krrood_spatial_math.spatial_types import HomogeneousTransformationMatrix, Vector3
+from krrood_spatial_math.spatial_types import (
+    HomogeneousTransformationMatrix3Dimensional,
+    Vector3Dimensional,
+)
 from semantic_digital_twin.datastructures.prefixed_name import PrefixedName
 from semantic_digital_twin.robots.minimal_robot import MinimalRobot
 from semantic_digital_twin.robots.robot_parts import EndEffector
@@ -52,9 +55,10 @@ from semantic_digital_twin.semantic_annotations.semantic_annotations import (
     Wall,
 )
 from semantic_digital_twin.specifications.connections import (
-    PrismaticConnectionSpecification,
+    ScrewAxisConnectionSpecification,
 )
 from semantic_digital_twin.world import World
+from semantic_digital_twin.world_description.connections import ScrewAxisConnection
 from semantic_digital_twin.world_description.degree_of_freedom import (
     DegreeOfFreedomLimits,
 )
@@ -84,10 +88,10 @@ def add_box(
     return item_class.create_with_new_body_in_world(
         name=name,
         world=world,
-        world_root_T_self=HomogeneousTransformationMatrix.from_xyz_rpy(
-            *center, reference_frame=world.root
+        world_root_T_self=HomogeneousTransformationMatrix3Dimensional.from_xyz_rpy(
+            x=center[0], y=center[1], z=center[2], reference_frame=world.root
         ),
-        scale=Scale(*size),
+        scale=Scale(x=size[0], y=size[1], z=size[2]),
     )
 
 
@@ -105,7 +109,9 @@ def add_room(*, world: World, room_class: type[Room], center_x: float = 0.0) -> 
         size=(4, 4, 0.02),
     )
     world.add_semantic_annotation(
-        room_class(name=PrefixedName(room_class.__name__), floor=floor)
+        semantic_annotation=room_class(
+            name=PrefixedName(name=room_class.__name__), floor=floor
+        )
     )
 
 
@@ -124,7 +130,7 @@ def create_furnished_world() -> World:
     The kitchen has an island and a cabinet with a drawer, which a counter top with a
     sink covers in part. The living room has a table, an oven in an open shelf and a door.
     """
-    world = World.create_with_root_body("root")
+    world = World.create_with_root_body(root_body_name="root")
     with world.modify_world():
         for room_class, x in ((Kitchen, -2.0), (LivingRoom, 2.0)):
             add_room(world=world, room_class=room_class, center_x=x)
@@ -136,7 +142,7 @@ def create_furnished_world() -> World:
             size=(0.6, 2, 0.04),
         )
         counter_top.add(
-            add_box(
+            part=add_box(
                 world=world,
                 item_class=Sink,
                 name="sink",
@@ -158,9 +164,9 @@ def create_furnished_world() -> World:
             center=(-3, 0.5, 0.6),
             size=(0.5, 0.8, 0.2),
         )
-        cabinet.add(drawer)
+        cabinet.add(part=drawer)
         drawer.add(
-            add_box(
+            part=add_box(
                 world=world,
                 item_class=Handle,
                 name="handle",
@@ -171,12 +177,12 @@ def create_furnished_world() -> World:
         island = KitchenIsland.create_with_new_body_in_world(
             name="island",
             world=world,
-            world_root_T_self=HomogeneousTransformationMatrix.from_xyz_rpy(
-                -1, reference_frame=world.root
+            world_root_T_self=HomogeneousTransformationMatrix3Dimensional.from_xyz_rpy(
+                x=-1, reference_frame=world.root
             ),
         )
         island.add(
-            add_box(
+            part=add_box(
                 world=world,
                 item_class=CounterTop,
                 name="island_top",
@@ -212,7 +218,9 @@ def create_furnished_world() -> World:
             center=(4, -1, 1),
             size=(0.04, 0.9, 2),
         )
-        world.add_semantic_annotation(Bed(name=PrefixedName("bed_without_body")))
+        world.add_semantic_annotation(
+            semantic_annotation=Bed(name=PrefixedName(name="bed_without_body"))
+        )
     return world
 
 
@@ -221,7 +229,7 @@ def create_world_with_room(*, room_class: type[Room]) -> World:
     :param room_class: The class of the room.
     :return: A world with nothing but one room.
     """
-    world = World.create_with_root_body("root")
+    world = World.create_with_root_body(root_body_name="root")
     with world.modify_world():
         add_room(world=world, room_class=room_class)
     return world
@@ -339,15 +347,15 @@ def test_bowl_above_a_table_is_at_the_table_although_an_apple_lies_in_it() -> No
     """
     world = create_furnished_world()
     hollow_body = Drawer.get_default_root_kinematic_structure_entity_specification(
-        name="bowl", scale=Scale(0.3, 0.3, 0.1)
+        name="bowl", scale=Scale(x=0.3, y=0.3, z=0.1)
     ).spawn(
-        world,
-        parent_T_self=HomogeneousTransformationMatrix.from_xyz_rpy(
-            2, 0, 0.8, reference_frame=world.root
+        world=world,
+        parent_T_self=HomogeneousTransformationMatrix3Dimensional.from_xyz_rpy(
+            x=2, y=0, z=0.8, reference_frame=world.root
         ),
     )
     with world.modify_world():
-        world.add_semantic_annotation(Bowl(root=hollow_body))
+        world.add_semantic_annotation(semantic_annotation=Bowl(root=hollow_body))
     add_box(
         world=world,
         item_class=Apple,
@@ -368,7 +376,7 @@ def test_drawer_without_furniture_around_it_opens_and_hides_what_is_inside() -> 
     """
     A drawer that belongs to no furniture is a place of its own.
     """
-    world = World.create_with_root_body("root")
+    world = World.create_with_root_body(root_body_name="root")
     with world.modify_world():
         add_box(
             world=world,
@@ -397,7 +405,7 @@ def test_handle_that_is_no_part_of_anything_is_no_object() -> None:
     """
     A handle can be grasped, but the robot cannot fetch it.
     """
-    world = World.create_with_root_body("root")
+    world = World.create_with_root_body(root_body_name="root")
     with world.modify_world():
         add_box(
             world=world,
@@ -464,7 +472,9 @@ def test_attached_object_is_at_the_furniture_it_is_attached_to() -> None:
     world = create_furnished_world()
     [cabinet] = [
         annotation
-        for annotation in world.get_semantic_annotations_by_type(Cabinet)
+        for annotation in world.get_semantic_annotations_by_type(
+            semantic_annotation_type=Cabinet
+        )
         if not isinstance(annotation, Shelf)
     ]
     milk = add_box(
@@ -475,7 +485,7 @@ def test_attached_object_is_at_the_furniture_it_is_attached_to() -> None:
         size=(0.1, 0.1, 0.1),
     )
     with world.modify_world():
-        cabinet.add_object(milk)
+        cabinet.add_object(stored_object=milk)
 
     graph = read_graph(world=world)
 
@@ -501,16 +511,19 @@ def test_geometry_below_the_root_of_an_object_counts(
     milk = Milk.create_with_new_body_in_world(
         name="milk",
         world=world,
-        world_root_T_self=HomogeneousTransformationMatrix.from_xyz_rpy(
-            *root_position, reference_frame=world.root
+        world_root_T_self=HomogeneousTransformationMatrix3Dimensional.from_xyz_rpy(
+            x=root_position[0],
+            y=root_position[1],
+            z=root_position[2],
+            reference_frame=world.root,
         ),
     )
     Milk.get_default_root_kinematic_structure_entity_specification(
-        name="carton", scale=Scale(0.1, 0.1, 0.1)
+        name="carton", scale=Scale(x=0.1, y=0.1, z=0.1)
     ).spawn(
-        world,
+        world=world,
         parent=milk.root,
-        parent_T_self=HomogeneousTransformationMatrix.from_xyz_rpy(
+        parent_T_self=HomogeneousTransformationMatrix3Dimensional.from_xyz_rpy(
             z=-2, reference_frame=milk.root
         ),
     )
@@ -546,7 +559,7 @@ def test_world_without_rooms_is_one_apartment() -> None:
     """
     An object without geometry is at no furniture, so it lies on the floor.
     """
-    world = World.create_with_root_body("root")
+    world = World.create_with_root_body(root_body_name="root")
     Cup.create_with_new_body_in_world(name="cup", world=world)
 
     graph = read_graph(world=world)
@@ -607,11 +620,13 @@ def test_furniture_is_open_only_once_its_drawer_is_almost_fully_out(
     """
     world = create_furnished_world()
     add_robot(world=world, x=-2.0)
-    [drawer] = world.get_semantic_annotations_by_type(Drawer)
+    [drawer] = world.get_semantic_annotations_by_type(semantic_annotation_type=Drawer)
     lower_position, upper_position = limits
     joint = drawer.mount_on_movable_joint(
-        PrismaticConnectionSpecification(
-            axis=Vector3.X(),
+        connection_specification=ScrewAxisConnectionSpecification(
+            screw_axis=ScrewAxisConnection.create_prismatic_screw_axis(
+                axis=Vector3Dimensional.X()
+            ),
             dof_limits=DegreeOfFreedomLimits.from_position_range_and_speed(
                 lower_position=lower_position,
                 upper_position=upper_position,
@@ -646,14 +661,16 @@ def put_apple_into_a_gripper(*, world: World) -> None:
 
     :param world: A world with a robot.
     """
-    gripper = world.get_semantic_annotations_by_type(EndEffector)[0]
+    gripper = world.get_semantic_annotations_by_type(
+        semantic_annotation_type=EndEffector
+    )[0]
     apple = Apple.create_with_new_body_in_world(
         name="apple",
         world=world,
         world_root_T_self=world.compute_forward_kinematics(
-            world.root, gripper.tool_frame
+            root=world.root, tip=gripper.tool_frame
         ),
-        scale=Scale(0.07, 0.07, 0.07),
+        scale=Scale(x=0.07, y=0.07, z=0.07),
     )
     world.move_branch(branch_root=apple.root, new_parent=gripper.tool_frame)
 
