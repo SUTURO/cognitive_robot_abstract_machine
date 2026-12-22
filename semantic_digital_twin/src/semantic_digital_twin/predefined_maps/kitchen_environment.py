@@ -819,6 +819,10 @@ class KitchenMeasurements:
     """
     Fitted sofa orientation about the root vertical axis in radians.
     """
+    dining_table_center_x: float = 2.612
+    """
+    Dining table centre along root X in metres.
+    """
     dining_table_center_y: float = 5.730
     """
     Dining table centre along root Y in metres.
@@ -827,13 +831,53 @@ class KitchenMeasurements:
     """
     Height of the top face of the dining table plate in metres.
     """
-    coffee_table_center_x: float = 4.49
+    desk_center_x: float = 0.11
+    """
+    Desk centre along root X in metres.
+    """
+    desk_center_y: float = 1.31
+    """
+    Desk centre along root Y in metres.
+    """
+    desk_yaw: float = np.radians(-1.7)
+    """
+    Desk orientation about the root vertical axis in radians.
+    """
+    desk_surface_height: float = 0.748
+    """
+    Height of the top face of the desk plate in metres.
+    """
+    cooking_table_center_x: float = 1.307
+    """
+    Cooking table centre along root X in metres.
+    """
+    cooking_table_center_y: float = 5.974
+    """
+    Cooking table centre along root Y in metres.
+    """
+    cooking_table_yaw: float = np.radians(3.1)
+    """
+    Cooking table orientation about the root vertical axis in radians.
+    """
+    cooking_table_surface_height: float = 0.712
+    """
+    Height of the top face of the cooking table plate in metres.
+    """
+    coffee_table_center_x: float = 4.514
     """
     Coffee table centre along root X in metres.
     """
-    coffee_table_center_y: float = 2.225
+    coffee_table_center_y: float = 2.215
     """
     Coffee table centre along root Y in metres.
+    """
+    coffee_table_yaw: float = np.radians(-2.6)
+    """
+    Coffee table orientation about the root vertical axis in radians.
+    """
+    coffee_table_surface_height: float = 0.431
+    """
+    Height of the top face of the coffee table plate in metres.
     """
     cupboard_center_x: float = 4.773
     """
@@ -875,6 +919,26 @@ class KitchenMeasurements:
     west_wall_projection_end_x: float = 3.80
     """
     Root X coordinate where the projecting section of the west wall ends in metres.
+    """
+    west_wall_projection_bottom_height: float = 1.04
+    """
+    Height above the floor where the projecting section of the west wall starts.
+    """
+    west_wall_panel_interior_y: float = 6.345
+    """
+    Observed room-facing plane of the panel below the projecting section in metres.
+    """
+    west_wall_panel_start_x: float = 1.53
+    """
+    Root X coordinate where the panel below the projecting section starts in metres.
+    """
+    west_wall_panel_end_x: float = 3.43
+    """
+    Root X coordinate where the panel below the projecting section ends in metres.
+    """
+    west_wall_panel_top_height: float = 0.94
+    """
+    Height of the upper edge of the panel below the projecting section in metres.
     """
     south_door_lower_jamb_center_y: float = -0.665
     """
@@ -1144,23 +1208,37 @@ class KitchenEnvironment(WorldSource):
                 scale=Scale(0.05, west_wall_end_x - west_wall_start_x, 3.00),
             )
 
-            projection_start_x = self.measurements.west_wall_projection_start_x
-            projection_end_x = self.measurements.west_wall_projection_end_x
-            projection_interior_y = self.measurements.west_wall_projection_interior_y
-            Wall.create_with_new_body_in_world(
-                world=world,
-                name="west_wall_projection",
-                world_root_T_self=HomogeneousTransformationMatrix.from_xyz_rpy(
-                    x=(projection_start_x + projection_end_x) / 2,
-                    y=(projection_interior_y + west_wall_interior_y) / 2,
-                    yaw=np.pi / 2,
-                ),
-                scale=Scale(
-                    west_wall_interior_y - projection_interior_y,
-                    projection_end_x - projection_start_x,
+            for name, start_x, end_x, interior_y, bottom, top in [
+                (
+                    "west_wall_projection",
+                    self.measurements.west_wall_projection_start_x,
+                    self.measurements.west_wall_projection_end_x,
+                    self.measurements.west_wall_projection_interior_y,
+                    self.measurements.west_wall_projection_bottom_height,
                     3.00,
                 ),
-            )
+                (
+                    "west_wall_panel",
+                    self.measurements.west_wall_panel_start_x,
+                    self.measurements.west_wall_panel_end_x,
+                    self.measurements.west_wall_panel_interior_y,
+                    0.0,
+                    self.measurements.west_wall_panel_top_height,
+                ),
+            ]:
+                Wall.create_with_new_body_in_world(
+                    world=world,
+                    name=name,
+                    world_root_T_self=HomogeneousTransformationMatrix.from_xyz_rpy(
+                        x=(start_x + end_x) / 2,
+                        y=(interior_y + west_wall_interior_y) / 2,
+                        z=bottom,
+                        yaw=np.pi / 2,
+                    ),
+                    scale=Scale(
+                        west_wall_interior_y - interior_y, end_x - start_x, top - bottom
+                    ),
+                )
 
             self.measurements.window_wall.create_in_world(world)
 
@@ -1183,7 +1261,7 @@ class KitchenEnvironment(WorldSource):
             ).spawn(
                 world,
                 parent_T_self=HomogeneousTransformationMatrix.from_xyz_rpy(
-                    x=0.416, y=5.5, z=0.2
+                    x=0.416, y=5.455, z=0.2
                 ),
             )
             for shape in trash_can.root.visual.shapes:
@@ -2380,11 +2458,16 @@ class KitchenEnvironment(WorldSource):
             self._build_cupboard(world=world)
 
             # %% Desk
-            desk_length, desk_width, desk_height = 0.60, 1.20, 0.75
+            desk_length, desk_width, desk_plate_thickness = 0.60, 1.20, 0.03
             desk_color = Color.WHITE()
-            desk_plate_thickness = 0.03
+            desk_height = self.measurements.desk_surface_height - (
+                desk_plate_thickness / 2
+            )
             desk_pose = HomogeneousTransformationMatrix.from_xyz_rpy(
-                x=0.05, y=1.28, z=desk_height
+                x=self.measurements.desk_center_x,
+                y=self.measurements.desk_center_y,
+                z=desk_height,
+                yaw=self.measurements.desk_yaw,
             )
             desk = Desk.create_with_new_body_in_world(
                 world=world,
@@ -2419,11 +2502,16 @@ class KitchenEnvironment(WorldSource):
             (
                 cooking_table_length,
                 cooking_table_depth,
-                cooking_table_height,
                 cooking_table_thickness,
-            ) = (1.75, 0.64, 0.71, 0.04)
+            ) = (1.75, 0.64, 0.04)
+            cooking_table_height = self.measurements.cooking_table_surface_height - (
+                cooking_table_thickness / 2
+            )
             cooking_table_pose = HomogeneousTransformationMatrix.from_xyz_rpy(
-                x=1.28, y=5.99, z=cooking_table_height
+                x=self.measurements.cooking_table_center_x,
+                y=self.measurements.cooking_table_center_y,
+                z=cooking_table_height,
+                yaw=self.measurements.cooking_table_yaw,
             )
             cooking_table = Table.create_with_new_body_in_world(
                 world=world,
@@ -2464,13 +2552,13 @@ class KitchenEnvironment(WorldSource):
                 shape.color = Color.BEIGE()
             cooking_table.add_object(cooking_table_bottom)
 
-            module_width = (cooking_table_length - 0.60) / 2
+            module_width, module_inner_x = 0.48, 0.28
             for side in [-1, 1]:
                 side_name = "left" if side == -1 else "right"
                 module_pose = (
                     cooking_table_pose
                     @ HomogeneousTransformationMatrix.from_xyz_rpy(
-                        x=side * (0.265 + module_width / 2),
+                        x=side * (module_inner_x + module_width / 2),
                         z=-cooking_table_height / 2 + cooking_table_thickness,
                         yaw=1.5708,
                     )
@@ -2480,8 +2568,8 @@ class KitchenEnvironment(WorldSource):
                     world=world,
                     world_root_T_self=module_pose,
                     scale=Scale(
-                        module_width,
                         cooking_table_depth,
+                        module_width,
                         cooking_table_height - 2 * cooking_table_thickness,
                     ),
                 )
@@ -2499,7 +2587,7 @@ class KitchenEnvironment(WorldSource):
                     parent_connection_specification=self._drawer_slide_specification(
                         travel=0.40
                     ),
-                    scale=Scale(module_width - 0.04, cooking_table_depth - 0.02, 0.18),
+                    scale=Scale(cooking_table_depth - 0.02, module_width - 0.04, 0.18),
                 )
 
                 for shape in drawer.root.visual.shapes:
@@ -2509,7 +2597,7 @@ class KitchenEnvironment(WorldSource):
                 handle_pose = (
                     drawer_pose
                     @ HomogeneousTransformationMatrix.from_xyz_rpy(
-                        x=-module_width / 2 + 0.02, roll=np.pi / 2
+                        x=-cooking_table_depth / 2 + 0.01, roll=np.pi / 2
                     )
                 )
                 handle = Handle.get_annotation_specification(
@@ -2531,7 +2619,7 @@ class KitchenEnvironment(WorldSource):
             ) = (0.73, 1.18, 0.04)
             dining_table_surface_height = self.measurements.dining_table_surface_height
             dining_table_pose = HomogeneousTransformationMatrix.from_xyz_rpy(
-                x=2.59975,
+                x=self.measurements.dining_table_center_x,
                 y=self.measurements.dining_table_center_y,
                 z=dining_table_surface_height - dining_table_plate_thickness / 2,
             )
@@ -2575,13 +2663,14 @@ class KitchenEnvironment(WorldSource):
         Add a white coffee table with a middle shelf, a floor plate and side walls that
         close its short ends and part of its long sides.
         """
-        length, width, height = 0.37, 0.91, 0.44
-        thick, color = 0.02, Color.WHITE()
+        length, width, thick = 0.37, 0.91, 0.02
+        color = Color.WHITE()
+        height = self.measurements.coffee_table_surface_height - thick / 2
         pose = HomogeneousTransformationMatrix.from_xyz_rpy(
             x=self.measurements.coffee_table_center_x,
             y=self.measurements.coffee_table_center_y,
             z=height,
-            yaw=np.pi,
+            yaw=np.pi + self.measurements.coffee_table_yaw,
         )
 
         table = Table.create_with_new_body_in_world(
@@ -2794,7 +2883,7 @@ class KitchenEnvironment(WorldSource):
         """
         The outer size of the cupboard carcass: depth, width and height.
         """
-        return Scale(0.43, 0.80, 2.02)
+        return Scale(0.43, 0.80, 2.002)
 
     @property
     def _cupboard_pose(self) -> HomogeneousTransformationMatrix:

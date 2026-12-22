@@ -314,6 +314,48 @@ def test_coffee_table_stands_at_its_measured_centre(
     )
 
 
+@pytest.mark.parametrize("table_name", ["desk", "cooking_table", "coffee_table"])
+def test_table_lies_at_its_measured_pose(
+    kitchen: KitchenEnvironment, kitchen_world: World, table_name: str
+) -> None:
+    """
+    The table plate has its measured centre, orientation and surface height.
+    """
+    measurements = kitchen.measurements
+    body = kitchen_world.get_semantic_annotation_by_name(table_name).root
+    pose = kitchen_world.compute_forward_kinematics_np(kitchen_world.root, body)
+    bounds = collision_world_bounds(kitchen_world, table_name)
+
+    assert np.allclose(
+        pose[:2, 3],
+        [
+            getattr(measurements, f"{table_name}_center_x"),
+            getattr(measurements, f"{table_name}_center_y"),
+        ],
+    )
+    # A table may be modelled turned by half a revolution, so compare the edge slope.
+    assert pose[1, 0] / pose[0, 0] == pytest.approx(
+        np.tan(getattr(measurements, f"{table_name}_yaw"))
+    )
+    assert np.isclose(
+        bounds[1, 2], getattr(measurements, f"{table_name}_surface_height")
+    )
+
+
+@pytest.mark.parametrize("side_name", ["left", "right"])
+def test_cooking_table_module_stays_under_the_plate(
+    kitchen_world: World, side_name: str
+) -> None:
+    """
+    A side module of the cooking table does not stick out from under the plate.
+    """
+    plate = collision_world_bounds(kitchen_world, "cooking_table")
+    module = collision_world_bounds(kitchen_world, f"cooking_mod_{side_name}")
+
+    assert (module[0, :2] >= plate[0, :2] - 1e-6).all()
+    assert (module[1, :2] <= plate[1, :2] + 1e-6).all()
+
+
 # %% dining table
 
 
@@ -429,20 +471,38 @@ def test_floor_reaches_the_west_wall(
     assert np.isclose(floor[1, 1], wall[0, 1])
 
 
-def test_west_wall_projection_stands_between_its_measured_plane_and_the_wall(
-    kitchen: KitchenEnvironment, kitchen_world: World
+@pytest.mark.parametrize("name", ["west_wall_projection", "west_wall_panel"])
+def test_west_wall_section_stands_between_its_measured_plane_and_the_wall(
+    kitchen: KitchenEnvironment, kitchen_world: World, name: str
 ) -> None:
     """
-    The projecting section of the west wall starts at its measured plane and reaches the
+    A projecting section of the west wall starts at its measured plane and reaches the
     wall behind it.
     """
-    projection = collision_world_bounds(kitchen_world, "west_wall_projection")
+    section = collision_world_bounds(kitchen_world, name)
     wall = collision_world_bounds(kitchen_world, "west_wall")
 
     assert np.isclose(
-        projection[0, 1], kitchen.measurements.west_wall_projection_interior_y
+        section[0, 1], getattr(kitchen.measurements, f"{name}_interior_y")
     )
-    assert np.isclose(projection[1, 1], wall[0, 1])
+    assert np.isclose(section[1, 1], wall[0, 1])
+
+
+def test_west_wall_projection_starts_above_the_panel(
+    kitchen: KitchenEnvironment, kitchen_world: World
+) -> None:
+    """
+    The projecting section starts at its measured height, the panel stands on the floor.
+    """
+    projection = collision_world_bounds(kitchen_world, "west_wall_projection")
+    panel = collision_world_bounds(kitchen_world, "west_wall_panel")
+
+    assert np.allclose(
+        projection[:, 2], [kitchen.measurements.west_wall_projection_bottom_height, 3.0]
+    )
+    assert np.allclose(
+        panel[:, 2], [0.0, kitchen.measurements.west_wall_panel_top_height]
+    )
 
 
 def test_aisle_between_worktop_run_and_island_has_its_scanned_width(
