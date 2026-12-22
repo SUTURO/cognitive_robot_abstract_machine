@@ -12,18 +12,21 @@ from functools import cached_property
 
 import numpy as np
 from krrood.entity_query_language.utils import camel_case_to_words
-from krrood_spatial_math.spatial_types import Point3
 from semantic_digital_twin.reasoning.predicates import SupportedBy
 from semantic_digital_twin.robots.robot_parts import AbstractRobot, EndEffector
 from semantic_digital_twin.semantic_annotations import semantic_annotations
 from semantic_digital_twin.semantic_annotations.mixins import (
-    HasCounterTop,
-    HasDoors,
     HasRootBody,
     HasSeatPlaces,
     HasSupportingSurface,
     IsGraspable,
-    PartWholeRelationship,
+)
+from semantic_digital_twin.semantic_annotations.part_whole.furniture_parts import (
+    HasCounterTop,
+    HasDoors,
+)
+from semantic_digital_twin.semantic_annotations.part_whole.relationship import (
+    HasParts,
 )
 from semantic_digital_twin.semantic_annotations.semantic_annotations import (
     Door,
@@ -41,7 +44,7 @@ from semantic_digital_twin.world_description.world_entity import (
     KinematicStructureEntity,
     SemanticAnnotation,
 )
-from typing_extensions import Any, Self, TypeVar
+from typing_extensions import TYPE_CHECKING, Any, Self, TypeVar
 
 from cramspeech.inference.exceptions import (
     NotExactlyOneRobot,
@@ -57,6 +60,9 @@ from cramspeech.planning_core.world import (
     WorldGraph,
     WorldSnapshot,
 )
+
+if TYPE_CHECKING:
+    from krrood_spatial_math.spatial_types import Point3Dimensional
 
 
 # %% types of rooms and household items
@@ -325,7 +331,7 @@ class WorldGraphReader:
         return frozenset(
             part
             for whole in self.world.semantic_annotations
-            if isinstance(whole, PartWholeRelationship)
+            if isinstance(whole, HasParts)
             for part in whole.parts
             if not isinstance(part, Sink)
         )
@@ -368,7 +374,9 @@ class WorldGraphReader:
         """
         return [
             annotation
-            for annotation in self.world.get_semantic_annotations_by_type(IsGraspable)
+            for annotation in self.world.get_semantic_annotations_by_type(
+                semantic_annotation_type=IsGraspable
+            )
             if not isinstance(annotation, (Door, Furniture, Handle))
             and annotation not in self.parts
         ]
@@ -381,17 +389,19 @@ class WorldGraphReader:
         return {body: item for item in self.objects for body in item.bodies}
 
     @cached_property
-    def object_centers(self) -> dict[IsGraspable, Point3]:
+    def object_centers(self) -> dict[IsGraspable, Point3Dimensional]:
         """
         The center of the bounding box of each object with geometry, in the frame of the
         world root.
         """
         return {
             item: self.world.transform(
-                item.as_bounding_box_collection_in_frame(item.root)
+                spatial_object=item.bounding_box_collection_in_frame(
+                    reference_frame=item.root
+                )
                 .bounding_box()
                 .center,
-                self.world.root,
+                target_frame=self.world.root,
             )
             for item in self.objects
             if item.bodies_with_collision
@@ -428,7 +438,9 @@ class WorldGraphReader:
         """
         return frozenset(
             end_effector.root
-            for end_effector in self.world.get_semantic_annotations_by_type(EndEffector)
+            for end_effector in self.world.get_semantic_annotations_by_type(
+                semantic_annotation_type=EndEffector
+            )
         )
 
     @cached_property
@@ -453,8 +465,8 @@ class WorldGraphReader:
         The bounding box of each body of furniture, in the frame of the body.
         """
         return {
-            body: body.collision.as_bounding_box_collection_in_frame(
-                body
+            body: body.collision.bounding_box_collection_in_frame(
+                reference_frame=body
             ).bounding_box()
             for body in self.furniture_by_body
         }
@@ -466,7 +478,9 @@ class WorldGraphReader:
         :raises UnknownRoomKind: If the world has a room of no known kind.
         :raises NotExactlyOneRobot: If the world has no robot or several.
         """
-        robots = self.world.get_semantic_annotations_by_type(AbstractRobot)
+        robots = self.world.get_semantic_annotations_by_type(
+            semantic_annotation_type=AbstractRobot
+        )
         if len(robots) != 1:
             raise NotExactlyOneRobot(robot_count=len(robots))
         read_world = self.read_world()
@@ -508,7 +522,9 @@ class WorldGraphReader:
             room: builder.add_room(
                 kind=type_name_to_room_kind(type_name=type(room).__name__)
             )
-            for room in self.world.get_semantic_annotations_by_type(Room)
+            for room in self.world.get_semantic_annotations_by_type(
+                semantic_annotation_type=Room
+            )
         }
         if not floors:
             floors[None] = builder.add_room(kind=RoomKind.APARTMENT)
@@ -561,7 +577,7 @@ class WorldGraphReader:
             no rooms.
         """
         return min(
-            self.world.get_semantic_annotations_by_type(Room),
+            self.world.get_semantic_annotations_by_type(semantic_annotation_type=Room),
             key=lambda room: self.compute_floor_distance(item=item, room=room),
             default=None,
         )
@@ -573,10 +589,13 @@ class WorldGraphReader:
         :return: The distance from the origin of the item to the bounding box of the
             floor, in meters.
         """
-        floor_boxes = room.floor.as_bounding_box_collection_in_frame(room.floor.root)
+        floor_boxes = room.floor.bounding_box_collection_in_frame(
+            reference_frame=room.floor.root
+        )
         bounds = floor_boxes.bounding_box().to_array_bounds()
         position = self.world.transform(
-            item.root.global_pose.position, room.floor.root
+            spatial_object=item.root.global_pose.position,
+            target_frame=room.floor.root,
         ).to_np()[:3]
         closest_point = np.clip(position, bounds.lower, bounds.upper)
         return float(np.linalg.norm(position - closest_point))
@@ -588,7 +607,7 @@ class WorldGraphReader:
         """
         return not self.end_effector_roots.isdisjoint(
             self.world.compute_chain_of_kinematic_structure_entities(
-                self.world.root, item.root
+                root=self.world.root, tip=item.root
             )
         )
 
@@ -655,7 +674,7 @@ class WorldGraphReader:
         :return: The furniture the entity belongs or is attached to, if any.
         """
         chain = self.world.compute_chain_of_kinematic_structure_entities(
-            self.world.root, entity
+            root=self.world.root, tip=entity
         )
         return next(
             (
@@ -676,7 +695,9 @@ class WorldGraphReader:
         if center is None:
             return []
         enclosing_bodies = [
-            body for body, box in self.furniture_boxes.items() if box.contains(center)
+            body
+            for body, box in self.furniture_boxes.items()
+            if box.contains(point=center)
         ]
         enclosing_bodies.sort(key=lambda body: self.furniture_boxes[body].volume)
         return [self.furniture_by_body[body] for body in enclosing_bodies]
