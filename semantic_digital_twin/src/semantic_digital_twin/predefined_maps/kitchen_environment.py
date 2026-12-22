@@ -315,11 +315,11 @@ class KitchenWindowWall:
     """
     Observed main room-facing wall plane in metres.
     """
-    start_y: float = -2.71
+    start_y: float = -2.75
     """
     Existing wall endpoint beside the kitchen run in metres.
     """
-    end_y: float = 6.336
+    end_y: float = 6.410
     """
     Wall endpoint at the centre of the curved corner, so the wall runs into it, in
     metres.
@@ -350,9 +350,9 @@ class KitchenWindowWall:
     """
     windows: tuple[WindowRecess, ...] = field(
         default_factory=lambda: (
-            WindowRecess(WindowWallPart.FIRST_WINDOW, -2.370, -0.205, 0.619),
-            WindowRecess(WindowWallPart.SECOND_WINDOW, 0.374, 2.542, 0.615),
-            WindowRecess(WindowWallPart.THIRD_WINDOW, 3.124, 5.300, 0.611),
+            WindowRecess(WindowWallPart.FIRST_WINDOW, -2.620, -0.470, 0.619),
+            WindowRecess(WindowWallPart.SECOND_WINDOW, 0.130, 2.290, 0.615),
+            WindowRecess(WindowWallPart.THIRD_WINDOW, 2.875, 5.070, 0.611),
         )
     )
     """
@@ -747,7 +747,7 @@ class KitchenMeasurements:
     Kitchen dimensions and placements in the registered model root frame.
     """
 
-    wall_interior_y: float = -2.68
+    wall_interior_y: float = -2.72
     """
     Observed interior plane behind the kitchen run in metres.
     """
@@ -819,6 +819,10 @@ class KitchenMeasurements:
     """
     Fitted sofa orientation about the root vertical axis in radians.
     """
+    dining_table_center_y: float = 5.730
+    """
+    Dining table centre along root Y in metres.
+    """
     dining_table_surface_height: float = 0.736
     """
     Height of the top face of the dining table plate in metres.
@@ -843,25 +847,46 @@ class KitchenMeasurements:
     """
     Heights of the cupboard's shelf layer centres above the floor, from the bottom up.
     """
-    curved_corner_center_x: float = 4.995
+    curved_corner_center_x: float = 5.045
     """
     Root X coordinate of the centre of the curved wall corner between the window wall
     and the west wall, in metres.
     """
-    curved_corner_center_y: float = 6.336
+    curved_corner_center_y: float = 6.410
     """
     Root Y coordinate of the centre of the curved wall corner, in metres.
     """
-    curved_corner_radius: float = 0.670
+    curved_corner_radius: float = 0.770
     """
     Radius of the curved wall corner, in metres.
+    """
+    west_wall_interior_y: float = 6.445
+    """
+    Observed room-facing plane of the west wall in metres.
+    """
+    west_wall_projection_interior_y: float = 6.320
+    """
+    Observed room-facing plane of the section that projects from the west wall in metres.
+    """
+    west_wall_projection_start_x: float = 1.40
+    """
+    Root X coordinate where the projecting section of the west wall starts in metres.
+    """
+    west_wall_projection_end_x: float = 3.80
+    """
+    Root X coordinate where the projecting section of the west wall ends in metres.
     """
     south_door_lower_jamb_center_y: float = -0.665
     """
     Root Y coordinate of the centre of the lower jamb of the door in the wall at root
     X -0.29, in metres.
     """
-    kitchen_floor_start_y: float = -2.68
+    south_door_upper_jamb_center_y: float = 0.330
+    """
+    Root Y coordinate of the centre of the upper jamb of the door in the wall at root
+    X -0.29, in metres.
+    """
+    kitchen_floor_start_y: float = -2.72
     """
     Root Y coordinate of the kitchen floor edge behind the kitchen run in metres.
     """
@@ -1054,27 +1079,36 @@ class KitchenEnvironment(WorldSource):
                 world=world,
                 name="south_wall5",
                 world_root_T_self=HomogeneousTransformationMatrix.from_xyz_rpy(
-                    x=-0.145, y=0.45, yaw=np.pi / 2
+                    x=-0.145,
+                    y=self.measurements.south_door_upper_jamb_center_y,
+                    yaw=np.pi / 2,
                 ),
                 scale=Scale(0.05, 0.29, 1.00),
             )
 
+            south_wall6_start_y = (
+                self.measurements.south_door_upper_jamb_center_y
+                - door_jamb_thickness / 2
+            )
+            south_wall6_end_y = 3.175
             south_wall6 = Wall.create_with_new_body_in_world(
                 world=world,
                 name="south_wall6",
                 world_root_T_self=HomogeneousTransformationMatrix.from_xyz_rpy(
-                    x=-0.29025, y=1.80
+                    x=-0.29025, y=(south_wall6_start_y + south_wall6_end_y) / 2
                 ),
-                scale=Scale(0.05, 2.75, 1.00),
+                scale=Scale(0.05, south_wall6_end_y - south_wall6_start_y, 1.00),
             )
 
+            south_wall7_start_y = 4.025
+            west_wall_interior_y = self.measurements.west_wall_interior_y
             south_wall7 = Wall.create_with_new_body_in_world(
                 world=world,
                 name="south_wall7",
                 world_root_T_self=HomogeneousTransformationMatrix.from_xyz_rpy(
-                    x=-0.29025, y=5.16
+                    x=-0.29025, y=(south_wall7_start_y + west_wall_interior_y) / 2
                 ),
-                scale=Scale(0.05, 2.27, 1.00),
+                scale=Scale(0.05, west_wall_interior_y - south_wall7_start_y, 1.00),
             )
 
             east_wall = Wall.create_with_new_body_in_world(
@@ -1103,9 +1137,29 @@ class KitchenEnvironment(WorldSource):
                 world=world,
                 name="west_wall",
                 world_root_T_self=HomogeneousTransformationMatrix.from_xyz_rpy(
-                    x=(west_wall_start_x + west_wall_end_x) / 2, y=6.32, yaw=np.pi / 2
+                    x=(west_wall_start_x + west_wall_end_x) / 2,
+                    y=west_wall_interior_y + 0.025,
+                    yaw=np.pi / 2,
                 ),
                 scale=Scale(0.05, west_wall_end_x - west_wall_start_x, 3.00),
+            )
+
+            projection_start_x = self.measurements.west_wall_projection_start_x
+            projection_end_x = self.measurements.west_wall_projection_end_x
+            projection_interior_y = self.measurements.west_wall_projection_interior_y
+            Wall.create_with_new_body_in_world(
+                world=world,
+                name="west_wall_projection",
+                world_root_T_self=HomogeneousTransformationMatrix.from_xyz_rpy(
+                    x=(projection_start_x + projection_end_x) / 2,
+                    y=(projection_interior_y + west_wall_interior_y) / 2,
+                    yaw=np.pi / 2,
+                ),
+                scale=Scale(
+                    west_wall_interior_y - projection_interior_y,
+                    projection_end_x - projection_start_x,
+                    3.00,
+                ),
             )
 
             self.measurements.window_wall.create_in_world(world)
@@ -2478,7 +2532,7 @@ class KitchenEnvironment(WorldSource):
             dining_table_surface_height = self.measurements.dining_table_surface_height
             dining_table_pose = HomogeneousTransformationMatrix.from_xyz_rpy(
                 x=2.59975,
-                y=5.705,
+                y=self.measurements.dining_table_center_y,
                 z=dining_table_surface_height - dining_table_plate_thickness / 2,
             )
             dining_table = DiningTable.create_with_new_body_in_world(
@@ -2763,6 +2817,9 @@ class KitchenEnvironment(WorldSource):
         bathroom_width = (
             self.measurements.bathroom_floor_window_side_x - bathroom_start_x
         )
+        west_rooms_start_y = 3.625
+        west_rooms_length = self.measurements.west_wall_interior_y - west_rooms_start_y
+        west_rooms_center_y = west_rooms_start_y + west_rooms_length / 2
         kitchen_length = kitchen_end_y - self.measurements.kitchen_floor_start_y
 
         with world.modify_world():
@@ -2782,15 +2839,15 @@ class KitchenEnvironment(WorldSource):
 
             bed_room_floor_polytope = [
                 Point3(0, 0, 0),
-                Point3(0, 2.67, 0.0),
-                Point3(2.50, 2.67, 0.0),
+                Point3(0, west_rooms_length, 0.0),
+                Point3(2.50, west_rooms_length, 0.0),
                 Point3(2.50, 0, 0.0),
             ]
 
             office_floor_polytope = [
                 Point3(0, 0, 0),
-                Point3(0, 2.67, 0),
-                Point3(bathroom_width, 2.67, 0),
+                Point3(0, west_rooms_length, 0),
+                Point3(bathroom_width, west_rooms_length, 0),
                 Point3(bathroom_width, 0, 0),
             ]
 
@@ -2824,7 +2881,7 @@ class KitchenEnvironment(WorldSource):
                 world=world,
                 floor_polytope=bed_room_floor_polytope,
                 world_root_T_self=HomogeneousTransformationMatrix.from_xyz_rpy(
-                    x=0.96, y=4.96
+                    x=0.96, y=west_rooms_center_y
                 ),
             )
             bed_room = Bedroom(floor=bed_room_floor, name=PrefixedName("bed_room"))
@@ -2835,7 +2892,7 @@ class KitchenEnvironment(WorldSource):
                 world=world,
                 floor_polytope=office_floor_polytope,
                 world_root_T_self=HomogeneousTransformationMatrix.from_xyz_rpy(
-                    x=bathroom_start_x + bathroom_width / 2, y=4.96
+                    x=bathroom_start_x + bathroom_width / 2, y=west_rooms_center_y
                 ),
             )
             bathroom = Bathroom(floor=bathroom_floor, name=PrefixedName("bathroom"))

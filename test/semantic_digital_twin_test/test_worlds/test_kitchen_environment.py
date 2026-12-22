@@ -412,3 +412,63 @@ def test_wall_runs_into_the_curved_corner(
     ][axis]
 
     assert wall[1, axis] > corner_center - kitchen.measurements.curved_corner_radius
+
+
+@pytest.mark.parametrize("floor_name", ["bed_room_floor", "bathroom_floor"])
+def test_floor_reaches_the_west_wall(
+    kitchen: KitchenEnvironment, kitchen_world: World, floor_name: str
+) -> None:
+    """
+    No strip is left between a floor and the west wall, which lies at its measured
+    plane.
+    """
+    floor = collision_world_bounds(kitchen_world, floor_name)
+    wall = collision_world_bounds(kitchen_world, "west_wall")
+
+    assert np.isclose(wall[0, 1], kitchen.measurements.west_wall_interior_y)
+    assert np.isclose(floor[1, 1], wall[0, 1])
+
+
+def test_west_wall_projection_stands_between_its_measured_plane_and_the_wall(
+    kitchen: KitchenEnvironment, kitchen_world: World
+) -> None:
+    """
+    The projecting section of the west wall starts at its measured plane and reaches the
+    wall behind it.
+    """
+    projection = collision_world_bounds(kitchen_world, "west_wall_projection")
+    wall = collision_world_bounds(kitchen_world, "west_wall")
+
+    assert np.isclose(
+        projection[0, 1], kitchen.measurements.west_wall_projection_interior_y
+    )
+    assert np.isclose(projection[1, 1], wall[0, 1])
+
+
+def test_aisle_between_worktop_run_and_island_has_its_scanned_width(
+    kitchen_world: World,
+) -> None:
+    """
+    The cabinet fronts and the island corpus are 2.06 m apart in the laser scan of the
+    lab.
+    """
+    cabinet = collision_world_bounds(kitchen_world, "module_3_cabinet")
+    island = collision_world_bounds(kitchen_world, "sideboard_drawer_1_1")
+
+    assert island[0, 1] - cabinet[1, 1] == pytest.approx(2.06, abs=0.03)
+
+
+def test_upper_door_jamb_stands_at_its_measured_position(
+    kitchen: KitchenEnvironment, kitchen_world: World
+) -> None:
+    """
+    The upper jamb of the door lies at its measured position and the wall above it
+    starts there.
+    """
+    jamb = collision_world_bounds(kitchen_world, "south_wall5")
+    wall = collision_world_bounds(kitchen_world, "south_wall6")
+
+    assert np.isclose(
+        jamb[:, 1].mean(), kitchen.measurements.south_door_upper_jamb_center_y
+    )
+    assert np.isclose(wall[0, 1], jamb[0, 1])
