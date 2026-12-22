@@ -71,15 +71,15 @@ class GripperOpeningMissing(RoboKudoError, ValueError):
 @dataclass(kw_only=True)
 class SurfacePlaneMissing(RoboKudoError, LookupError):
     """
-    T-shirt keypoints are placed on the surface the shirt lies on, but no plane was
-    detected in the CAS.
+    What is found on a T-shirt is placed on the surface the shirt lies on, but no plane
+    was detected in the CAS.
     """
 
     def error_message(self) -> str:
-        return "No plane was detected to place the T-shirt's keypoints on."
+        return "No plane was detected for the T-shirt to lie on."
 
     def suggest_correction(self) -> str:
-        return "run a PlaneAnnotator before the TShirtKeypointAnnotator."
+        return "run a PlaneAnnotator before the annotators of T-shirts."
 
 
 @dataclass(kw_only=True)
@@ -107,3 +107,28 @@ class KeypointModelMismatch(RoboKudoError, ValueError):
 
     def suggest_correction(self) -> str:
         return "load a model trained on the garment keypoints, such as weights/garment_keypoints_2fold of robokudo_suturo."
+
+
+# %% cloth edges
+
+
+@dataclass(kw_only=True)
+class ClothMaskMissing(RoboKudoError, ValueError):
+    """
+    The outline of a cloth is traced on its mask, but the cloth was detected without
+    being segmented.
+    """
+
+    annotator_name: str
+    """
+    The name of the annotator that detected the cloth.
+    """
+
+    def error_message(self) -> str:
+        return f"The cloth detected by {self.annotator_name} has no mask."
+
+    def suggest_correction(self) -> str:
+        return (
+            "segment the detected objects, for example with the precision_mode of the "
+            "OpenVocabularyObjectDetectionAnnotator."
+        )
