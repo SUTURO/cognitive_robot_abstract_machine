@@ -12,6 +12,7 @@ from robokudo.descriptors.factories.cr_descriptor_factory import (
 )
 from robokudo.idioms import pipeline_init
 from robokudo.pipeline import Pipeline
+from robokudo.annotators.world_updating import WorldUpdatingAnnotator
 
 
 class AnalysisEngine(AnalysisEngineInterface):
@@ -23,15 +24,23 @@ class AnalysisEngine(AnalysisEngineInterface):
         return "storage"
 
     def implementation(self) -> Pipeline:
-        kinect_config = CollectionReaderDescriptorFactory.create_descriptor("kinect")
+        """
+        :return: A pipeline that reads and preprocesses Kinect camera data and stores it
+            with
+            :class:`StorageWriter`.
+        """
+        kinect_config = CollectionReaderDescriptorFactory.create_descriptor(
+            camera="kinect"
+        )
 
         seq = Pipeline()
         seq.add_children(
             [
                 pipeline_init(),
                 CollectionReaderAnnotator(descriptor=kinect_config),
-                ImagePreprocessorAnnotator("ImagePreprocessor"),
+                ImagePreprocessorAnnotator(name="ImagePreprocessor"),
                 StorageWriter(),
+                WorldUpdatingAnnotator(),
             ]
         )
         return seq

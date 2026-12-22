@@ -11,9 +11,9 @@ import operator
 import uuid
 from enum import Enum
 from abc import ABC, abstractmethod
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, fields, is_dataclass
 from functools import cached_property
-from inspect import isclass
+from inspect import getattr_static, isclass, isfunction
 from typing_extensions import (
     TYPE_CHECKING,
     Any,
@@ -25,6 +25,7 @@ from typing_extensions import (
     get_origin,
 )
 
+from krrood.symbol_graph.symbol_graph import SymbolGraph
 from krrood.class_diagrams.utils import get_type_hints_of_object
 from krrood.class_diagrams.call_arguments import CallArguments
 from krrood.class_diagrams.call_signature import CallSignature
@@ -55,18 +56,27 @@ from krrood.entity_query_language.exceptions import (
 )
 from krrood.entity_query_language.operators.comparator import Comparator
 from krrood.entity_query_language.operators.math_operations import MathOperator
-from krrood.entity_query_language.utils import T
+from krrood.entity_query_language.utils import (
+    T,
+    cartesian_product_while_passing_the_bindings_around,
+)
 from krrood.patterns.factory_and_kwargs import HasFactoryAndKwargs
+from krrood.patterns.dataclass_association_with_delegation import (
+    AssociationFamilyHandler,
+    DerivedAssociation,
+    TAssociationFamily,
+)
+from krrood.patterns.role import Role
 from krrood.entity_query_language.class_diagram_lookup import (
     get_field_type_endpoint,
     get_method_return_type,
-    get_wrapped_field,
 )
 
 if TYPE_CHECKING:
     from krrood.entity_query_language.operators.arithmetic import (
         ArithmeticOperation,
     )
+    from krrood.entity_query_language.query.match import Match
 
 
 def attribute_names_for_completion(type_: Any) -> set[str]:
@@ -156,9 +166,9 @@ class HasSymbolicOperations(Operand, Generic[T], ABC):
             raise SymbolicDunderAccessError(attribute_name=name)
         if self._is_own_name_(name=name):
             raise AttributeError(name)
-        return self._symbolic_expression_._get_mapped_variable_(
-            type_=Attribute, _attribute_name_=name
-        )
+        return self._symbolic_expression_._association_declaring_(
+            field_name=name
+        )._get_mapped_variable_(type_=Attribute, _attribute_name_=name)
 
     def __dir__(self) -> list[str]:
         """
@@ -181,8 +191,19 @@ class HasSymbolicOperations(Operand, Generic[T], ABC):
         )
 
     def __call__(self, *args, **kwargs) -> Call[T]:
+        """
+        Call the value with the given arguments, which reach the call as their values
+        where they are expressions.
+        """
+        call_type = (
+            CallWithExpressionArguments
+            if any(
+                isinstance(argument, Operand) for argument in (*args, *kwargs.values())
+            )
+            else CallWithValueArguments
+        )
         return self._symbolic_expression_._get_mapped_variable_(
-            type_=Call, _arguments_=CallArguments(positional=args, keyword=kwargs)
+            type_=call_type, _arguments_=CallArguments(positional=args, keyword=kwargs)
         )
 
     def __eq__(self, other) -> Comparator:
@@ -322,8 +343,86 @@ class HasSymbolicOperations(Operand, Generic[T], ABC):
         return hash(self._id_)
 
 
+# %% domain fields named like expression methods
+
+
+@dataclass(kw_only=True)
+class ExpressionMemberOrDomainField:
+    """
+    A public method or property of a variable that steps aside for a dataclass field of
+    the same name on the variable's value type: on such a variable the name reads that
+    field symbolically, like any other attribute of the value type.
+    """
+
+    member_name: str
+    """
+    The name the member and the field share.
+    """
+
+    member: Any
+    """
+    The method or property the name refers to when the value type declares no such
+    field.
+    """
+
+    def __get__(self, instance: CanBehaveLikeAVariable | None, owner: type) -> Any:
+        """
+        :return: The field of the instance's value type with the member's name where
+            that type declares one, otherwise the member.
+        """
+        if instance is None:
+            return self.member
+        value_type = instance._type_
+        if is_dataclass(value_type) and self.member_name in {
+            field_.name for field_ in fields(value_type)
+        }:
+            return instance._get_mapped_variable_(
+                type_=Attribute, _attribute_name_=self.member_name
+            )
+        return self.member.__get__(instance, owner)
+
+
+class DomainFieldsOverrideExpressionMembers(ABC):
+    """
+    An interface for variables whose value type may declare dataclass fields named like
+    a public method or property of :class:`SymbolicExpression`, such as ``first``; on
+    such a variable those names read the field.
+
+    .. note::
+        A public dataclass field of :class:`SymbolicExpression` could not step aside:
+        its value lives on the instance, where it is read before any class attribute.
+    """
+
+    def __init_subclass__(cls, **kwargs: Any) -> None:
+        """
+        Let a field of the value type take the name of every public method and property
+        of :class:`SymbolicExpression` that the subclass inherits without overriding it.
+        """
+        super().__init_subclass__(**kwargs)
+        for name in dir(SymbolicExpression):
+            member = getattr_static(SymbolicExpression, name)
+            if (
+                not name.startswith("_")
+                and (isfunction(member) or isinstance(member, property))
+                and getattr_static(cls, name, None) is member
+            ):
+                setattr(
+                    cls,
+                    name,
+                    ExpressionMemberOrDomainField(member_name=name, member=member),
+                )
+
+
+# %% variables
+
+
 @dataclass(kw_only=True, eq=False, repr=False)
-class CanBehaveLikeAVariable(Selectable[T], HasSymbolicOperations[T], ABC):
+class CanBehaveLikeAVariable(
+    DomainFieldsOverrideExpressionMembers,
+    Selectable[T],
+    HasSymbolicOperations[T],
+    ABC,
+):
     """
     An expression the symbolic operations attach to: it is the value they are built on,
     and it holds the mappings taken from it, so writing the same one twice gives one
@@ -348,6 +447,29 @@ class CanBehaveLikeAVariable(Selectable[T], HasSymbolicOperations[T], ABC):
         :return: This variable, which is what its own operations are built on.
         """
         return self
+
+    def _association_declaring_(self, *, field_name: str) -> CanBehaveLikeAVariable:
+        """
+        :param field_name: The name of an attribute read off this variable.
+        :return: The variable of this variable's roles or derived association that
+            declare the field, when this variable's class has no attribute of that name
+            and one of them declares it; this variable otherwise.
+        :raises DomainModellingSkillIssue: If the fields the roles and derived
+            associations of the class declare conflict.
+        """
+        if not isclass(self._type_):
+            return self
+        association_class = SymbolGraph().class_diagram.association_class_declaring(
+            clazz=self._type_, field_name=field_name
+        )
+        if association_class is None:
+            return self
+        return self._get_mapped_variable_(
+            type_=AssociationMapping.handler_of_association_class(
+                association_class=association_class
+            ),
+            _association_class_=association_class,
+        )
 
     @property
     def _expression_read_from_(self) -> CanBehaveLikeAVariable | None:
@@ -386,6 +508,9 @@ class CanBehaveLikeAVariable(Selectable[T], HasSymbolicOperations[T], ABC):
         instance = type_(_child_=self, **kwargs)
         self._known_mapped_variables_[cache_item] = instance
         return instance
+
+
+# %% mapped variables
 
 
 @dataclass(kw_only=True, eq=False, repr=False)
@@ -582,20 +707,26 @@ class MappedVariable(UnaryExpression, CanBehaveLikeAVariable[T], ABC):
         """
         raise ReadOnlyMapping(mapping=self)
 
-    def apply_mapping_on_external_root(self, *, instance: Any) -> T:
+    def apply_mapping_on_external_root(
+        self,
+        *,
+        instance: Any,
+        reached_values: dict[tuple[str, ...], Any] | None = None,
+    ) -> T:
         """
-        Follow this chain from a value outside query evaluation, applying each mapping
-        along the access path in turn.
+        Follow this chain from a value outside query evaluation.
 
         A pattern met along the way, such as a :class:`~krrood.entity_query_language.query.match.Match`,
-        stands for the instance it describes: an attribute of it is the value the pattern
-        states for that attribute.
+        stands for the instance it describes.
 
         .. warning::
             This is only for use cases where symbolic access is needed outside of EQL's
             query evaluation.
 
         :param instance: The value to follow the chain from.
+        :param reached_values: The values chains from the same instance reached, keyed
+            by the attributes leading to them, which this chain reuses and adds to;
+            ``None`` to share none.
         :return: The value the chain leads to.
         :raises MultipleValuesAlongAccessPath: If a step reaches more than one value,
             leaving the rest of the chain without one value to follow.
@@ -603,8 +734,25 @@ class MappedVariable(UnaryExpression, CanBehaveLikeAVariable[T], ABC):
             rest of the chain with nothing to follow.
         """
         current = instance
+        attributes_so_far = ()
         for domain_mapping in self._access_path_:
+            if attributes_so_far is not None and isinstance(domain_mapping, Attribute):
+                attributes_so_far = (
+                    *attributes_so_far,
+                    domain_mapping._attribute_name_,
+                )
+            else:
+                attributes_so_far = None
+            if (
+                reached_values is not None
+                and attributes_so_far is not None
+                and attributes_so_far in reached_values
+            ):
+                current = reached_values[attributes_so_far]
+                continue
             current = self._value_reached_by_(step=domain_mapping, instance=current)
+            if reached_values is not None and attributes_so_far is not None:
+                reached_values[attributes_so_far] = current
         return current
 
     def _value_reached_by_(self, *, step: MappedVariable, instance: Any) -> Any:
@@ -639,7 +787,9 @@ class MappedVariable(UnaryExpression, CanBehaveLikeAVariable[T], ABC):
 
 
 @dataclass(kw_only=True, eq=False, repr=False)
-class SingleValueMapping(MappedVariable[T], GroundTermExpression[GroundTermType], ABC):
+class SingleValueMapping(
+    MappedVariable[T], GroundTermExpression[GroundTermType, T], ABC
+):
     """
     A mapping that reaches a single value, fully determined by the expression it is
     applied to and its own arguments.
@@ -688,6 +838,17 @@ class Attribute(SingleValueMapping[T, AttributeTerm]):
     The name of the attribute.
     """
 
+    def _values_stated_by_pattern_(self, *, pattern: Match) -> list[Any]:
+        """
+        Overrides :meth:`SymbolicExpression._values_stated_by_pattern_`: what every
+        pattern stated for the owner states for this attribute.
+        """
+        return [
+            stated._kwargs_[self._attribute_name_]
+            for stated in pattern._patterns_at_(expression=self._child_)
+            if self._attribute_name_ in stated._kwargs_
+        ]
+
     @cached_property
     def _owner_class_(self) -> type | None:
         """
@@ -709,7 +870,9 @@ class Attribute(SingleValueMapping[T, AttributeTerm]):
         """
         if not isinstance(self._owner_class_, type):
             return DeclaredValueKind.UNDECLARED
-        wrapped_field = get_wrapped_field(self._owner_class_, self._attribute_name_)
+        wrapped_field = SymbolGraph().class_diagram.find_field(
+            clazz=self._owner_class_, name=self._attribute_name_
+        )
         if wrapped_field is None:
             return DeclaredValueKind.UNDECLARED
         return wrapped_field.declared_value_kind
@@ -813,9 +976,20 @@ class IndexByValue(Index[T], SingleValueMapping[T, IndexTerm]):
     def _set_child_instance_value_(self, *, instance: Any, value: Any):
         instance[self._key_] = value
 
+    def _values_stated_by_pattern_(self, *, pattern: Match) -> list[Any]:
+        """
+        Overrides :meth:`SymbolicExpression._values_stated_by_pattern_`: the element
+        under the key of every list or tuple the pattern states for the indexed value.
+        """
+        return [
+            collection[self._key_]
+            for collection in pattern._stated_values_at_(expression=self._child_)
+            if isinstance(collection, (list, tuple))
+        ]
+
 
 @dataclass(kw_only=True, eq=False, repr=False)
-class IndexByExpression(Index[T], GroundTermExpression[IndexTerm]):
+class IndexByExpression(Index[T], GroundTermExpression[IndexTerm, T]):
     """
     Indexing by a key that is itself an expression, which reaches one element per value
     that expression takes.
@@ -850,22 +1024,19 @@ class IndexByExpression(Index[T], GroundTermExpression[IndexTerm]):
 
 
 @dataclass(kw_only=True, eq=False, repr=False)
-class Call(SingleValueMapping[T, CallTerm]):
+class Call(MappedVariable[T], ABC):
     """
     A variable created through a function call operation on its child variable.
+
+    What the arguments are decides how many values the call reaches, so the two kinds
+    are separate: see :class:`CallWithValueArguments` and
+    :class:`CallWithExpressionArguments`.
     """
 
     _arguments_: CallArguments = field(default_factory=CallArguments)
     """
-    The arguments the called value is called with.
+    The arguments the called value is called with, as they were written.
     """
-
-    def _ground_term_(self, *, operand_values: tuple[Any, ...]) -> CallTerm:
-        (callee,) = operand_values
-        return CallTerm.from_call(callee=callee, arguments=self._arguments_)
-
-    def _rebuild_on_(self, *, child: CanBehaveLikeAVariable) -> MappedVariable:
-        return child._get_mapped_variable_(type_=Call, _arguments_=self._arguments_)
 
     @property
     def _name_(self):
@@ -897,6 +1068,232 @@ class Call(SingleValueMapping[T, CallTerm]):
             self._type_ = get_method_return_type(
                 self._child_._owner_class_, self._child_._attribute_name_
             )
+
+
+@dataclass(kw_only=True, eq=False, repr=False)
+class CallWithValueArguments(Call[T], SingleValueMapping[T, CallTerm]):
+    """
+    A call whose arguments are all plain values, which reaches the one value the call
+    returns.
+    """
+
+    def _ground_term_(self, *, operand_values: tuple[Any, ...]) -> CallTerm:
+        (callee,) = operand_values
+        return CallTerm.from_call(callee=callee, arguments=self._arguments_)
+
+    def _rebuild_on_(self, *, child: CanBehaveLikeAVariable) -> MappedVariable:
+        return child._get_mapped_variable_(
+            type_=CallWithValueArguments, _arguments_=self._arguments_
+        )
+
+
+@dataclass(kw_only=True, eq=False, repr=False)
+class CallWithExpressionArguments(Call[T], GroundTermExpression[CallTerm, T]):
+    """
+    A call some of whose arguments are expressions, which reaches one value per
+    combination of the values those expressions take in the current bindings.
+    """
+
+    _expression_arguments_: CallArguments = field(init=False)
+    """
+    The arguments as they are evaluated: :attr:`_arguments_` with each argument that
+    stands for an expression replaced by that expression's node in this call's graph.
+    """
+
+    def __post_init__(self) -> None:
+        """
+        Attach the expressions among the arguments as children of this call.
+        """
+        super().__post_init__()
+        self._expression_arguments_ = self._arguments_.apply_to_each_argument(
+            function=lambda argument: self._embedded_argument_(argument=argument)
+        )
+
+    def _embedded_argument_(self, *, argument: Any) -> Any:
+        """
+        :param argument: One argument as it was written.
+        :return: The node of the expression the argument stands for, attached as a child
+            of this call, or the argument itself when it is a plain value.
+        """
+        if not isinstance(argument, Operand):
+            return argument
+        (embedded,) = self._update_children_(argument)
+        return embedded
+
+    @property
+    def _arguments_that_are_expressions_(self) -> tuple[SymbolicExpression, ...]:
+        """
+        The expressions among the arguments, positional ones first.
+        """
+        return tuple(
+            argument
+            for argument in (
+                *self._expression_arguments_.positional,
+                *self._expression_arguments_.keyword.values(),
+            )
+            if isinstance(argument, SymbolicExpression)
+        )
+
+    def _call_term_(self, *, bindings: Bindings) -> CallTerm:
+        """
+        :param bindings: Bindings that hold a value for the called child and for every
+            expression among the arguments.
+        :return: The call of the bound child, with each expression among the arguments
+            replaced by its bound value.
+        """
+        return CallTerm.from_call(
+            callee=bindings[self._child_._id_],
+            arguments=self._expression_arguments_.apply_to_each_argument(
+                function=lambda argument: (
+                    bindings[argument._id_]
+                    if isinstance(argument, SymbolicExpression)
+                    else argument
+                )
+            ),
+        )
+
+    @property
+    def _ground_term_operands_(self) -> tuple[SymbolicExpression, ...]:
+        return self._child_, *self._arguments_that_are_expressions_
+
+    def _ground_term_(self, *, operand_values: tuple[Any, ...]) -> CallTerm:
+        return self._call_term_(
+            bindings={
+                operand._id_: value
+                for operand, value in zip(self._ground_term_operands_, operand_values)
+            }
+        )
+
+    def _values_returned_(self, *, bindings: Bindings) -> Iterable[T]:
+        """
+        :param bindings: Bindings that hold a value for the called child and for every
+            expression among the arguments.
+        :return: The value the call returns with those arguments, or nothing when the
+            state the evaluation reads gives the call no value.
+        """
+        term_value = EvaluationContext.current_value_of_term(
+            term=self._call_term_(bindings=bindings)
+        )
+        if term_value is not None:
+            yield term_value.value
+
+    def _evaluate__(
+        self,
+        *,
+        sources: OperationResult,
+    ) -> Iterable[OperationResult]:
+        """
+        Overrides :meth:`MappedVariable._evaluate__`: the bindings the arguments take
+        are kept in each result.
+        """
+        for operands_result in cartesian_product_while_passing_the_bindings_around(
+            self._ground_term_operands_, sources
+        ):
+            for value in self._values_returned_(bindings=operands_result.bindings):
+                yield self._build_operation_result_(
+                    bindings=operands_result.bindings | {self._id_: value},
+                    child_result=operands_result,
+                )
+
+    def _apply_mapping_(
+        self, *, value: Any, sources: OperationResult | None = None
+    ) -> Iterable[T]:
+        for argument_result in cartesian_product_while_passing_the_bindings_around(
+            self._arguments_that_are_expressions_, sources
+        ):
+            yield from self._values_returned_(
+                bindings=argument_result.bindings | {self._child_._id_: value}
+            )
+
+    def _rebuild_on_(self, *, child: CanBehaveLikeAVariable) -> MappedVariable:
+        return child._get_mapped_variable_(
+            type_=CallWithExpressionArguments, _arguments_=self._arguments_
+        )
+
+    def _replace_child_field_(
+        self, *, old_child: SymbolicExpression, new_child: SymbolicExpression
+    ) -> None:
+        """
+        Extends :meth:`UnaryExpression._replace_child_field_` to the expressions among
+        the arguments.
+        """
+        super()._replace_child_field_(old_child=old_child, new_child=new_child)
+        self._expression_arguments_ = (
+            self._expression_arguments_.apply_to_each_argument(
+                function=lambda argument: (
+                    new_child
+                    if isinstance(argument, SymbolicExpression)
+                    and argument._id_ == old_child._id_
+                    else argument
+                )
+            )
+        )
+
+
+@dataclass(kw_only=True, eq=False, repr=False)
+class AssociationMapping(
+    MappedVariable[T], AssociationFamilyHandler[TAssociationFamily], ABC
+):
+    """
+    A variable whose values are the associations of one class that its child's value
+    has, so that the fields the association class declares read as fields of the child.
+    """
+
+    _association_class_: type[TAssociationFamily]
+    """
+    The class of the associations reached.
+    """
+
+    @property
+    def _name_(self) -> str:
+        """
+        The name of the child, so the fields of an association are named as if they were
+        read off the child itself.
+        """
+        return self._child_._name_
+
+    def _update_type_(self) -> None:
+        """
+        The class of the associations reached, whatever the type of the child.
+        """
+        self._type_ = self._association_class_
+
+    def _rebuild_on_(self, *, child: CanBehaveLikeAVariable) -> MappedVariable:
+        return child._get_mapped_variable_(
+            type_=type(self), _association_class_=self._association_class_
+        )
+
+
+@dataclass(kw_only=True, eq=False, repr=False)
+class DerivedAssociationValue(
+    SingleValueMapping[T, CallTerm], AssociationMapping[T, DerivedAssociation]
+):
+    """
+    A variable whose value is the derived association of one class that its child's
+    value has, built from that value.
+    """
+
+    def _ground_term_(self, *, operand_values: tuple[Any, ...]) -> CallTerm:
+        (value,) = operand_values
+        return CallTerm.from_call(
+            callee=self._association_class_.from_instance,
+            arguments=CallArguments(keyword={"instance": value}),
+        )
+
+
+@dataclass(kw_only=True, eq=False, repr=False)
+class TakenRole(AssociationMapping[T, Role]):
+    """
+    A variable whose values are the roles of one class that its child's value takes,
+    roles of the subclasses of that class included.
+    """
+
+    def _apply_mapping_(
+        self, *, value: Any, sources: OperationResult | None = None
+    ) -> Iterable[T]:
+        yield from Role.yield_taker_roles_of_type(
+            role_taker=value, role_types=self._association_class_
+        )
 
 
 @dataclass(kw_only=True, frozen=True)

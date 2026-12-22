@@ -11,6 +11,7 @@ import numpy as np
 from cramph.node import StatechartNode
 from coraplex.robot_plans.actions.base import SequentialAction
 from cramph.composites import Parallel
+from cramph.world_access import WorldAccess
 from giskardpy.motion_statechart.mixins import HasGoalPoseParameter
 from coraplex.robot_plans.mixins import (
     GraspPoseSequence,
@@ -35,7 +36,7 @@ from semantic_digital_twin.grasping.grasp_candidates import GraspCandidate
 from semantic_digital_twin.robots.exceptions import MissingMobileBaseError
 from semantic_digital_twin.robots.robot_part_mixins import HasMobileBase
 from krrood.patterns.field_metadata import JSONMetadata
-from krrood_spatial_math.spatial_types import Pose, RotationMatrix
+from krrood_spatial_math.spatial_types import Pose3Dimensional, RotationMatrix
 
 # %% placing a held object
 
@@ -115,7 +116,7 @@ class PlaceAction(
                 nodes=[
                     self.gripper_goal_type.create_gripper_goal(
                         configuration=self.arm.end_effector.default_configuration(
-                            GripperState.OPEN,
+                            state_type=GripperState.OPEN,
                             finger_velocity=self.max_release_opening_velocity,
                         )
                     ),
@@ -136,10 +137,29 @@ class PlaceAction(
         ]
 
     @property
-    def variable_poses(self) -> list[Pose]:
+    def variable_poses(self) -> list[Pose3Dimensional]:
+        """
+        Differs from
+        :attr:`~coraplex.robot_plans.mixins.HasVariablePoses.variable_poses` in holding
+        no pose before this place expanded.
+        """
+        if self._tool_goals is None:
+            return []
         return self._tool_goals.poses
 
-    def placed_object_pose(self) -> Pose:
+    def compute_world_access(self) -> WorldAccess:
+        """
+        Differs from :meth:`~cramph.node.StatechartNode.compute_world_access` in also
+        reading where :attr:`graspable` is attached, since the grasp it releases is
+        measured there when it starts.
+        """
+        return (
+            super()
+            .compute_world_access()
+            .union_with(other=WorldAccess(read_frames=frozenset({self.graspable.root})))
+        )
+
+    def placed_object_pose(self) -> Pose3Dimensional:
         """
         :return: Where :attr:`graspable` is put down, which is :attr:`goal_pose`.
         """
@@ -154,14 +174,16 @@ class PlaceAction(
         super().on_start()
         end_effector = self.arm.end_effector
         grasp = GraspCandidate(
-            self.graspable,
-            end_effector.body_T_grasp(
+            graspable=self.graspable,
+            grasp_pose=end_effector.body_T_grasp(
                 body=self.graspable.root,
                 tool_P_grasp=end_effector.tool_P_grasp_when_closed,
             ),
         )
         place_sequence = self.grasp_pose_sequence(
-            reference_T_grasp=grasp.moved_to(self.placed_object_pose()),
+            reference_T_grasp=grasp.moved_to(
+                reference_T_object=self.placed_object_pose()
+            ),
             end_effector=end_effector,
             grasp_candidate=grasp,
         )
@@ -188,7 +210,7 @@ class ForwardReachingPlaceAction(PlaceAction):
     Beyond that, the object is put down turned as it is held.
     """
 
-    def placed_object_pose(self) -> Pose:
+    def placed_object_pose(self) -> Pose3Dimensional:
         """
         Differs from :meth:`PlaceAction.placed_object_pose` in the yaw, which points the
         gripper the way the base faces.
@@ -198,16 +220,19 @@ class ForwardReachingPlaceAction(PlaceAction):
         if not isinstance(self.robot, HasMobileBase):
             raise MissingMobileBaseError(robot_part=self.robot)
         root = self.world.root
-        root_T_goal = self.world.transform(self.goal_pose, root)
+        root_T_goal = self.world.transform(
+            spatial_object=self.goal_pose, target_frame=root
+        )
         roll, pitch, _ = root_T_goal.rotation_matrix.rpy
         upright_R_object = RotationMatrix.from_rpy(roll=roll, pitch=pitch).to_np()
         object_V_approach = self.world.transform(
-            self.arm.end_effector.approach_axis, self.graspable.root
+            spatial_object=self.arm.end_effector.approach_axis,
+            target_frame=self.graspable.root,
         ).to_np()
         upright_V_approach = upright_R_object @ object_V_approach
         mobile_base = self.robot.mobile_base
         _, _, heading = (
-            mobile_base.root.global_transform.rotation_matrix @ mobile_base.base_R_front
+            mobile_base.root.global_transform.rotation @ mobile_base.base_R_front
         ).rpy
         slope = np.arctan2(
             abs(upright_V_approach[2]), np.hypot(*upright_V_approach[:2])
@@ -218,7 +243,7 @@ class ForwardReachingPlaceAction(PlaceAction):
             )
         else:
             _, _, yaw = self.graspable.root.global_pose.rotation_matrix.rpy
-        return Pose.from_xyz_rpy(
+        return Pose3Dimensional.from_xyz_rpy(
             x=root_T_goal.x,
             y=root_T_goal.y,
             z=root_T_goal.z,

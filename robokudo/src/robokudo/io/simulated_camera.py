@@ -193,12 +193,12 @@ class SimulatedCameraPublisher:
             header=header,
             format=CompressedImageFormat.DEPTH,
             data=bytes(struct.calcsize("iff"))
-            + cv2.imencode(".png", RayTracer.convert_depth_to_millimeters(depth))[
+            + cv2.imencode(".png", RayTracer.convert_depth_to_millimeters(depth_in_meters=depth))[
                 1
             ].tobytes(),
         )
         camera_info = RosCameraModelAdapter.to_camera_info(
-            PinholeCameraModel.from_field_of_view(
+            camera_model=PinholeCameraModel.from_field_of_view(
                 resolution=resolution, field_of_view=self.camera.field_of_view
             ),
             frame_id=self.frames.tf_from,
@@ -277,8 +277,8 @@ class RoboKudoSimulatedPerception(SimulatedPerception):
     def mount_cameras(self, *, world: World) -> None:
         MujocoCamera.mount(camera=self._find_camera(world=world))
         answer_frame = self.camera_frames.tf_to
-        if not world.is_kinematic_structure_entity_in_world_by_name(answer_frame):
-            BodySpecification(answer_frame).spawn(world)
+        if not world.is_kinematic_structure_entity_in_world_by_name(name=answer_frame):
+            BodySpecification(name=answer_frame).spawn(world=world)
 
     def start_perceiving(self, *, simulation: MujocoSim, ros_node: Node) -> None:
         camera = self._find_camera(world=simulation.world)
@@ -314,7 +314,7 @@ class RoboKudoSimulatedPerception(SimulatedPerception):
         :raises CameraTypeNotInWorld: If ``world`` holds no camera of the type.
         :raises CameraAnnotationAmbiguous: If ``world`` holds several.
         """
-        cameras = world.get_semantic_annotations_by_type(self.camera_type)
+        cameras = world.get_semantic_annotations_by_type(semantic_annotation_type=self.camera_type)
         if not cameras:
             raise CameraTypeNotInWorld(camera_type=self.camera_type)
         if len(cameras) > 1:

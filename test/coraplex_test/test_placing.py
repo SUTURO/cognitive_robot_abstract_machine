@@ -23,9 +23,11 @@ from semantic_digital_twin.robots.exceptions import MissingMobileBaseError
 from semantic_digital_twin.robots.pr2 import PR2
 from semantic_digital_twin.robots.robot_parts import Arm
 from semantic_digital_twin.robots.tracy import Tracy
-from krrood_spatial_math.spatial_types import HomogeneousTransformationMatrix
+from krrood_spatial_math.spatial_types import (
+    HomogeneousTransformationMatrix3Dimensional,
+)
 from semantic_digital_twin.semantic_annotations.semantic_annotations import Milk
-from krrood_spatial_math.spatial_types import Pose, Vector3
+from krrood_spatial_math.spatial_types import Pose3Dimensional, Vector3Dimensional
 from semantic_digital_twin.world_description.connections import FixedConnection
 from semantic_digital_twin.world_description.geometry import Box, Scale
 from semantic_digital_twin.world_description.shape_collection import ShapeCollection
@@ -60,14 +62,20 @@ def pr2_holding_milk(simple_pr2_context):
     extensions it acts in.
     """
     world, robot, extensions = simple_pr2_context
-    milk_body = world.get_body_by_name("milk.stl")
+    milk_body = world.get_body_by_name(name="milk.stl")
     milk = Milk(root=milk_body)
     tool_frame = robot.left_arm.end_effector.tool_frame
     with world.modify_world():
-        world.move_branch(milk_body, tool_frame)
-        world.add_semantic_annotation(milk)
-    milk_body.parent_connection.origin = HomogeneousTransformationMatrix.from_xyz_rpy(
-        *HELD_AT, yaw=HELD_YAW, reference_frame=tool_frame
+        world.move_branch(branch_root=milk_body, new_parent=tool_frame)
+        world.add_semantic_annotation(semantic_annotation=milk)
+    milk_body.parent_connection.origin = (
+        HomogeneousTransformationMatrix3Dimensional.from_xyz_rpy(
+            x=HELD_AT[0],
+            y=HELD_AT[1],
+            z=HELD_AT[2],
+            yaw=HELD_YAW,
+            reference_frame=tool_frame,
+        )
     )
     world.notify_state_change()
     return world, robot, milk, extensions
@@ -101,12 +109,13 @@ def _root_T_placed_object(place: PlaceAction) -> np.ndarray:
     tool_goal = _tool_goals_of(place)[1].goal_pose
     root_T_tool = (
         place.world.compute_forward_kinematics_np(
-            place.world.root, tool_goal.reference_frame
+            root=place.world.root, tip=tool_goal.reference_frame
         )
         @ tool_goal.evaluate()
     )
     tool_T_object = place.world.transform(
-        place.graspable.root.global_transform, place.arm.end_effector.tool_frame
+        spatial_object=place.graspable.root.global_transform,
+        target_frame=place.arm.end_effector.tool_frame,
     )
     return root_T_tool @ tool_T_object.to_np()
 
@@ -124,14 +133,16 @@ def test_a_place_puts_the_held_object_on_the_target_however_it_is_held(
     actually holds it at.
     """
     world, robot, milk, extensions = pr2_holding_milk
-    target = Pose.from_xyz_rpy(1.2, 0.4, 0.9, yaw=np.pi / 4, reference_frame=world.root)
+    target = Pose3Dimensional.from_xyz_rpy(
+        x=1.2, y=0.4, z=0.9, yaw=np.pi / 4, reference_frame=world.root
+    )
     place = _start(
         PlaceAction(arm=robot.left_arm, graspable=milk, goal_pose=target),
         extensions,
     )
 
     np.testing.assert_allclose(
-        _root_T_placed_object(place), target.homogeneous_matrix.to_np(), atol=1e-9
+        _root_T_placed_object(place), target.to_coordinate_change().to_np(), atol=1e-9
     )
 
 
@@ -142,12 +153,17 @@ def _hold_upright(robot: PR2, milk: Milk) -> None:
     """
     world = robot._world
     tool_frame = robot.left_arm.end_effector.tool_frame
-    world_T_milk = HomogeneousTransformationMatrix.from_xyz_rpy(
-        *tool_frame.global_pose.position.to_np()[:3],
+    x, y, z = tool_frame.global_pose.position.to_np()[:3]
+    world_T_milk = HomogeneousTransformationMatrix3Dimensional.from_xyz_rpy(
+        x=x,
+        y=y,
+        z=z,
         yaw=HELD_YAW,
         reference_frame=world.root,
     )
-    milk.root.parent_connection.origin = world.transform(world_T_milk, tool_frame)
+    milk.root.parent_connection.origin = world.transform(
+        spatial_object=world_T_milk, target_frame=tool_frame
+    )
     world.notify_state_change()
 
 
@@ -161,16 +177,20 @@ def test_a_forward_reaching_place_points_the_gripper_the_way_the_robot_faces(
     """
     world, robot, milk, extensions = pr2_holding_milk
     heading = np.pi / 3
-    robot.root.parent_connection.origin = HomogeneousTransformationMatrix.from_xyz_rpy(
-        yaw=heading, reference_frame=world.root
+    robot.root.parent_connection.origin = (
+        HomogeneousTransformationMatrix3Dimensional.from_xyz_rpy(
+            yaw=heading, reference_frame=world.root
+        )
     )
-    world.get_connection_by_name("l_wrist_flex_joint").position = -0.5
+    world.get_connection_by_name(name="l_wrist_flex_joint").position = -0.5
     world.notify_state_change()
     _hold_upright(robot, milk)
-    target = Pose.from_xyz_rpy(
-        0.6, 0.1, 0.9, roll=0.1, yaw=2.0, reference_frame=robot.root
+    target = Pose3Dimensional.from_xyz_rpy(
+        x=0.6, y=0.1, z=0.9, roll=0.1, yaw=2.0, reference_frame=robot.root
     )
-    root_T_target = world.transform(target, world.root).to_np()
+    root_T_target = world.transform(
+        spatial_object=target, target_frame=world.root
+    ).to_np()
     place = _start(
         ForwardReachingPlaceAction(
             arm=robot.left_arm, graspable=milk, goal_pose=target
@@ -180,7 +200,8 @@ def test_a_forward_reaching_place_points_the_gripper_the_way_the_robot_faces(
 
     root_T_milk = _root_T_placed_object(place)
     milk_V_approach = world.transform(
-        robot.left_arm.end_effector.approach_axis, milk.root
+        spatial_object=robot.left_arm.end_effector.approach_axis,
+        target_frame=milk.root,
     ).to_np()
     root_V_approach = root_T_milk @ milk_V_approach
 
@@ -205,11 +226,13 @@ def test_a_forward_reaching_place_keeps_the_turn_of_an_object_held_steeply(
     the object is put down turned the way it is held.
     """
     world, robot, milk, extensions = pr2_holding_milk
-    world.get_connection_by_name("l_forearm_roll_joint").position = forearm_roll
-    world.get_connection_by_name("l_wrist_flex_joint").position = wrist_flex
+    world.get_connection_by_name(name="l_forearm_roll_joint").position = forearm_roll
+    world.get_connection_by_name(name="l_wrist_flex_joint").position = wrist_flex
     world.notify_state_change()
     _hold_upright(robot, milk)
-    target = Pose.from_xyz_rpy(1.2, 0.4, 0.9, reference_frame=world.root)
+    target = Pose3Dimensional.from_xyz_rpy(
+        x=1.2, y=0.4, z=0.9, reference_frame=world.root
+    )
 
     place = _start(
         ForwardReachingPlaceAction(
@@ -218,8 +241,8 @@ def test_a_forward_reaching_place_keeps_the_turn_of_an_object_held_steeply(
         extensions,
     )
 
-    expected = Pose.from_xyz_rpy(
-        1.2, 0.4, 0.9, yaw=HELD_YAW, reference_frame=world.root
+    expected = Pose3Dimensional.from_xyz_rpy(
+        x=1.2, y=0.4, z=0.9, yaw=HELD_YAW, reference_frame=world.root
     )
     np.testing.assert_allclose(
         _root_T_placed_object(place), expected.to_np(), atol=1e-9
@@ -231,24 +254,24 @@ def test_a_forward_reaching_place_is_refused_for_a_robot_without_a_base(tracy_wo
     A robot that cannot drive has no direction it faces.
     """
     world = deepcopy(tracy_world)
-    tracy = world.get_semantic_annotations_by_type(Tracy)[0]
+    tracy = world.get_semantic_annotations_by_type(semantic_annotation_type=Tracy)[0]
     milk = Milk(
         root=Body(
-            name=PrefixedName("milk"),
-            collision=ShapeCollection([Box(scale=Scale(0.05, 0.05, 0.2))]),
+            name=PrefixedName(name="milk"),
+            collision=ShapeCollection(shapes=[Box(scale=Scale(x=0.05, y=0.05, z=0.2))]),
         )
     )
     with world.modify_world():
         world.add_connection(
-            FixedConnection(
+            connection=FixedConnection(
                 parent=tracy.left_arm.end_effector.tool_frame, child=milk.root
             )
         )
-        world.add_semantic_annotation(milk)
+        world.add_semantic_annotation(semantic_annotation=milk)
     place = ForwardReachingPlaceAction(
         arm=tracy.left_arm,
         graspable=milk,
-        goal_pose=Pose(reference_frame=world.root),
+        goal_pose=Pose3Dimensional(reference_frame=world.root),
     )
 
     with pytest.raises(MissingMobileBaseError):
@@ -261,15 +284,17 @@ def test_a_place_runs_the_grasp_backwards(pr2_holding_milk):
     and leaves the way a pick-up would approach it.
     """
     world, robot, milk, extensions = pr2_holding_milk
-    target = Pose.from_xyz_rpy(1.2, 0.4, 0.9, reference_frame=world.root)
+    target = Pose3Dimensional.from_xyz_rpy(
+        x=1.2, y=0.4, z=0.9, reference_frame=world.root
+    )
     place = _start(
         PlaceAction(arm=robot.left_arm, graspable=milk, goal_pose=target),
         extensions,
     )
     end_effector = robot.left_arm.end_effector
-    grasp = GraspCandidate(milk, end_effector.held_body_T_grasp)
+    grasp = GraspCandidate(graspable=milk, grasp_pose=end_effector.held_body_T_grasp)
     poses = place.grasp_pose_sequence(
-        reference_T_grasp=grasp.moved_to(target),
+        reference_T_grasp=grasp.moved_to(reference_T_object=target),
         end_effector=end_effector,
         grasp_candidate=grasp,
     )
@@ -292,8 +317,8 @@ def test_a_place_leaves_the_object_standing_on_the_target(pr2_holding_milk):
     """
     world, robot, milk, extensions = pr2_holding_milk
     # Beside and below where the milk is held, so the arm can reach it from there.
-    target = Pose(
-        position=milk.root.global_pose.position + Vector3(0.0, 0.05, -0.05),
+    target = Pose3Dimensional(
+        position=milk.root.global_pose.position + Vector3Dimensional(0.0, 0.05, -0.05),
         orientation=milk.root.global_pose.orientation,
         reference_frame=world.root,
     )
@@ -321,8 +346,10 @@ def test_a_place_after_an_underspecified_pick_up_joins_the_statechart(
     built nothing holds the object and no pick-up says how it will be held.
     """
     world, robot, extensions = pr2_apartment_context
-    milk = world.get_semantic_annotations_by_type(Milk)[0]
-    target = Pose.from_xyz_rpy(1.2, 0.4, 0.9, reference_frame=world.root)
+    milk = world.get_semantic_annotations_by_type(semantic_annotation_type=Milk)[0]
+    target = Pose3Dimensional.from_xyz_rpy(
+        x=1.2, y=0.4, z=0.9, reference_frame=world.root
+    )
 
     pick_up = a(PickUpAction)(
         grasp_candidate=milk.grasp_candidates()[0], arm=robot.left_arm
@@ -350,8 +377,10 @@ def test_place_moves_only_the_arm_it_is_given(pr2_apartment_context):
     alone.
     """
     world, robot, extensions = pr2_apartment_context
-    milk = world.get_semantic_annotations_by_type(Milk)[0]
-    target = Pose.from_xyz_rpy(1.2, 0.4, 0.9, reference_frame=world.root)
+    milk = world.get_semantic_annotations_by_type(semantic_annotation_type=Milk)[0]
+    target = Pose3Dimensional.from_xyz_rpy(
+        x=1.2, y=0.4, z=0.9, reference_frame=world.root
+    )
     place = PlaceAction(arm=robot.right_arm, graspable=milk, goal_pose=target)
     expand(Sequence(nodes=[place]), extensions)
 
