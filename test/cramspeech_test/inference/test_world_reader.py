@@ -28,6 +28,7 @@ from semantic_digital_twin.robots.robot_parts import EndEffector
 from semantic_digital_twin.semantic_annotations.mixins import HasRootBody
 from semantic_digital_twin.semantic_annotations.semantic_annotations import (
     Apple,
+    Banana,
     Bathroom,
     Bed,
     Bedroom,
@@ -312,25 +313,31 @@ def test_object_is_at_the_furniture_around_or_below_it(
 @pytest.mark.parametrize(
     "items",
     [
-        pytest.param(((Apple, 0.87), (Bowl, 0.77)), id="on a bowl"),
-        pytest.param(((Apple, 0.9), (Bowl, 0.77)), id="above a bowl"),
-        pytest.param(((Apple, 0.8), (Apple, 0.79)), id="overlapping a second apple"),
+        pytest.param(((Apple, 2, 0.87), (Bowl, 2, 0.77)), id="on a bowl"),
+        pytest.param(((Apple, 2, 0.9), (Bowl, 2, 0.77)), id="above a bowl"),
+        pytest.param(
+            ((Apple, 2, 0.8), (Apple, 2, 0.79)), id="overlapping a second apple"
+        ),
+        pytest.param(
+            ((Banana, 2.54, 0.87), (Apple, 2.46, 0.77)),
+            id="overhanging an apple at the edge",
+        ),
     ],
 )
 def test_object_is_where_the_object_below_it_is(
-    items: tuple[tuple[type[HasRootBody], float], ...],
+    items: tuple[tuple[type[HasRootBody], float, float], ...],
 ) -> None:
     """
     An object that touches at most another one, or that overlaps it as when perception
     sees one apple twice, is at the table the other one stands on.
     """
     world = create_furnished_world()
-    for index, (item_class, height) in enumerate(items):
+    for index, (item_class, x, height) in enumerate(items):
         add_box(
             world=world,
             item_class=item_class,
             name=f"{item_class.__name__}_{index}",
-            center=(2, 0, height),
+            center=(x, 0, height),
             size=(0.1, 0.1, 0.1),
         )
 
