@@ -239,6 +239,49 @@ spelled there, and it accepts any other drink too.
 The [human-robot interaction demo](demo/human_robot_interaction/README.md) uses it: Toya
 welcomes guests and introduces them to each other, speaking through the robot over ROS.
 
+## Carrying out a plan
+
+`StepMapper` turns the steps of a plan into coraplex actions, one step after the other, since what
+a step needs depends on what the world looks like by then. It needs the extra `execution` and a
+ROS 2 installation, which coraplex uses:
+
+```python
+from cramspeech.execution.introduction import RobotIntroduction
+from cramspeech.execution.named_world import NamedWorld
+from cramspeech.execution.step_mapper import StepMapper
+from cramspeech.planning_core.plan_language import InstructionPlan, SayStep, SayToken
+
+snapshot = NamedWorld(world=world).read_snapshot()     # what the plan has to be written for
+plan = InstructionPlan.read_python_text(text=text_of_the_plan)
+
+for command in plan.commands:
+    mapper = StepMapper(
+        context=context,                               # the world and the robot
+        operator=operator,                             # the Human who gives the instructions
+        introduction=RobotIntroduction(
+            greeting="Hello!",
+            about_myself="I am Toya.",
+            team_name="We are team SUTURO.",
+            team_country="We are from Germany.",
+            team_affiliation="We are from the University of Bremen.",
+        ),
+    )
+    for step in command.steps:
+        actions = mapper.create_actions(step=step)
+        if isinstance(actions, SayToken):              # what to say instead of acting
+            run(mapper.create_actions(step=SayStep(text=actions)))
+            break
+        run(actions)                                   # before the next step is mapped
+```
+
+- `NamedWorld` names furniture after its body, so that a person can say "coffee table" and not
+  just "table".
+- The robot drives to rooms, furniture and people, searches, counts, picks up, places, opens,
+  closes and talks. It offers an object to a person but does not let go of it.
+- With a full hand, it puts the object down to open a door and picks it up again.
+- It knows people by their name, the one who gives the instructions as `operator` and anybody
+  else as `person`. Any other step becomes `SayToken.CANNOT_DO`.
+
 ## Testing on a laptop
 
 `cramspeech.piper.Speaker` says sentences on the laptop with a [Piper](https://github.com/OHF-Voice/piper1-gpl)
@@ -269,7 +312,8 @@ and asks to be credited as "Jenny (Dioco)" wherever it speaks. Ryan is CC BY-NC-
 
 The tests replace the microphone, the models and Piper with stand-ins, so they need no audio
 hardware or download. The tests of reading a world need `semantic_digital_twin` and the PR2
-description. From the repository root:
+description, those of carrying out a plan coraplex, ROS 2 and the HSR description. From the
+repository root:
 
 ```bash
 CRAM_ORM_BUILD=never python -m pytest test/cramspeech_test

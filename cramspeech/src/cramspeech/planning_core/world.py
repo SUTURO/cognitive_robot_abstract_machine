@@ -8,6 +8,8 @@ from __future__ import annotations
 from dataclasses import dataclass
 from enum import StrEnum
 
+from krrood.patterns.classproperty import classproperty
+
 
 # %% vocabulary
 class RoomKind(StrEnum):
@@ -94,6 +96,13 @@ class RoomNode:
     What the room is for.
     """
 
+    @property
+    def names(self) -> frozenset[str]:
+        """
+        The words that name the room, in lower case.
+        """
+        return frozenset({self.identifier.casefold(), self.kind.casefold()})
+
 
 @dataclass(frozen=True, kw_only=True)
 class HouseholdItemNode:
@@ -116,6 +125,16 @@ class HouseholdItemNode:
     The words for the more general types it belongs to, the closest first, such as
     ``table`` and ``furniture``.
     """
+
+    @property
+    def names(self) -> frozenset[str]:
+        """
+        The words that name the item, in lower case.
+        """
+        return frozenset(
+            name.casefold()
+            for name in (self.identifier, self.label, *self.category_labels)
+        )
 
 
 @dataclass(frozen=True, kw_only=True)
@@ -151,6 +170,20 @@ class ObjectNode(HouseholdItemNode):
     Whether the object is inside a place that opens, so that it is out of sight while
     the place is closed. An object on top of such a place is not enclosed.
     """
+
+    @classproperty
+    def general_name(cls) -> str:
+        """
+        The word that names every object.
+        """
+        return "object"
+
+    @property
+    def names(self) -> frozenset[str]:
+        """
+        Differs from :attr:`HouseholdItemNode.names` in adding :attr:`general_name`.
+        """
+        return super().names | {self.general_name}
 
 
 @dataclass(frozen=True, kw_only=True)

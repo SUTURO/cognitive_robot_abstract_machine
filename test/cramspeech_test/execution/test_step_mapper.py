@@ -1,0 +1,635 @@
+"""
+Turning the steps of a plan into what an HSR does.
+"""
+
+from __future__ import annotations
+
+from datetime import datetime
+
+import pytest
+from coraplex.perception import RoboKudoQuery, RoboKudoQueryTask
+from coraplex.robot_plans.actions.composite.facing import FaceAndLookAtAction
+from coraplex.robot_plans.actions.composite.searching import (
+    SearchRoomAction,
+    SearchSurfaceAction,
+)
+from coraplex.robot_plans.actions.composite.transporting import (
+    MoveAndOpenAction,
+    MoveAndPickUpAction,
+    MoveAndPlaceAction,
+)
+from coraplex.robot_plans.actions.core.container import CloseAction
+from coraplex.robot_plans.actions.core.misc import DetectAction
+from coraplex.robot_plans.actions.core.navigation import (
+    GetReadyToDriveAction,
+    NavigateAction,
+    PathPlanningNavigateAction,
+)
+from coraplex.robot_plans.actions.core.robot_body import ParkArmsAction
+from coraplex.robot_plans.actions.core.speech import TalkAction
+from cramph.composites import Sequence
+from cramph.node import StatechartNode
+from cramspeech.execution.introduction import RobotIntroduction
+from cramspeech.execution.named_world import NamedWorld
+from cramspeech.execution.step_mapper import StepMapper
+from cramspeech.planning_core.plan_language import PlanStep, SayToken
+from krrood.entity_query_language.backends import (
+    EntityQueryLanguageGenerativeBackend,
+)
+from krrood.entity_query_language.query.match import Match
+from krrood_spatial_math.spatial_types import (
+    HomogeneousTransformationMatrix3Dimensional,
+)
+from krrood_spatial_math.spatial_types_2_dimensional import Pose2Dimensional
+from semantic_digital_twin.robots.hsrb import HSRB
+from semantic_digital_twin.semantic_annotations.semantic_annotations import (
+    Fridge,
+    Human,
+    Milk,
+)
+from semantic_digital_twin.world import World
+
+from ...plan_running import context_of, robot_extensions, run_plan
+
+
+# %% mappers
+def create_mapper(*, world: World) -> StepMapper:
+    """
+    :param world: A home with an HSR.
+    :return: A mapper for the next command of the operator.
+    """
+    [robot] = world.get_semantic_annotations_by_type(semantic_annotation_type=HSRB)
+    return StepMapper(
+        context=context_of(robot_extensions(robot)),
+        operator=world.get_semantic_annotation_by_name(name="operator"),
+        introduction=RobotIntroduction(
+            greeting="Hello.",
+            about_myself="I am an HSR.",
+            team_name="We are a team.",
+            team_country="We are from here.",
+            team_affiliation="We are a university.",
+        ),
+    )
+
+
+@pytest.fixture
+def mapper(home_copy: World) -> StepMapper:
+    """
+    A mapper for a robot with an empty hand.
+    """
+    return create_mapper(world=home_copy)
+
+
+@pytest.fixture
+def holding_mapper(home_copy: World) -> StepMapper:
+    """
+    A mapper for a robot with the milk in its hand.
+    """
+    [robot] = home_copy.get_semantic_annotations_by_type(semantic_annotation_type=HSRB)
+    [milk] = home_copy.get_semantic_annotations_by_type(semantic_annotation_type=Milk)
+    tool_frame = robot.all_arms[0].end_effector.tool_frame
+    with home_copy.modify_world():
+        home_copy.move_branch(branch_root=milk.root, new_parent=tool_frame)
+    milk.root.parent_connection.origin = HomogeneousTransformationMatrix3Dimensional(
+        reference_frame=tool_frame
+    )
+    return create_mapper(world=home_copy)
+
+
+def map_call(
+    mapper: StepMapper, call: str, *, location: str | None = None
+) -> list[StatechartNode | Match] | SayToken:
+    """
+    :param mapper: The mapper of the command.
+    :param call: The next call of the command.
+    :param location: The room or place the step before it was about, if any.
+    :return: What the step becomes.
+    """
+    if location is not None:
+        mapper.location_identifier = location
+    return mapper.create_actions(step=PlanStep.read_call(line=call))
+
+
+def describe_actions(actions: list[StatechartNode]) -> list[type[StatechartNode]]:
+    """
+    :param actions: The actions of a step.
+    :return: Their types, for an action left open the type it becomes.
+    """
+    return [
+        action._type_ if isinstance(action, Match) else type(action)
+        for action in actions
+    ]
+
+
+# %% driving
+def test_robot_drives_to_the_furniture_a_plan_names(mapper: StepMapper) -> None:
+    """
+    The next step is about that furniture.
+    """
+    *_, drive = map_call(mapper, 'navigate(location="coffee_table_1")')
+
+    table = mapper.named_world.locations["coffee_table_1"]
+    room = mapper.named_world.get_room(identifier="coffee_table_1")
+    expected_goal = mapper.standing_poses.find_facing_pose(
+        location=table, floor=room.floor
+    )
+    assert drive.planar_goal_pose.to_np() == pytest.approx(expected_goal.to_np())
+    assert mapper.location_identifier == "coffee_table_1"
+
+
+# %% people
+def locate_from(person: Human, *, pose: Pose2Dimensional) -> list[float]:
+    """
+    :param person: A person.
+    :param pose: A pose on the floor.
+    :return: How far in front of and beside the person the pose is, and which part of
+        its heading points the way the person looks, so -1 if it faces them.
+    """
+    person_T_pose = person._world.transform(
+        spatial_object=pose.pose.to_coordinate_change(), target_frame=person.root
+    ).to_np()
+    return [person_T_pose[0, 3], person_T_pose[1, 3], person_T_pose[0, 0]]
+
+
+@pytest.mark.parametrize(
+    ("call", "expected_person", "expected_room"),
+    [
+        ('find(person="person")', "guest", "living_room_1"),
+        ('navigate(person="Guest")', "guest", "living_room_1"),
+        ('navigate(person="operator")', "operator", "kitchen_1"),
+    ],
+)
+def test_robot_drives_to_the_front_of_a_person(
+    mapper: StepMapper, call: str, expected_person: str, expected_room: str
+) -> None:
+    """
+    It knows people by name wherever they are, and anybody in the room it is in.
+    """
+    *_, drive, turn = map_call(mapper, call)
+
+    person = mapper.context.world.get_semantic_annotation_by_name(name=expected_person)
+    assert locate_from(person, pose=drive.planar_goal_pose) == pytest.approx(
+        [mapper.viewing_distances[0], 0, -1]
+    )
+    assert turn.look_target.reference_frame is person.root
+    assert mapper.location_identifier == expected_room
+
+
+@pytest.mark.parametrize(
+    ("room", "words"),
+    [
+        ("kitchen_1", "person"),
+        ("bedroom_1", "person"),
+        ("living_room_1", "waving person"),
+    ],
+)
+def test_nobody_is_found_where_only_the_operator_or_somebody_unknown_is(
+    mapper: StepMapper, room: str, words: str
+) -> None:
+    """
+    The operator is alone in the kitchen, and the robot sees no gestures.
+    """
+    outcome = map_call(mapper, f'find(person="{words}")', location=room)
+
+    assert outcome is SayToken.NOT_FOUND
+
+
+def test_robot_does_not_drive_to_a_person_who_faces_a_wall(mapper: StepMapper) -> None:
+    """
+    There is no space in front of them, and the robot stays in its room.
+    """
+    mapper.operator.root.parent_connection.origin = (
+        HomogeneousTransformationMatrix3Dimensional.from_xyz_rpy(
+            x=0.4, y=-0.9, z=0.9, yaw=3.14, reference_frame=mapper.context.world.root
+        )
+    )
+
+    outcome = map_call(mapper, 'navigate(person="operator")')
+
+    assert outcome is SayToken.CANNOT_DO
+    assert mapper.location_identifier == "living_room_1"
+
+
+@pytest.mark.parametrize(
+    ("asks_robokudo", "call", "is_asked"),
+    [
+        (True, 'find(person="guest")', True),
+        (True, 'give(object="milk", person="guest")', False),
+        (False, 'find(person="guest")', False),
+    ],
+)
+def test_robokudo_is_asked_whether_the_person_is_there(
+    holding_mapper: StepMapper, asks_robokudo: bool, call: str, is_asked: bool
+) -> None:
+    """
+    A person who is given something was seen before.
+    """
+    holding_mapper.asks_robokudo_for_people = asks_robokudo
+
+    actions = map_call(holding_mapper, call)
+
+    queries = [
+        action.query for action in actions if isinstance(action, RoboKudoQueryTask)
+    ]
+    query = RoboKudoQuery.from_semantic_annotation(semantic_annotation=Human)
+    assert queries == [query] * is_asked
+
+
+# %% looking for objects
+@pytest.mark.parametrize(
+    ("location", "expected_search"),
+    [("counter_top_1", SearchSurfaceAction), ("kitchen_1", SearchRoomAction)],
+)
+def test_whole_room_is_searched_unless_the_plan_names_furniture(
+    mapper: StepMapper, location: str, expected_search: type[StatechartNode]
+) -> None:
+    """
+    Either way, the robot says where it found the milk.
+    """
+    camera = mapper.robot.get_default_camera()
+    mapper.camera = camera
+
+    *_, search, talk = map_call(mapper, 'find(object="milk")', location=location)
+
+    assert isinstance(search, expected_search)
+    assert (search.object_type, search.camera) == (Milk, camera)
+    assert talk.sentence == "I found the milk on the counter top."
+    assert mapper.location_identifier == "counter_top_1"
+
+
+def test_only_what_is_seen_in_the_room_counts(mapper: StepMapper) -> None:
+    """
+    The camera may see another milk through the door.
+    """
+    kitchen = mapper.named_world.locations["kitchen_1"]
+
+    *_, search_of_room, _ = map_call(
+        mapper, 'find(object="milk")', location="kitchen_1"
+    )
+    *_, search_of_surface, _ = map_call(mapper, 'find(object="milk")')
+
+    assert search_of_room.detects_only_in_room
+    assert search_of_surface.detection_room is kitchen
+
+
+def test_top_of_a_case_is_searched_on_its_own(mapper: StepMapper) -> None:
+    """
+    A search of the whole room leaves out cabinets and refrigerators.
+    """
+    world = mapper.context.world
+    [milk] = world.get_semantic_annotations_by_type(semantic_annotation_type=Milk)
+    refrigerator = mapper.named_world.locations["refrigerator_1"]
+    box = refrigerator.bounding_box_collection_in_frame(
+        reference_frame=world.root
+    ).bounding_box()
+    milk.root.parent_connection.origin = (
+        HomogeneousTransformationMatrix3Dimensional.from_xyz_rpy(
+            x=box.center.x,
+            y=box.center.y,
+            z=box.max_z + 0.1,
+            reference_frame=world.root,
+        )
+    )
+
+    *_, search, _ = map_call(mapper, 'find(object="milk")', location="kitchen_1")
+
+    assert isinstance(search, SearchSurfaceAction)
+    assert search.surface is refrigerator
+
+
+def test_object_is_not_found_where_it_is_not(mapper: StepMapper) -> None:
+    """
+    The milk is in the kitchen and not on the desk.
+    """
+    outcome = map_call(mapper, 'find(object="milk")', location="desk_1")
+
+    assert outcome is SayToken.NOT_FOUND
+
+
+def open_refrigerator(world: World) -> None:
+    """
+    :param world: A home, in which the door of the refrigerator then stands open.
+    """
+    [refrigerator] = world.get_semantic_annotations_by_type(
+        semantic_annotation_type=Fridge
+    )
+    [door] = refrigerator.doors
+    door.movable_joint.position = door.movable_joint.dof.limits.upper.position
+
+
+@pytest.mark.parametrize(
+    ("is_open", "expected_approach"),
+    [
+        (False, [MoveAndOpenAction, ParkArmsAction]),
+        (True, [GetReadyToDriveAction, ParkArmsAction, PathPlanningNavigateAction]),
+    ],
+)
+def test_robot_opens_furniture_to_look_inside(
+    mapper: StepMapper, is_open: bool, expected_approach: list[type[StatechartNode]]
+) -> None:
+    """
+    After it opened the refrigerator, the robot stands in front of it already.
+    """
+    if is_open:
+        open_refrigerator(mapper.context.world)
+
+    actions = map_call(mapper, 'find(object="apple")', location="kitchen_1")
+
+    assert describe_actions(actions) == [
+        *expected_approach,
+        FaceAndLookAtAction,
+        DetectAction,
+        TalkAction,
+    ]
+    assert actions[-1].sentence == "I found the apple in the refrigerator."
+
+
+def test_closed_furniture_is_opened_to_pick_something_up(mapper: StepMapper) -> None:
+    """
+    The plan does not have to look for the apple first.
+    """
+    actions = map_call(mapper, 'pick_up(object="apple")', location="kitchen_1")
+
+    assert describe_actions(actions) == [
+        MoveAndOpenAction,
+        ParkArmsAction,
+        MoveAndPickUpAction,
+        ParkArmsAction,
+    ]
+
+
+def test_robot_picks_up_the_object_it_found(mapper: StepMapper) -> None:
+    """
+    Both boxes of cereal are on the desk, and the smaller one comes first in the world.
+    """
+    cereal = mapper.context.world.get_semantic_annotation_by_name(name="big_cereal")
+
+    map_call(mapper, 'find(object="cereal", superlative="biggest")', location="desk_1")
+    pick_up, park = map_call(mapper, 'pick_up(object="cereal")')
+
+    grounded = next(
+        iter(EntityQueryLanguageGenerativeBackend().evaluate(expression=pick_up))
+    )
+    assert grounded.pick_up.grasp_candidate.graspable is cereal
+    assert isinstance(park, ParkArmsAction)
+    assert mapper.last_answer == "cereal"
+
+
+@pytest.mark.parametrize(
+    ("location", "words", "expected_count", "expected_action"),
+    [
+        ("living_room_1", "objects", "3", SearchRoomAction),
+        ("desk_1", "cereals", "2", SearchSurfaceAction),
+        ("refrigerator_1", "apples", "1", ParkArmsAction),
+        ("bedroom_1", "cereals", "0", ParkArmsAction),
+    ],
+)
+def test_robot_searches_for_what_it_counts(
+    mapper: StepMapper,
+    location: str,
+    words: str,
+    expected_count: str,
+    expected_action: type[StatechartNode],
+) -> None:
+    """
+    The count is what the world knows, so objects out of sight need no search.
+    """
+    actions = map_call(mapper, f'count(object="{words}")', location=location)
+
+    assert mapper.last_answer == expected_count
+    assert isinstance(actions[-1], expected_action)
+
+
+# %% the hand
+@pytest.mark.parametrize("call", ['find(object="milk")', 'pick_up(object="milk")'])
+def test_object_in_the_hand_is_found_and_picked_up_already(
+    holding_mapper: StepMapper, call: str
+) -> None:
+    """
+    There is nothing left to do but to keep it close.
+    """
+    [action] = map_call(holding_mapper, call)
+
+    assert isinstance(action, ParkArmsAction)
+
+
+def test_full_hand_picks_up_nothing_else(holding_mapper: StepMapper) -> None:
+    """
+    The plan has to put the milk down first.
+    """
+    outcome = map_call(holding_mapper, 'pick_up(object="cereal")', location="desk_1")
+
+    assert outcome is SayToken.CANNOT_DO
+
+
+@pytest.mark.parametrize(
+    "call",
+    [
+        'give(object="milk", person="operator")',
+        'place(object="milk", location="desk_1")',
+    ],
+)
+def test_empty_hand_gives_and_places_nothing(mapper: StepMapper, call: str) -> None:
+    """
+    The robot does not even drive there.
+    """
+    assert map_call(mapper, call) is SayToken.CANNOT_DO
+
+
+def test_robot_offers_the_object_within_reach_of_the_person(
+    holding_mapper: StepMapper,
+) -> None:
+    """
+    Farther away, the person could not take it.
+    """
+    *_, drive, _, talk = map_call(
+        holding_mapper, 'give(object="milk", person="operator")'
+    )
+
+    assert locate_from(
+        holding_mapper.operator, pose=drive.planar_goal_pose
+    ) == pytest.approx([holding_mapper.hand_over_distance, 0, -1])
+    assert talk.sentence == "Here is the milk."
+
+
+# %% placing and doors
+@pytest.mark.parametrize(
+    ("location", "expected_types"),
+    [
+        ("coffee_table_1", [MoveAndPlaceAction]),
+        ("trash_can_1", [MoveAndPlaceAction]),
+        (
+            "refrigerator_1",
+            [
+                MoveAndPlaceAction,
+                MoveAndOpenAction,
+                MoveAndPickUpAction,
+                MoveAndPlaceAction,
+            ],
+        ),
+    ],
+)
+def test_closed_furniture_is_opened_before_something_goes_inside(
+    holding_mapper: StepMapper,
+    location: str,
+    expected_types: list[type[StatechartNode]],
+) -> None:
+    """
+    The hand that opens is the one that holds the milk, so it puts the milk aside.
+    """
+    actions = map_call(holding_mapper, f'place(object="milk", location="{location}")')
+
+    types = describe_actions(actions)
+    assert types[::2] == expected_types
+    assert types[1::2] == [ParkArmsAction] * len(expected_types)
+
+
+def test_only_what_stands_open_is_closed(mapper: StepMapper) -> None:
+    """
+    The door of the refrigerator stands open, and its drawer does not.
+    """
+    open_refrigerator(mapper.context.world)
+
+    opening = map_call(mapper, 'open(location="refrigerator_1")')
+    closing = map_call(mapper, 'close(location="refrigerator_1")')
+
+    assert describe_actions(opening) == [ParkArmsAction]
+    assert describe_actions(closing)[-3:] == [
+        PathPlanningNavigateAction,
+        CloseAction,
+        ParkArmsAction,
+    ]
+
+
+def test_robot_drives_straight_to_the_door_after_putting_something_down(
+    holding_mapper: StepMapper,
+) -> None:
+    """
+    A way around obstacles would begin where the robot stood before.
+    """
+    open_refrigerator(holding_mapper.context.world)
+
+    actions = map_call(holding_mapper, 'close(location="refrigerator_1")')
+
+    assert describe_actions(actions) == [
+        MoveAndPlaceAction,
+        ParkArmsAction,
+        NavigateAction,
+        CloseAction,
+        ParkArmsAction,
+        MoveAndPickUpAction,
+        ParkArmsAction,
+    ]
+
+
+@pytest.mark.parametrize(
+    ("call", "expected_outcome"),
+    [
+        ('close(location="refrigerator_1")', [ParkArmsAction]),
+        ('open(location="refrigerator_1")', [MoveAndOpenAction, ParkArmsAction]),
+    ],
+)
+def test_closed_furniture_is_only_opened(
+    mapper: StepMapper, call: str, expected_outcome: list[type[StatechartNode]]
+) -> None:
+    """
+    Nothing of it stands open that could be closed.
+    """
+    assert describe_actions(map_call(mapper, call)) == expected_outcome
+
+
+@pytest.mark.parametrize(
+    "call",
+    [
+        'open(location="desk_1")',
+        'close(location="desk_1")',
+        'follow(person="operator")',
+    ],
+)
+def test_robot_says_that_it_cannot_do_a_step(mapper: StepMapper, call: str) -> None:
+    """
+    The desk has no door, and the robot follows nobody.
+    """
+    assert map_call(mapper, call) is SayToken.CANNOT_DO
+
+
+@pytest.mark.parametrize(
+    "call",
+    [
+        'navigate(location="garage_1")',
+        'place(object="milk", location="garage_1")',
+        'open(location="garage_1")',
+        'close(location="garage_1")',
+    ],
+)
+def test_place_the_world_does_not_have_is_not_found(
+    holding_mapper: StepMapper, call: str
+) -> None:
+    """
+    The plan may have been written for another world.
+    """
+    assert map_call(holding_mapper, call) is SayToken.NOT_FOUND
+
+
+# %% speaking
+def test_robot_says_what_it_counted(mapper: StepMapper) -> None:
+    """
+    The placeholder in the plan stands for the last count.
+    """
+    map_call(mapper, 'count(object="cereal")', location="desk_1")
+    [talk] = map_call(mapper, 'say(text="<result>")')
+
+    assert isinstance(talk, TalkAction)
+    assert talk.sentence == mapper.introduction.create_sentence(
+        text=SayToken.RESULT, last_answer=mapper.last_answer, now=datetime.now()
+    )
+
+
+# %% carrying out steps
+@pytest.mark.parametrize(
+    "call",
+    [
+        'place(object="milk", location="coffee_table_1")',
+        'place(object="milk", location="trash_can_1")',
+        'place(object="milk", location="kitchen_1")',
+        'open(location="refrigerator_1")',
+    ],
+)
+def test_robot_can_stand_where_it_places_and_opens(
+    holding_mapper: StepMapper, call: str
+) -> None:
+    """
+    Every action that is left open has a way to be carried out in the home.
+    """
+    open_actions = [
+        action for action in map_call(holding_mapper, call) if isinstance(action, Match)
+    ]
+
+    grounded = [
+        next(
+            iter(EntityQueryLanguageGenerativeBackend().evaluate(expression=action)),
+            None,
+        )
+        for action in open_actions[:2]
+    ]
+
+    assert [type(action) for action in grounded] == describe_actions(open_actions[:2])
+
+
+def test_robot_brings_an_object_to_another_table(home_copy: World) -> None:
+    """
+    Each step is mapped after the robot carried out the one before it.
+    """
+    mapper = create_mapper(world=home_copy)
+    mapper.location_identifier = "counter_top_1"
+    [milk] = home_copy.get_semantic_annotations_by_type(semantic_annotation_type=Milk)
+
+    for call in (
+        'find(object="milk")',
+        'pick_up(object="milk")',
+        'place(object="milk", location="kitchen_island_1")',
+    ):
+        run_plan(Sequence(nodes=map_call(mapper, call)), robot_extensions(mapper.robot))
+
+    place_identifier = NamedWorld(world=home_copy).item_nodes[milk].place_identifier
+    assert place_identifier == "kitchen_island_1"

@@ -32,6 +32,13 @@ requires-python = ">=3.12"
 world = [
     "semantic_digital_twin",
 ]
+# Turning the steps of a plan into actions of a robot.
+execution = [
+    "cramspeech[world]",
+    "coraplex>=26.10.0",
+    "cramph>=26.10.0",
+    "krrood_spatial_math>=26.10.0",
+]
 
 [tool.setuptools.packages.find]
 where = ["src"]
