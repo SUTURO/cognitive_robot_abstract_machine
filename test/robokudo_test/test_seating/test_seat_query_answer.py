@@ -7,7 +7,10 @@ Tests for answering queries with the seats found and whether they are free.
 from __future__ import annotations
 
 import pytest
-from krrood_spatial_math.spatial_types import HomogeneousTransformationMatrix, Point2
+from krrood_spatial_math.spatial_types import (
+    HomogeneousTransformationMatrix3Dimensional,
+)
+from krrood_spatial_math.spatial_types_2_dimensional import Point2Dimensional
 from py_trees.blackboard import Blackboard
 from py_trees.common import Status
 from robokudo_msgs.action import Query
@@ -60,11 +63,11 @@ def camera_observation(
         image_resolution=CameraResolution(width=640, height=480),
         focal_length_x=500.0,
         focal_length_y=500.0,
-        principal_point=Point2(x=319.5, y=239.5),
+        principal_point=Point2Dimensional(x=319.5, y=239.5),
     )
     camera_body = Body(name=PrefixedName(name="camera"))
     camera_x, camera_y, camera_z = camera_translation
-    world_T_camera = HomogeneousTransformationMatrix.from_xyz_quaternion(
+    world_T_camera = HomogeneousTransformationMatrix3Dimensional.from_xyz_quaternion(
         pos_x=camera_x,
         pos_y=camera_y,
         pos_z=camera_z,
@@ -94,7 +97,7 @@ def answer_query(
     """
     annotator = SeatQueryAnswerAnnotator()
     pipeline = Pipeline()
-    pipeline.add_child(annotator)
+    pipeline.add_child(child=annotator)
     pipeline.setup()
     pipeline.cas.camera_observation = camera_observation
     pipeline.cas.annotations.extend(annotations)

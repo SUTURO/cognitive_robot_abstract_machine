@@ -10,15 +10,15 @@ side.
 from __future__ import annotations
 
 from abc import ABC, abstractmethod
-from dataclasses import dataclass, fields
+from dataclasses import dataclass
 from enum import StrEnum
 
 import numpy as np
 from krrood.entity_query_language.factories import a, cause, confounder, variable
 from krrood.parametrization.model_registries import RelationalCircuitRegistry
 from krrood.parametrization.parameterizer import UnderspecifiedParameters
-from random_events.product_algebra import Event, SimpleEvent
-from random_events.variable import Variable
+from krrood.random_events.product_algebra import Event, SimpleEvent
+from krrood.random_events.variable import Variable
 from typing_extensions import Any
 
 from experiments.causal_reasoning.do_query import CauseRegion, DoQueryAnswer
@@ -29,12 +29,12 @@ from experiments.causal_reasoning.mutagenesis.domain import (
     MutagenesisMolecule,
     MutagenesisMoleculeAggregations,
 )
-from probabilistic_model.learning.jpt.jpt import JointProbabilityTree
-from probabilistic_model.learning.learning_method import StratifiedLearning
-from probabilistic_model.probabilistic_circuit.relational.causal import (
+from krrood.probabilistic_models.learning.structure.jpt.jpt import JointProbabilityTree
+from krrood.probabilistic_models.learning.learning_method import StratifiedLearning
+from krrood.probabilistic_models.probabilistic_circuit.relational.causal import (
     RelationalCausalCircuit,
 )
-from probabilistic_model.probabilistic_circuit.relational.relational_probabilistic_circuit import (
+from krrood.probabilistic_models.probabilistic_circuit.relational.relational_probabilistic_circuit import (
     RelationalProbabilisticCircuit,
 )
 
@@ -192,27 +192,14 @@ class MutagenesisQuestion(ABC):
         that grounding has to retain the statistics over them rather than integrate them
         out.
 
-        :param specified: Molecule attributes to mark or fix; the rest are left open.
+        :param specified: Molecule attributes to mark or fix; the rest are generated.
         :return: The molecule query.
         """
         parts: dict[str, Any] = {
-            "atoms": [
-                a(MutagenesisAtom)(
-                    element=..., atom_type=..., charge=..., bond_count=...
-                )
-                for _ in range(self.atom_count)
-            ],
-            "bonds": [
-                a(MutagenesisBond)(bond_type=...) for _ in range(self.bond_count)
-            ],
+            "atoms": [a(MutagenesisAtom) for _ in range(self.atom_count)],
+            "bonds": [a(MutagenesisBond) for _ in range(self.bond_count)],
         }
-        attributes: dict[str, Any] = {
-            field.name: ...
-            for field in fields(MutagenesisMolecule)
-            if field.name not in parts
-        }
-        attributes.update(specified)
-        return a(MutagenesisMolecule)(**parts, **attributes)
+        return a(MutagenesisMolecule)(**parts, **specified)
 
 
 @dataclass(frozen=True, kw_only=True)
@@ -457,7 +444,7 @@ def question_catalogue() -> list[MutagenesisQuestion]:
 # %% asking one question of a fitted circuit
 
 
-@dataclass
+@dataclass(kw_only=True)
 class MutagenesisDoQuery:
     """
     Fits a relational circuit on molecules, grounds it against one question, and reads
@@ -480,23 +467,25 @@ class MutagenesisDoQuery:
     samples.
     """
 
-    def run(self, training_molecules: list[MutagenesisMolecule]) -> DoQueryAnswer:
+    def run(self, *, training_molecules: list[MutagenesisMolecule]) -> DoQueryAnswer:
         """
         Fit a circuit on the molecules and answer the question on it.
 
         :param training_molecules: Molecules to fit on.
         :return: The answer, one entry per region of the cause.
         """
-        causal_circuit = self._grounded_against(training_molecules)
+        causal_circuit = self._grounded_against(training_molecules=training_molecules)
         [cause_variable] = causal_circuit.causal_variables
         [effect_variable] = causal_circuit.effect_variables
         conditioned_circuit = causal_circuit.backdoor_adjustment(
-            cause_variable, effect_variable
+            cause_variable=cause_variable, effect_variable=effect_variable
         )
         adjusted_circuit = causal_circuit.backdoor_adjustment(
-            cause_variable,
-            effect_variable,
-            adjustment_variables=self._adjustment_variables(causal_circuit),
+            cause_variable=cause_variable,
+            effect_variable=effect_variable,
+            adjustment_variables=self._adjustment_variables(
+                causal_circuit=causal_circuit
+            ),
         )
 
         regions = [
@@ -504,14 +493,18 @@ class MutagenesisDoQuery:
                 description=str(region.event.simple_sets[0][cause_variable]),
                 probability=region.probability,
                 conditioned_probability=self._effect_probability(
-                    conditioned_circuit, region.event, effect_variable
+                    interventional_circuit=conditioned_circuit,
+                    region=region.event,
+                    effect_variable=effect_variable,
                 ),
                 adjusted_probability=self._effect_probability(
-                    adjusted_circuit, region.event, effect_variable
+                    interventional_circuit=adjusted_circuit,
+                    region=region.event,
+                    effect_variable=effect_variable,
                 ),
             )
             for region in causal_circuit._extract_disjoint_regions_for_variable(
-                cause_variable
+                variable=cause_variable
             )
         ]
         return DoQueryAnswer(
@@ -521,7 +514,7 @@ class MutagenesisDoQuery:
         )
 
     def _grounded_against(
-        self, training_molecules: list[MutagenesisMolecule]
+        self, *, training_molecules: list[MutagenesisMolecule]
     ) -> RelationalCausalCircuit:
         """
         Fit a circuit whose class-level branches each hold one value of the cause, and
@@ -542,7 +535,7 @@ class MutagenesisDoQuery:
                 method=JointProbabilityTree(),
             ),
         )
-        model.fit(training_molecules)
+        model.fit(instances=training_molecules)
         registry = RelationalCircuitRegistry(relational_probabilistic_circuit=model)
         np.random.seed(self.random_seed)
         return registry.get_model(
@@ -550,7 +543,7 @@ class MutagenesisDoQuery:
         )
 
     def _adjustment_variables(
-        self, causal_circuit: RelationalCausalCircuit
+        self, *, causal_circuit: RelationalCausalCircuit
     ) -> list[Variable]:
         """
         :param causal_circuit: The grounded circuit to resolve against.
@@ -558,13 +551,13 @@ class MutagenesisDoQuery:
         """
         return [
             RelationalCausalCircuit.resolve_variable(
-                causal_circuit.probabilistic_circuit, name
+                circuit=causal_circuit.probabilistic_circuit, path=name
             )
             for name in self.question.adjustment_variable_names
         ]
 
     def _effect_probability(
-        self, interventional_circuit: Any, region: Event, effect_variable: Variable
+        self, *, interventional_circuit: Any, region: Event, effect_variable: Variable
     ) -> float:
         """
         Read how likely the question's effect is on one region of the cause.
@@ -575,12 +568,14 @@ class MutagenesisDoQuery:
         :return: The truncated circuit's probability of the effect's value.
         """
         truncated_circuit = interventional_circuit.truncated(
-            region.fill_missing_variables_pure(interventional_circuit.variables)
+            event=region.fill_missing_variables_pure(
+                variables=interventional_circuit.variables
+            )
         ).distribution
 
         effect = (
             SimpleEvent.from_data({effect_variable: self.question.effect_value})
             .as_composite_set()
-            .fill_missing_variables_pure(truncated_circuit.variables)
+            .fill_missing_variables_pure(variables=truncated_circuit.variables)
         )
-        return float(truncated_circuit.probability(effect))
+        return float(truncated_circuit.probability(event=effect))

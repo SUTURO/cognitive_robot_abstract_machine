@@ -6,7 +6,9 @@ from __future__ import annotations
 
 import pytest
 
-from krrood_spatial_math.spatial_types import HomogeneousTransformationMatrix
+from krrood_spatial_math.spatial_types import (
+    HomogeneousTransformationMatrix3Dimensional,
+)
 from semantic_digital_twin.semantic_annotations.mixins import IsPerceivable
 from semantic_digital_twin.semantic_annotations.semantic_annotations import (
     Cloth,
@@ -26,7 +28,7 @@ def laundry_basket() -> LaundryBasket:
     """
     :return: A laundry basket in a world of its own.
     """
-    world = World.create_with_root_body("root")
+    world = World.create_with_root_body(root_body_name="root")
     with world.modify_world():
         return LaundryBasket.create_with_new_body_in_world(
             name="laundry_basket", world=world
@@ -40,10 +42,12 @@ def laundry(laundry_basket: LaundryBasket) -> Cloth:
         the basket.
     """
     world = laundry_basket._world
-    body = BodySpecification(name="laundry").spawn(world, parent=laundry_basket.root)
+    body = BodySpecification(name="laundry").spawn(
+        world=world, parent=laundry_basket.root
+    )
     with world.modify_world():
         cloth = Cloth(root=body)
-        world.add_semantic_annotation(cloth)
+        world.add_semantic_annotation(semantic_annotation=cloth)
     return cloth
 
 
@@ -94,10 +98,10 @@ def test_a_cloth_elsewhere_is_not_the_laundry_of_the_basket(
     """
     world = laundry_basket._world
     body = BodySpecification(name="t_shirt_on_the_floor").spawn(
-        world,
-        parent_T_self=HomogeneousTransformationMatrix.from_xyz_rpy(x=1.0),
+        world=world,
+        parent_T_self=HomogeneousTransformationMatrix3Dimensional.from_xyz_rpy(x=1.0),
     )
     with world.modify_world():
-        world.add_semantic_annotation(Cloth(root=body))
+        world.add_semantic_annotation(semantic_annotation=Cloth(root=body))
 
     assert laundry_basket.laundry is None

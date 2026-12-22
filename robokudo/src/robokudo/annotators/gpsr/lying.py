@@ -5,6 +5,9 @@ Keypoint rule for the lying posture.
 from __future__ import annotations
 
 # %% Imports
+from dataclasses import dataclass, field
+from robokudo.datastructures.annotator_descriptor import AnnotatorDescriptor
+from robokudo.datastructures.annotator_parameters import AnnotatorParameters
 import copy
 from timeit import default_timer
 
@@ -27,7 +30,67 @@ if TYPE_CHECKING:
 # %% lying rule
 
 
-class HumanLyingAnnotator(BaseAnnotator):
+@dataclass(kw_only=True)
+class HumanLyingAnnotatorParameters(AnnotatorParameters):
+    """
+    Thresholds of the lying rule.
+    """
+    raise_on_failure: bool = False
+    """
+    Whether a failure raises an error.
+    """
+    keypoint_confidence_threshold: float = 0.5
+    """
+    Smallest confidence of a keypoint for the rule to trust it.
+    """
+    maximum_relative_height: float = 0.35
+    """
+    Largest share of the vertical extent of the keypoints in the sum of
+    their vertical and horizontal extent for which the person lies.
+    """
+    minimum_relative_width: float = 0.4
+    """
+    Smallest share of the horizontal extent of the keypoints in the sum of
+    their vertical and horizontal extent for which the person lies.
+    """
+    maximum_knee_hip_height_difference: float = 0.2
+    """
+    Largest vertical distance between knee and hip of one side, relative to
+    the vertical extent of the keypoints, for which the person lies. One
+    side is enough.
+    """
+    maximum_shoulder_height_difference: float = 0.35
+    """
+    Largest vertical distance between the two shoulders, relative to the
+    vertical extent of the keypoints, for which the person lies.
+    """
+    maximum_nose_shoulder_height_difference: float = 0.4
+    """
+    Largest vertical distance between the nose and the middle of the
+    shoulders, relative to the vertical extent of the keypoints, for which
+    the person lies.
+    """
+    minimum_body_height: float = 20
+    """
+    Smallest vertical extent of the keypoints in the image, in pixels, for
+    which the posture is decided.
+    """
+
+
+@dataclass(kw_only=True)
+class HumanLyingAnnotatorDescriptor(AnnotatorDescriptor[HumanLyingAnnotatorParameters]):
+    """
+    Configuration of the lying rule.
+    """
+    parameters: HumanLyingAnnotatorParameters = field(
+        default_factory=HumanLyingAnnotatorParameters.from_defaults
+    )
+    """
+    The settings of :class:`HumanLyingAnnotator`, starting from the application defaults.
+    """
+
+
+class HumanLyingAnnotator(BaseAnnotator[HumanLyingAnnotatorDescriptor]):
     """
     Annotates every person whose image keypoints show a lying posture.
 
@@ -36,81 +99,16 @@ class HumanLyingAnnotator(BaseAnnotator):
     shoulders about level with each other.
     """
 
-    class Descriptor(BaseAnnotator.Descriptor):
-        """
-        Configuration of the lying rule.
-        """
-
-        class Parameters:
-            """
-            Thresholds of the lying rule.
-            """
-
-            def __init__(self) -> None:
-                """
-                Start with the default thresholds of the lying rule.
-                """
-                self.raise_on_failure: bool = False
-                """
-                Whether a failure raises an error.
-                """
-
-                self.keypoint_confidence_threshold: float = 0.5
-                """
-                Smallest confidence of a keypoint for the rule to trust it.
-                """
-
-                # TODO: Adjust lying thresholds.
-                self.maximum_relative_height: float = 0.35
-                """
-                Largest share of the vertical extent of the keypoints in the sum of
-                their vertical and horizontal extent for which the person lies.
-                """
-                self.minimum_relative_width: float = 0.4
-                """
-                Smallest share of the horizontal extent of the keypoints in the sum of
-                their vertical and horizontal extent for which the person lies.
-                """
-                self.maximum_knee_hip_height_difference: float = 0.2
-                """
-                Largest vertical distance between knee and hip of one side, relative to
-                the vertical extent of the keypoints, for which the person lies. One
-                side is enough.
-                """
-                self.maximum_shoulder_height_difference: float = 0.35
-                """
-                Largest vertical distance between the two shoulders, relative to the
-                vertical extent of the keypoints, for which the person lies.
-                """
-                self.maximum_nose_shoulder_height_difference: float = 0.4
-                """
-                Largest vertical distance between the nose and the middle of the
-                shoulders, relative to the vertical extent of the keypoints, for which
-                the person lies.
-                """
-                self.minimum_body_height: float = 20
-                """
-                Smallest vertical extent of the keypoints in the image, in pixels, for
-                which the posture is decided.
-                """
-
-        parameters = (
-            Parameters()
-        )  # overwrite the parameters explicitly to enable auto-completion
-        """
-        Default parameters on the class. Each descriptor instance gets its own copy.
-        """
-
     def __init__(
         self,
         name: str = "HumanLyingAnnotator",
-        descriptor: HumanLyingAnnotator.Descriptor | None = None,
+        descriptor: HumanLyingAnnotatorDescriptor | None = None,
     ) -> None:
         """
         :param name: Name of this annotator in the tree.
         :param descriptor: Configuration of this annotator.
         """
-        super().__init__(name, descriptor)
+        super().__init__(name=name, descriptor=descriptor)
         self.color: np.ndarray | None = None
         """
         The color image of the last update.
@@ -144,15 +142,15 @@ class HumanLyingAnnotator(BaseAnnotator):
         """
         start_timer = default_timer()
 
-        self.color = self.get_cas().get(CASViews.COLOR_IMAGE)
-        self.cloud = self.get_cas().get(CASViews.CLOUD)
+        self.color = self.get_cas().get(view_name=CASViews.COLOR_IMAGE)
+        self.cloud = self.get_cas().get(view_name=CASViews.CLOUD)
 
-        human_hypotheses = self.get_cas().filter_annotations_by_type(HumanHypothesis)
+        human_hypotheses = self.get_cas().filter_annotations_by_type(type_to_include=HumanHypothesis)
         visualization_geometries = [self.cloud]
 
         for human_hypothesis in human_hypotheses:
             keypoint_annotations = CAS.filter_by_type(
-                KeypointAnnotation, human_hypothesis.annotations
+                type_to_include=KeypointAnnotation, input_list=human_hypothesis.annotations
             )
 
             image_keypoint_annotations = [
@@ -172,8 +170,8 @@ class HumanLyingAnnotator(BaseAnnotator):
                 activity.source = self.get_class_name()
                 human_hypothesis.annotations.append(activity)
 
-        self.get_annotator_output_struct().set_geometries(visualization_geometries)
-        self.get_annotator_output_struct().set_image(copy.deepcopy(self.color))
+        self.get_annotator_output_struct().set_geometries(geometries=visualization_geometries)
+        self.get_annotator_output_struct().set_image(img=copy.deepcopy(self.color))
 
         end_timer = default_timer()
         self.feedback_message = f"Processing took {(end_timer - start_timer):.4f}s"

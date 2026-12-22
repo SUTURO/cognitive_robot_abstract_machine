@@ -11,6 +11,7 @@ spend.
 
 from __future__ import annotations
 
+import signal
 from datetime import timedelta
 from pathlib import Path
 
@@ -103,9 +104,11 @@ def test_detection_crosses_a_process_boundary(
     middleware alone, and what it reports arrives intact.
     """
     world, view, extensions = pr2_apartment_context
-    query = PerceptionQuery(Milk, whole_scene_region, view, world)
+    query = PerceptionQuery(
+        semantic_annotation=Milk, region=whole_scene_region, robot=view, world=world
+    )
 
-    detection = RoboKudoPerception(ros_node=rclpy_node).detect(query)
+    detection = RoboKudoPerception(ros_node=rclpy_node).detect(query=query)
 
     assert detection.semantic_annotation is Milk
     np.testing.assert_allclose(
@@ -124,12 +127,14 @@ def test_absent_perception_source_is_reported(
     """
     pytest.importorskip("robokudo_msgs")
     world, view, extensions = pr2_apartment_context
-    query = PerceptionQuery(Milk, whole_scene_region, view, world)
+    query = PerceptionQuery(
+        semantic_annotation=Milk, region=whole_scene_region, robot=view, world=world
+    )
 
     with pytest.raises(PerceptionSourceUnavailable):
         RoboKudoPerception(
             ros_node=rclpy_node, server_timeout=MISSING_SOURCE_TIMEOUT
-        ).detect(query)
+        ).detect(query=query)
 
 
 def test_untyped_detection_crosses_a_process_boundary(
@@ -141,9 +146,11 @@ def test_untyped_detection_crosses_a_process_boundary(
     """
     world, view, extensions = pr2_apartment_context
     pipeline_process_reporting("")
-    query = PerceptionQuery(Milk, whole_scene_region, view, world)
+    query = PerceptionQuery(
+        semantic_annotation=Milk, region=whole_scene_region, robot=view, world=world
+    )
 
-    detection = RoboKudoPerception(ros_node=rclpy_node).detect(query)
+    detection = RoboKudoPerception(ros_node=rclpy_node).detect(query=query)
 
     assert detection.semantic_annotation is Milk
     np.testing.assert_allclose(
@@ -151,3 +158,12 @@ def test_untyped_detection_crosses_a_process_boundary(
         REPORTED_POSITION,
         atol=1e-9,
     )
+
+
+def test_pipeline_process_ends_when_interrupted(perception_pipeline_process):
+    """
+    Stopping the pipeline's process ends it by the interrupt, without having to kill it.
+    """
+    perception_pipeline_process.stop()
+
+    assert perception_pipeline_process.process.returncode == -signal.SIGINT

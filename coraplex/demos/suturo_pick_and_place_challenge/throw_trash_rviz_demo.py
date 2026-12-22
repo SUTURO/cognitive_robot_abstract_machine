@@ -50,10 +50,10 @@ from krrood.entity_query_language.factories import a, variable
 from krrood.entity_query_language.query.match import Match
 from krrood.patterns.path_enumeration import PathEnumeration
 from krrood_spatial_math.spatial_types import (
-    HomogeneousTransformationMatrix,
-    Pose,
-    Pose2D,
+    HomogeneousTransformationMatrix3Dimensional,
+    Pose3Dimensional,
 )
+from krrood_spatial_math.spatial_types_2_dimensional import Pose2Dimensional
 from semantic_digital_twin.collision_checking.collision_rules import (
     AllowCollisionBetweenGroups,
 )
@@ -148,37 +148,37 @@ class FloorToTrashCanDemonstration(RobotDemonstration):
     simulation in which the HSR drives to every pose it navigates to.
     """
 
-    robot_start: Pose2D = field(
-        default_factory=lambda: Pose2D.from_xy_yaw(x=0.9, y=4.2)
+    robot_start: Pose2Dimensional = field(
+        default_factory=lambda: Pose2Dimensional.from_xy_yaw(x=0.9, y=4.2)
     )
     """
     Where the HSR stands before the plan begins, facing along the world's x-axis.
     """
 
-    milk_start: Pose2D = field(
-        default_factory=lambda: Pose2D.from_xy_yaw(x=1.7, y=4.6, yaw=0.3)
+    milk_start: Pose2Dimensional = field(
+        default_factory=lambda: Pose2Dimensional.from_xy_yaw(x=1.7, y=4.6, yaw=0.3)
     )
     """
     Where the milk stands on the floor before the plan begins.
     """
 
-    trash_can_spot: Pose2D = field(
-        default_factory=lambda: Pose2D.from_xy_yaw(x=2.45, y=1.6)
+    trash_can_spot: Pose2Dimensional = field(
+        default_factory=lambda: Pose2Dimensional.from_xy_yaw(x=2.45, y=1.6)
     )
     """
     Where the trash can stands: in the living room, next to the sofa, with room around
     it for the robot.
     """
 
-    search_spot: Pose2D = field(
-        default_factory=lambda: Pose2D.from_xy_yaw(x=1.7, y=4.6)
+    search_spot: Pose2Dimensional = field(
+        default_factory=lambda: Pose2Dimensional.from_xy_yaw(x=1.7, y=4.6)
     )
     """
     The spot on the floor the robot looks at to find the milk.
     """
 
-    passage_spot: Pose2D = field(
-        default_factory=lambda: Pose2D.from_xy_yaw(x=1.7, y=3.3)
+    passage_spot: Pose2Dimensional = field(
+        default_factory=lambda: Pose2Dimensional.from_xy_yaw(x=1.7, y=3.3)
     )
     """
     Where the robot passes with the milk from the bedroom into the living room, south of
@@ -216,22 +216,24 @@ class FloorToTrashCanDemonstration(RobotDemonstration):
     def robot_specification(self) -> RobotSpecification:
         return RobotSpecification(
             semantic_annotation_type=self.used_robot,
-            localization_pose=self.robot_start.homogeneous_matrix,
+            localization_pose=self.robot_start.pose.to_coordinate_change(),
         )
 
-    def is_scene_populated(self, world: World) -> bool:
-        return world.is_kinematic_structure_entity_in_world_by_name(SceneBody.MILK)
+    def is_scene_populated(self, *, world: World) -> bool:
+        return world.is_kinematic_structure_entity_in_world_by_name(name=SceneBody.MILK)
 
-    def populate_scene(self, world: World) -> None:
+    def populate_scene(self, *, world: World) -> None:
         """
         Unlike :meth:`RobotDemonstration.populate_scene`, moves the trash can to
         :attr:`trash_can_spot` and stands the milk on the floor at :attr:`milk_start`.
         """
-        [trash_can] = world.get_semantic_annotations_by_type(TrashCan)
+        [trash_can] = world.get_semantic_annotations_by_type(
+            semantic_annotation_type=TrashCan
+        )
         with world.modify_world():
-            world.remove_connection(trash_can.root.parent_connection)
+            world.remove_connection(connection=trash_can.root.parent_connection)
             world.add_connection(
-                FixedConnection(
+                connection=FixedConnection(
                     parent=world.root,
                     child=trash_can.root,
                     parent_T_connection_expression=self._compute_floor_transform(
@@ -243,30 +245,34 @@ class FloorToTrashCanDemonstration(RobotDemonstration):
             milk = Milk.get_annotation_specification(
                 name=SceneBody.MILK,
                 root_specification=BodySpecification.mesh(
-                    SceneBody.MILK, str(SceneFile.MILK)
+                    name=SceneBody.MILK, filename=str(SceneFile.MILK)
                 ),
                 parent_connection_specification=Connection6DoFSpecification(),
-            ).spawn(world)
+            ).spawn(world=world)
         milk.root.parent_connection.origin = self._compute_floor_transform(
             spot=self.milk_start, body=milk.root
         )
 
-    def build_context_extensions(self, world: World) -> list[ContextExtension]:
+    def build_context_extensions(self, *, world: World) -> list[ContextExtension]:
         return [
             RobotAccess(
-                robot=world.get_semantic_annotations_by_type(self.used_robot)[0]
+                robot=world.get_semantic_annotations_by_type(
+                    semantic_annotation_type=self.used_robot
+                )[0]
             )
         ]
 
-    def build_statechart(self, context: StatechartContext) -> Statechart:
+    def build_statechart(self, *, context: StatechartContext) -> Statechart:
         world = context.world
         hsrb = context.require_extension(extension_type=RobotAccess).robot
         [arm] = hsrb.all_arms
-        [milk] = world.get_semantic_annotations_by_type(Milk)
-        [trash_can] = world.get_semantic_annotations_by_type(TrashCan)
+        [milk] = world.get_semantic_annotations_by_type(semantic_annotation_type=Milk)
+        [trash_can] = world.get_semantic_annotations_by_type(
+            semantic_annotation_type=TrashCan
+        )
         [grasp] = GraspsByCloseness(
             graspable=milk,
-            standing_position=Pose2D(reference_frame=hsrb.root),
+            standing_position=Pose2Dimensional(reference_frame=hsrb.root),
             number_of_grasps=1,
         )()
         drop_pose = self._compute_drop_pose(trash_can=trash_can.root, grasp=grasp)
@@ -284,8 +290,8 @@ class FloorToTrashCanDemonstration(RobotDemonstration):
         self._let_wrist_touch_the_object(arm=arm, item=milk.root)
         self._let_robot_touch_the_floor(robot=hsrb)
 
-        milk_pose = Pose(reference_frame=milk.root)
-        search_pose = Pose.from_xyz_rpy(
+        milk_pose = Pose3Dimensional(reference_frame=milk.root)
+        search_pose = Pose3Dimensional.from_xyz_rpy(
             x=self.search_spot.x, y=self.search_spot.y, reference_frame=world.root
         )
         steps: list[StatechartNode] = [
@@ -311,7 +317,7 @@ class FloorToTrashCanDemonstration(RobotDemonstration):
             *(
                 CarryAction(
                     navigate=NavigateAction(
-                        planar_goal_pose=Pose2D.from_pose(pose=standing_pose)
+                        planar_goal_pose=Pose2Dimensional.from_pose(pose=standing_pose)
                     ),
                     holding_arms=[arm],
                 )
@@ -333,8 +339,8 @@ class FloorToTrashCanDemonstration(RobotDemonstration):
 
     @staticmethod
     def _compute_floor_transform(
-        *, spot: Pose2D, body: Body
-    ) -> HomogeneousTransformationMatrix:
+        *, spot: Pose2Dimensional, body: Body
+    ) -> HomogeneousTransformationMatrix3Dimensional:
         """
         :param spot: Where on the floor `body` stands, and which way it faces.
         :param body: A body with collision geometry, standing upright.
@@ -342,10 +348,10 @@ class FloorToTrashCanDemonstration(RobotDemonstration):
             collision geometry onto the floor at `spot`.
         """
         world = body._world
-        body_box = body.collision.as_bounding_box_collection_in_frame(
-            body
+        body_box = body.collision.bounding_box_collection_in_frame(
+            reference_frame=body
         ).bounding_box()
-        return HomogeneousTransformationMatrix.from_xyz_rpy(
+        return HomogeneousTransformationMatrix3Dimensional.from_xyz_rpy(
             x=spot.x,
             y=spot.y,
             z=-body_box.min_z,
@@ -364,11 +370,13 @@ class FloorToTrashCanDemonstration(RobotDemonstration):
         world = robot._world
         with world.modify_world():
             world.collision_manager.add_ignore_collision_rule(
-                AllowCollisionBetweenGroups(
+                rule=AllowCollisionBetweenGroups(
                     body_group_a=list(robot.bodies_with_collision),
                     body_group_b=[
                         floor.root
-                        for floor in world.get_semantic_annotations_by_type(Floor)
+                        for floor in world.get_semantic_annotations_by_type(
+                            semantic_annotation_type=Floor
+                        )
                     ],
                 )
             )
@@ -386,13 +394,15 @@ class FloorToTrashCanDemonstration(RobotDemonstration):
         wrist = arm.end_effector.root.parent_connection.parent
         with world.modify_world():
             world.collision_manager.add_ignore_collision_rule(
-                AllowCollisionBetweenGroups(body_group_a=[wrist], body_group_b=[item])
+                rule=AllowCollisionBetweenGroups(
+                    body_group_a=[wrist], body_group_b=[item]
+                )
             )
 
     @staticmethod
     def _leave_standing_pose_open(
-        *, target: Pose, arm: Arm, context: StatechartContext
-    ) -> Variable[Pose2D]:
+        *, target: Pose3Dimensional, arm: Arm, context: StatechartContext
+    ) -> Variable[Pose2Dimensional]:
         """
         :param target: What the arm is to reach once the robot stands.
         :param arm: The arm that reaches.
@@ -401,12 +411,12 @@ class FloorToTrashCanDemonstration(RobotDemonstration):
             each is tried in a copy of the world, and the first that works is taken.
         """
         return variable(
-            Pose2D,
+            Pose2Dimensional,
             domain=ReachabilityLocation(target_pose=target, arm=arm, context=context),
         )
 
     @staticmethod
-    def _face_and_look_at(*, target: Pose) -> Match:
+    def _face_and_look_at(*, target: Pose3Dimensional) -> Match:
         """
         :param target: What the robot turns to and looks at.
         :return: The turn of the base towards `target`, then the look at it.
@@ -417,8 +427,8 @@ class FloorToTrashCanDemonstration(RobotDemonstration):
         )
 
     def _compute_standing_pose_before(
-        self, *, drop_pose: Pose, distance: float
-    ) -> Pose:
+        self, *, drop_pose: Pose3Dimensional, distance: float
+    ) -> Pose3Dimensional:
         """
         :param drop_pose: Where the milk is let go of, above the trash can.
         :param distance: How far from the trash can the base stands, in meters.
@@ -444,7 +454,9 @@ class FloorToTrashCanDemonstration(RobotDemonstration):
         return towards_drop / np.linalg.norm(towards_drop)
 
     @staticmethod
-    def _compute_floor_pose_facing(*, standing_xy: np.ndarray, target: Pose) -> Pose:
+    def _compute_floor_pose_facing(
+        *, standing_xy: np.ndarray, target: Pose3Dimensional
+    ) -> Pose3Dimensional:
         """
         :param standing_xy: Where on the floor the pose lies, as x and y in the frame of
             `target`.
@@ -452,14 +464,16 @@ class FloorToTrashCanDemonstration(RobotDemonstration):
         :return: A pose on the floor at `standing_xy` whose x-axis points at `target`.
         """
         facing = target.position.to_np()[:2] - standing_xy
-        return Pose.from_xyz_rpy(
+        return Pose3Dimensional.from_xyz_rpy(
             x=standing_xy[0],
             y=standing_xy[1],
             yaw=np.arctan2(facing[1], facing[0]),
             reference_frame=target.reference_frame,
         )
 
-    def _compute_drop_pose(self, *, trash_can: Body, grasp: GraspCandidate) -> Pose:
+    def _compute_drop_pose(
+        self, *, trash_can: Body, grasp: GraspCandidate
+    ) -> Pose3Dimensional:
         """
         :param trash_can: The body of the trash can.
         :param grasp: The grasp the robot holds the milk by.
@@ -468,18 +482,20 @@ class FloorToTrashCanDemonstration(RobotDemonstration):
             turned so that the hand reaches over the opening from the robot's side.
         """
         milk = grasp.graspable.root
-        trash_can_box = trash_can.collision.as_bounding_box_collection_in_frame(
-            trash_can
+        trash_can_box = trash_can.collision.bounding_box_collection_in_frame(
+            reference_frame=trash_can
         ).bounding_box()
-        milk_box = milk.collision.as_bounding_box_collection_in_frame(
-            milk
+        milk_box = milk.collision.bounding_box_collection_in_frame(
+            reference_frame=milk
         ).bounding_box()
         world = trash_can._world
-        drop_xy = world.transform(trash_can_box.center, world.root).to_np()[:2]
+        drop_xy = world.transform(
+            spatial_object=trash_can_box.center, target_frame=world.root
+        ).to_np()[:2]
         facing = self._compute_carrying_direction(drop_xy=drop_xy)
         _, _, trash_can_yaw = trash_can.global_pose.rotation_matrix.rpy
         _, _, grasp_yaw = grasp.grasp_pose.rotation_matrix.rpy
-        trash_can_T_milk = Pose.from_xyz_rpy(
+        trash_can_T_milk = Pose3Dimensional.from_xyz_rpy(
             x=trash_can_box.center.x,
             y=trash_can_box.center.y,
             z=trash_can_box.max_z + self.drop_clearance - milk_box.min_z,
@@ -488,7 +504,7 @@ class FloorToTrashCanDemonstration(RobotDemonstration):
             - float(grasp_yaw),
             reference_frame=trash_can,
         )
-        return trash_can.global_pose.homogeneous_matrix @ trash_can_T_milk
+        return trash_can.global_pose.to_coordinate_change() @ trash_can_T_milk
 
 
 def main(

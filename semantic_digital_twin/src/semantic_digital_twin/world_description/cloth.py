@@ -14,73 +14,26 @@ from pathlib import Path
 
 import trimesh
 
-from krrood_spatial_math.spatial_types import HomogeneousTransformationMatrix
+from krrood_image.color import Color
+from krrood_spatial_math.spatial_types import (
+    HomogeneousTransformationMatrix3Dimensional,
+)
 from semantic_digital_twin.adapters.package_resolver import PackageUriResolver
 from semantic_digital_twin.mixin import SimulatorAdditionalProperty
-from semantic_digital_twin.world_description.geometry import Color, Mesh
+from semantic_digital_twin.semantic_annotations.qualities.quality import (
+    MaterialElasticity,
+    PhysicalThickness,
+)
+from semantic_digital_twin.world_description.geometry import Mesh
 
 # %% cloth sheets
 
 
 @dataclass(kw_only=True)
-class ClothElasticity:
-    """
-    How stiffly a cloth's material resists bending, as the elastic constants of a thin
-    shell.
-    """
-
-    young_modulus: float = 3e5
-    """
-    Young's modulus of the material, in pascals.
-    """
-
-    poisson_ratio: float = 0.0
-    """
-    Poisson's ratio of the material.
-    """
-
-
-@dataclass(kw_only=True)
-class Fabric:
-    """
-    A kind of cloth, with the physical values a simulation of it depends on.
-    """
-
-    elasticity: ClothElasticity
-    """
-    How stiffly the fabric resists bending.
-    """
-
-    thickness: float
-    """
-    Thickness of the fabric, in metres, which its bending stiffness grows with.
-    """
-
-
-@dataclass(kw_only=True)
-class Cotton(Fabric):
-    """
-    Cotton, with the values RGBench states for its T-shirt.
-    """
-
-    elasticity: ClothElasticity = field(
-        default_factory=lambda: ClothElasticity(young_modulus=2.3e5, poisson_ratio=0.35)
-    )
-    """
-    How stiffly cotton resists bending.
-    """
-
-    thickness: float = 3e-3
-    """
-    Thickness of cotton, in metres.
-    """
-
-
-@dataclass(kw_only=True)
 class ClothSheet(SimulatorAdditionalProperty):
     """
-    A piece of cloth a physical simulation deforms: a sheet of triangles whose edges keep
-    their length, which bends elastically and collides with what is around it.
+    A piece of cloth a physical simulation deforms: a sheet of triangles whose edges
+    keep their length, which bends elastically and collides with what is around it.
     """
 
     name: str
@@ -99,9 +52,18 @@ class ClothSheet(SimulatorAdditionalProperty):
     Mass of the whole cloth, in kilograms.
     """
 
-    fabric: Fabric = field(default_factory=Cotton)
+    elasticity: MaterialElasticity = field(
+        default_factory=lambda: MaterialElasticity.cotton
+    )
     """
-    The kind of cloth the sheet is made of.
+    How stiffly the cloth's material resists bending.
+    """
+
+    thickness: PhysicalThickness = field(
+        default_factory=lambda: PhysicalThickness.cotton
+    )
+    """
+    How thick the cloth is, which its bending stiffness grows with.
     """
 
     edge_damping: float = 0.1
@@ -150,8 +112,9 @@ class GarmentFile(StrEnum):
     """
     A short-sleeved T-shirt of two layers and 500 vertices, open at the hem, the neck
     and the cuffs, with its neckline at the origin, its hem along the x-axis and its
-    sleeves along the y-axis. It is RGBench's green T-shirt, remeshed, see the
-    ``ATTRIBUTION.md`` next to it.
+    sleeves along the y-axis.
+
+    It is RGBench's green T-shirt, remeshed, see the ``ATTRIBUTION.md`` next to it.
     """
 
     @property
@@ -161,10 +124,10 @@ class GarmentFile(StrEnum):
 
         :raises PackageResolutionError: If the ``iai_objects`` package is not installed.
         """
-        return Path(PackageUriResolver().resolve(self.value))
+        return Path(PackageUriResolver().resolve(uri=self.value))
 
     def create_surface(
-        self, *, world_T_garment: HomogeneousTransformationMatrix
+        self, *, world_T_garment: HomogeneousTransformationMatrix3Dimensional
     ) -> Mesh:
         """
         :param world_T_garment: Where the garment lies.

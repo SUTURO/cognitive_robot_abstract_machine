@@ -1,3 +1,9 @@
+"""
+Analysis engine detecting objects with YOLO in camera data replayed from MongoDB.
+"""
+
+from __future__ import annotations
+
 from robokudo.analysis_engine import AnalysisEngineInterface
 from robokudo.annotators.cluster_color import ClusterColorAnnotator
 from robokudo.annotators.collection_reader import CollectionReaderAnnotator
@@ -8,6 +14,7 @@ from robokudo.descriptors.factories.cr_descriptor_factory import (
 )
 from robokudo.idioms import pipeline_init
 from robokudo.pipeline import Pipeline
+from robokudo.annotators.world_updating import WorldUpdatingAnnotator
 
 
 class AnalysisEngine(AnalysisEngineInterface):
@@ -29,9 +36,11 @@ class AnalysisEngine(AnalysisEngineInterface):
 
         :return: The configured pipeline
         """
-        cr_storage_config = CollectionReaderDescriptorFactory.create_descriptor("mongo")
+        cr_storage_config = CollectionReaderDescriptorFactory.create_descriptor(
+            camera="mongo"
+        )
 
-        yolo_descriptor = YoloAnnotator.Descriptor()
+        yolo_descriptor = YoloAnnotator.descriptor_type()
         yolo_descriptor.parameters.pretrained_model = "yolov8m.pt"
         yolo_descriptor.parameters.threshold = 0.2
         yolo_descriptor.parameters.precision_mode = True
@@ -41,9 +50,10 @@ class AnalysisEngine(AnalysisEngineInterface):
             [
                 pipeline_init(),
                 CollectionReaderAnnotator(descriptor=cr_storage_config),
-                ImagePreprocessorAnnotator("ImagePreprocessor"),
+                ImagePreprocessorAnnotator(name="ImagePreprocessor"),
                 YoloAnnotator(descriptor=yolo_descriptor),
                 ClusterColorAnnotator(),
+                WorldUpdatingAnnotator(),
             ]
         )
         return seq
