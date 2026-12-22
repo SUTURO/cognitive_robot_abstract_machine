@@ -23,7 +23,7 @@ from semantic_digital_twin.reasoning.queries import (
     sort_annotations_by_volume,
     find_objects_in_room,
     find_the_room_of_an_object, closest_object_in_a_room,
-    drive_to_free_space,
+    find_free_standing_pose,
 )
 from semantic_digital_twin.reasoning.reasoner import CaseReasoner
 from semantic_digital_twin.reasoning.world_reasoner import WorldReasoner
@@ -424,7 +424,7 @@ def test_drive_to_free_space_stands_beside_a_table_facing_it(
         world.root,
     )
 
-    pose = drive_to_free_space(robot=robot, goal=table)
+    pose = find_free_standing_pose(robot=robot, goal=table)
 
     position = world.transform(pose.position, world.root)
     assert np.allclose(position.to_np()[:2], expected.to_np()[:2])
@@ -455,7 +455,7 @@ def test_drive_to_free_space_stands_in_the_middle_of_a_free_room(
         )
     )
 
-    pose = drive_to_free_space(robot=robot, goal=living_room)
+    pose = find_free_standing_pose(robot=robot, goal=living_room)
 
     position = world.transform(pose.position, world.root)
     assert np.allclose(position.to_np()[:2], middle.to_np()[:2])
@@ -478,4 +478,4 @@ def test_drive_to_free_space_finds_no_place_for_a_goal_outside_every_room(
             ),
         )
 
-    assert drive_to_free_space(robot=hsr_in_the_living_room, goal=outside) is None
+    assert find_free_standing_pose(robot=hsr_in_the_living_room, goal=outside) is None

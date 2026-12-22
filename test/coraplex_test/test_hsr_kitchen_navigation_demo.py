@@ -13,7 +13,7 @@ import numpy as np
 import pytest
 
 from giskardpy.motion_statechart.tasks.drive_tasks import DifferentialDriveBaseGoal
-from semantic_digital_twin.reasoning.queries import drive_to_free_space
+from semantic_digital_twin.reasoning.queries import find_free_standing_pose
 from semantic_digital_twin.robots.hsrb import HSRB
 
 from ..pytest_environment import runs_in_continuous_integration
@@ -69,7 +69,7 @@ def test_the_hsr_drives_from_the_kitchen_to_the_free_floor_beside_the_sofa(
 
     [robot] = world.get_semantic_annotations_by_type(HSRB)
     [sofa] = world.get_semantic_annotations_by_type(demonstration.second_goal_type)
-    goal = drive_to_free_space(
+    goal = find_free_standing_pose(
         robot=robot, goal=sofa, margin=demonstration.obstacle_clearance
     )
     base_pose = robot.root.global_pose

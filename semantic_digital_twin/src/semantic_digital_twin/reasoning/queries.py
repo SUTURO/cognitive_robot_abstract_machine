@@ -24,7 +24,6 @@ from krrood.entity_query_language.query.query import Entity
 from krrood.entity_query_language.predicate import symbolic_function, length
 from krrood.utils import recursive_subclasses
 from krrood_spatial_math.spatial_types import Vector3, Pose, Pose2D, Point2
-from semantic_digital_twin.predefined_maps.kitchen_environment import KitchenEnvironment
 
 from semantic_digital_twin.reasoning.predicates import (
     SupportedBy,
@@ -38,8 +37,7 @@ from semantic_digital_twin.semantic_annotations.mixins import (
     IsPerceivable,
     HasRootBody,
 )
-from semantic_digital_twin.semantic_annotations.semantic_annotations import Room, Sofa, Table, Shelf, CounterTop, Wall, \
-    Bedroom, LivingRoom
+from semantic_digital_twin.semantic_annotations.semantic_annotations import Room
 from semantic_digital_twin.world import World
 from semantic_digital_twin.world_description.geometry import Color
 
@@ -317,7 +315,7 @@ def closest_object_in_a_room(
         )
     )
 
-def drive_to_free_space(
+def find_free_standing_pose(
     *,
     robot: AbstractRobot,
     goal: SemanticAnnotation,

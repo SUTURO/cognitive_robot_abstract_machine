@@ -1,6 +1,6 @@
 """
-The HSR drives to the kitchen and then to the sofa of the kitchen environment, in
-MuJoCo.
+The HSR drives to the living room and then to the kitchen of the kitchen environment,
+in MuJoCo.
 
 Run it from this folder::
 
@@ -11,17 +11,14 @@ from __future__ import annotations
 
 from dataclasses import dataclass, field
 from datetime import timedelta
-from enum import StrEnum
 
 from typing_extensions import TYPE_CHECKING
 
 from coraplex.demonstrations import RobotDemonstration
 from coraplex.plans.context_extensions import RobotAccess
 from coraplex.plans.executors import (
-    PhysicallySimulatedPlanExecutor,
-    ForwardDrivingPlanExecutor,
+    ForwardDrivingPlanExecutor
 )
-from coraplex.plans.plan_transformation import ConfigurationTransformation
 from coraplex.robot_plans.actions.core.navigation import (
     DrivesBase,
     PathPlanningNavigateAction,
@@ -29,7 +26,6 @@ from coraplex.robot_plans.actions.core.navigation import (
 from coraplex.robot_plans.actions.core.robot_body import ParkArmsAction
 from cramph.composites import Parallel, Sequence
 from cramph.statechart import Statechart
-from giskardpy.motion_statechart.tasks.drive_tasks import StraightLineBaseGoal
 from giskardpy.motion_statechart.tasks.joint_tasks import JointPositionList
 from krrood_spatial_math.spatial_types import HomogeneousTransformationMatrix
 from semantic_digital_twin.collision_checking.collision_rules import (
@@ -38,11 +34,10 @@ from semantic_digital_twin.collision_checking.collision_rules import (
 from semantic_digital_twin.datastructures.joint_state import JointState
 from semantic_digital_twin.predefined_maps.kitchen_environment import KitchenEnvironment
 from semantic_digital_twin.robots.hsrb import HSRB, HSRBJoint
-from semantic_digital_twin.reasoning.queries import drive_to_free_space
+from semantic_digital_twin.reasoning.queries import find_free_standing_pose
 from semantic_digital_twin.semantic_annotations.semantic_annotations import (
     Floor,
     Kitchen,
-    Sofa,
     LivingRoom,
 )
 from semantic_digital_twin.specifications.robots import RobotSpecification
@@ -164,8 +159,8 @@ class KitchenNavigationDemonstration(RobotDemonstration):
         [second_goal_annotation] = context.world.get_semantic_annotations_by_type(
             self.second_goal_type
         )
-        first_goal = drive_to_free_space(robot=robot, goal=first_goal_annotation)
-        second_goal = drive_to_free_space(
+        first_goal = find_free_standing_pose(robot=robot, goal=first_goal_annotation)
+        second_goal = find_free_standing_pose(
             robot=robot, goal=second_goal_annotation, start=first_goal.position
         )
         head_forward = JointState(
