@@ -410,9 +410,7 @@ class WorldGraphReader:
         items = list(self.object_centers)
         if not items:
             return {}
-        origins = np.array(
-            [self.object_centers[item].to_np()[:3] for item in items]
-        ).reshape(-1, 3)
+        origins = np.array([self.object_centers[item][:3] for item in items])
         hits = self.world.ray_tracer.ray_test(
             origin_points=origins,
             target_points=origins - np.array([0.0, 0.0, 1.0]),
@@ -590,7 +588,7 @@ class WorldGraphReader:
         bounds = floor_boxes.bounding_box().to_array_bounds()
         position = self.world.transform(
             spatial_object=item.root.global_pose.position, target_frame=room.floor.root
-        ).to_np()[:3]
+        )[:3]
         closest_point = np.clip(position, bounds.lower, bounds.upper)
         return float(np.linalg.norm(position - closest_point))
 
