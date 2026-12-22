@@ -1,6 +1,9 @@
 """
 The plan language: one Python call per line, with double-quoted keyword
 arguments, and a blank line between the commands of one instruction.
+
+Only the form :meth:`PlanStep.render_call` writes is read: keywords in the order of the
+step's fields, one space after each comma and none elsewhere outside the quotes.
 """
 
 from __future__ import annotations
@@ -14,12 +17,11 @@ from enum import StrEnum
 from krrood.patterns.caching import memoize
 from krrood.patterns.classproperty import classproperty
 from krrood.utils import recursive_subclasses
-from typing_extensions import Any, Self
+from typing_extensions import Any
 
 from cramspeech.planning_core.exceptions import (
     MalformedPlanStatement,
     PlanLanguageError,
-    UnknownPlanStep,
 )
 
 
@@ -269,32 +271,6 @@ class SayToken(StrEnum):
     """
 
 
-class PlanCallPart(StrEnum):
-    """
-    The parts of a line of plan text, as the groups of the patterns that read it.
-    """
-
-    ACTION = "action"
-    """
-    The name of the called action.
-    """
-
-    ARGUMENTS = "arguments"
-    """
-    Every keyword argument between the parentheses.
-    """
-
-    KEYWORD = "keyword"
-    """
-    The keyword of one argument.
-    """
-
-    VALUE = "value"
-    """
-    The quoted value of one argument.
-    """
-
-
 # %% steps
 @dataclass(frozen=True, kw_only=True)
 class PlanStep(ABC):
@@ -322,7 +298,6 @@ class PlanStep(ABC):
         return PlanKeyword(field_name.removesuffix("_name"))
 
     @classproperty
-    @memoize
     def closed_keyword_enums(cls) -> dict[PlanKeyword, type[StrEnum]]:
         """
         Closed enum types that restrict valid string values for their keywords.
@@ -353,21 +328,6 @@ class PlanStep(ABC):
             if step_field.default is MISSING and step_field.default_factory is MISSING
         )
 
-    @classmethod
-    def coerce_keyword_value(cls, *, keyword: PlanKeyword, value: str) -> str:
-        """
-        :param keyword: The keyword argument being parsed.
-        :param value: The raw string value from the call.
-        :return: The matching enum member or raw string value.
-        :raises ValueError: If the keyword does not take the value.
-        """
-        if keyword in cls.closed_keyword_enums:
-            enum_type = cls.closed_keyword_enums[keyword]
-            return enum_type(value)
-        if keyword is PlanKeyword.TEXT and value in SayToken:
-            return SayToken(value)
-        return value
-
     @classproperty
     @memoize
     def parse_table(cls) -> dict[tuple[PlanAction, PlanKeyword], type[PlanStep]]:
@@ -382,25 +342,6 @@ class PlanStep(ABC):
             ): step_class
             for step_class in recursive_subclasses(PlanStep)
         }
-
-    @classmethod
-    def from_keyword_arguments(
-        cls, *, keyword_arguments: dict[PlanKeyword, str]
-    ) -> Self:
-        """
-        :param keyword_arguments: The value of each keyword of the call.
-        :return: The step with these arguments.
-        :raises ValueError: If a keyword does not take its value.
-        """
-        fields_by_keyword = cls.keyword_fields()
-        return cls(
-            **{
-                fields_by_keyword[keyword].name: cls.coerce_keyword_value(
-                    keyword=keyword, value=value
-                )
-                for keyword, value in keyword_arguments.items()
-            }
-        )
 
     def keyword_arguments(self) -> dict[PlanKeyword, str]:
         """
@@ -436,10 +377,7 @@ class PlanStep(ABC):
         """
         One keyword argument of a call.
         """
-        return re.compile(
-            rf"(?P<{PlanCallPart.KEYWORD}>\w+)="
-            rf"(?P<{PlanCallPart.VALUE}>{cls.quoted_value_pattern})"
-        )
+        return re.compile(rf"(\w+)=({cls.quoted_value_pattern})")
 
     @classproperty
     @memoize
@@ -448,10 +386,7 @@ class PlanStep(ABC):
         One line of plan text: a call with at least one keyword argument.
         """
         argument = rf"\w+={cls.quoted_value_pattern}"
-        return re.compile(
-            rf"(?P<{PlanCallPart.ACTION}>\w+)"
-            rf"\((?P<{PlanCallPart.ARGUMENTS}>{argument}(?:, {argument})*)\)"
-        )
+        return re.compile(rf"(\w+)\(({argument}(?:, {argument})*)\)")
 
     @classmethod
     def read_call(cls, *, line: str) -> PlanStep | PlanLanguageError:
@@ -459,44 +394,36 @@ class PlanStep(ABC):
         :param line: One line of plan text.
         :return: The step it calls, or why it calls none.
         """
+        malformed = MalformedPlanStatement(statement_text=line)
         call = cls.call_pattern.fullmatch(line)
         if call is None:
-            return MalformedPlanStatement(statement_text=line)
-        arguments = list(cls.argument_pattern.finditer(call[PlanCallPart.ARGUMENTS]))
-        action_name = call[PlanCallPart.ACTION]
-        if action_name not in PlanAction:
-            return UnknownPlanStep(
-                action_name=action_name,
-                first_keyword=arguments[0][PlanCallPart.KEYWORD],
-            )
-        if not all(
-            argument[PlanCallPart.KEYWORD] in PlanKeyword for argument in arguments
+            return malformed
+        action_name, argument_text = call.groups()
+        arguments = cls.argument_pattern.findall(argument_text)
+        step_class = PlanStep.parse_table.get((action_name, arguments[0][0]))
+        if step_class is None:
+            return malformed
+        values = {keyword: json.loads(value) for keyword, value in arguments}
+        step_fields = step_class.keyword_fields()
+        if (
+            len(values) != len(arguments)
+            or not step_class.required_keywords() <= values.keys() <= step_fields.keys()
         ):
-            return MalformedPlanStatement(statement_text=line)
-        keyword_arguments = {
-            PlanKeyword(argument[PlanCallPart.KEYWORD]): json.loads(
-                argument[PlanCallPart.VALUE]
-            )
-            for argument in arguments
-        }
-        if len(keyword_arguments) != len(arguments):
-            return MalformedPlanStatement(statement_text=line)
-        key = (PlanAction(action_name), next(iter(keyword_arguments)))
-        if key not in PlanStep.parse_table:
-            return UnknownPlanStep(action_name=action_name, first_keyword=key[1].value)
-        step_class = PlanStep.parse_table[key]
-        has_its_keywords = (
-            step_class.required_keywords()
-            <= set(keyword_arguments)
-            <= set(step_class.keyword_fields())
+            return malformed
+        vocabularies = cls.closed_keyword_enums
+        if re.search("[<>]", values.get(PlanKeyword.TEXT, "")):
+            vocabularies = {**vocabularies, PlanKeyword.TEXT: SayToken}
+        if any(
+            value not in vocabularies.get(keyword, (value,))
+            for keyword, value in values.items()
+        ):
+            return malformed
+        return step_class(
+            **{
+                step_fields[keyword].name: vocabularies.get(keyword, str)(value)
+                for keyword, value in values.items()
+            }
         )
-        if not has_its_keywords or any(
-            keyword in cls.closed_keyword_enums
-            and value not in cls.closed_keyword_enums[keyword]
-            for keyword, value in keyword_arguments.items()
-        ):
-            return MalformedPlanStatement(statement_text=line)
-        return step_class.from_keyword_arguments(keyword_arguments=keyword_arguments)
 
 
 @dataclass(frozen=True, kw_only=True)
@@ -719,7 +646,7 @@ class SayStep(PlanStep):
 
     text: SayToken | str
     """
-    The text or placeholder to say.
+    The text or placeholder to say. Only a placeholder holds angle brackets.
     """
 
     @classproperty
@@ -803,22 +730,6 @@ class CommandPlan:
         """
         return "\n".join(step.render_call() for step in self.steps)
 
-    @classmethod
-    def read_python_text(cls, *, text: str) -> CommandPlan | PlanLanguageError:
-        """
-        :param text: One call per line, the lines separated by a line feed only, so a
-            value may hold any other line separator. A final line feed is ignored.
-        :return: The plan the text writes, or why the text is no command plan.
-        """
-        lines = text.removesuffix("\n").split("\n")
-        if any(not line.strip() for line in lines):
-            return MalformedPlanStatement(statement_text=text)
-        steps = [PlanStep.read_call(line=line) for line in lines]
-        error = PlanLanguageError.find_first(parts=steps)
-        if error is not None:
-            return error
-        return cls(steps=tuple(steps))
-
 
 @dataclass(frozen=True, kw_only=True)
 class InstructionPlan:
@@ -840,14 +751,16 @@ class InstructionPlan:
     @classmethod
     def read_python_text(cls, *, text: str) -> InstructionPlan | PlanLanguageError:
         """
-        :param text: Command plans separated by a blank line.
+        :param text: Command plans separated by a blank line. Only a line feed ends a
+            line, and a final one is ignored.
         :return: The plan the text writes, or why the text is no plan.
         """
-        commands = [
-            CommandPlan.read_python_text(text=command_text)
-            for command_text in text.split("\n\n")
-        ]
-        error = PlanLanguageError.find_first(parts=commands)
-        if error is not None:
-            return error
+        commands = []
+        for command_text in text.split("\n\n"):
+            lines = command_text.removesuffix("\n").split("\n")
+            steps = [PlanStep.read_call(line=line) for line in lines]
+            for step in steps:
+                if isinstance(step, PlanLanguageError):
+                    return step
+            commands.append(CommandPlan(steps=tuple(steps)))
         return cls(commands=tuple(commands))
