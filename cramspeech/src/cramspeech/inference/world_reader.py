@@ -41,7 +41,7 @@ from semantic_digital_twin.world_description.world_entity import (
     KinematicStructureEntity,
     SemanticAnnotation,
 )
-from typing_extensions import Any, Self, TypeVar
+from typing_extensions import Self
 
 from cramspeech.inference.exceptions import (
     NotExactlyOneRobot,
@@ -134,12 +134,6 @@ class HouseholdItemType:
 
 
 # %% building a world graph
-TItemNode = TypeVar("TItemNode", bound=HouseholdItemNode)
-"""
-What a place or an object becomes in a world graph.
-"""
-
-
 @dataclass(kw_only=True)
 class WorldGraphBuilder:
     """
@@ -180,26 +174,6 @@ class WorldGraphBuilder:
         self.label_counts[label] += 1
         return f"{label.replace(' ', '_')}_{self.label_counts[label]}"
 
-    def create_item(
-        self,
-        *,
-        node_class: type[TItemNode],
-        item_type: HouseholdItemType,
-        **placement: Any,
-    ) -> TItemNode:
-        """
-        :param node_class: What the item becomes in the graph.
-        :param item_type: The type of the item.
-        :param placement: The fields ``node_class`` adds to :class:`HouseholdItemNode`.
-        :return: The item, with an identifier of its own.
-        """
-        return node_class(
-            identifier=self.create_identifier(label=item_type.label),
-            label=item_type.label,
-            category_labels=item_type.category_labels,
-            **placement,
-        )
-
     def add_room(self, *, kind: RoomKind) -> PlaceNode:
         """
         Add a room together with its floor.
@@ -225,9 +199,10 @@ class WorldGraphBuilder:
         :param room_identifier: The room the place is in.
         :return: The added place.
         """
-        place = self.create_item(
-            node_class=PlaceNode,
-            item_type=item_type,
+        place = PlaceNode(
+            identifier=self.create_identifier(label=item_type.label),
+            label=item_type.label,
+            category_labels=item_type.category_labels,
             room_identifier=room_identifier,
             capabilities=item_type.capabilities,
         )
@@ -243,9 +218,10 @@ class WorldGraphBuilder:
         :param is_enclosed: Whether the place hides the object while it is closed.
         """
         self.objects.append(
-            self.create_item(
-                node_class=ObjectNode,
-                item_type=item_type,
+            ObjectNode(
+                identifier=self.create_identifier(label=item_type.label),
+                label=item_type.label,
+                category_labels=item_type.category_labels,
                 place_identifier=place.identifier,
                 is_enclosed=is_enclosed,
             )
@@ -256,7 +232,11 @@ class WorldGraphBuilder:
         :param item_type: The type of an object in the hands of the robot.
         """
         self.held_objects.append(
-            self.create_item(node_class=HouseholdItemNode, item_type=item_type)
+            HouseholdItemNode(
+                identifier=self.create_identifier(label=item_type.label),
+                label=item_type.label,
+                category_labels=item_type.category_labels,
+            )
         )
 
     def build(self) -> WorldGraph:
