@@ -1,8 +1,10 @@
+"""Degrees of freedom of a world, their state variables and their limits."""
+
 from __future__ import annotations
 
 from copy import deepcopy
 from dataclasses import dataclass, field
-from enum import StrEnum
+from enum import IntEnum, StrEnum
 
 from typing_extensions import Any, ClassVar, Generic, Self, TypeVar
 
@@ -34,7 +36,7 @@ class DegreeOfFreedomVariableJSONKey(StrEnum):
     """
 
 
-@dataclass(eq=False, init=False)
+@dataclass(eq=False, init=False, kw_only=True)
 class DegreeOfFreedomVariable(sm.FloatVariable):
     """
     A variable standing for one derivative of a degree of freedom.
@@ -75,7 +77,7 @@ class DegreeOfFreedomVariable(sm.FloatVariable):
         return dof.variables[cls.derivative]
 
 
-@dataclass(eq=False, init=False)
+@dataclass(eq=False, init=False, kw_only=True)
 class PositionVariable(DegreeOfFreedomVariable):
     """
     Describes the position of a degree of freedom.
@@ -84,7 +86,7 @@ class PositionVariable(DegreeOfFreedomVariable):
     derivative = Derivatives.position
 
 
-@dataclass(eq=False, init=False)
+@dataclass(eq=False, init=False, kw_only=True)
 class VelocityVariable(DegreeOfFreedomVariable):
     """
     Describes the velocity of a degree of freedom.
@@ -93,7 +95,7 @@ class VelocityVariable(DegreeOfFreedomVariable):
     derivative = Derivatives.velocity
 
 
-@dataclass(eq=False, init=False)
+@dataclass(eq=False, init=False, kw_only=True)
 class AccelerationVariable(DegreeOfFreedomVariable):
     """
     Describes the acceleration of a degree of freedom.
@@ -102,7 +104,7 @@ class AccelerationVariable(DegreeOfFreedomVariable):
     derivative = Derivatives.acceleration
 
 
-@dataclass(eq=False, init=False)
+@dataclass(eq=False, init=False, kw_only=True)
 class JerkVariable(DegreeOfFreedomVariable):
     """
     Describes the jerk of a degree of freedom.
@@ -114,7 +116,24 @@ class JerkVariable(DegreeOfFreedomVariable):
 T = TypeVar("T")
 
 
-@dataclass
+class PositionLimitSide(IntEnum):
+    """
+    Which of the two position limits of a degree of freedom is meant, valued by the
+    direction of motion that crosses it.
+    """
+
+    LOWER = -1
+    """
+    The lower position limit, crossed by moving in the negative direction.
+    """
+
+    UPPER = 1
+    """
+    The upper position limit, crossed by moving in the positive direction.
+    """
+
+
+@dataclass(kw_only=True)
 class DegreeOfFreedomLimits(Generic[T]):
     """
     A class representing the limits of a degree of freedom.
@@ -137,6 +156,7 @@ class DegreeOfFreedomLimits(Generic[T]):
     @classmethod
     def from_position_range_and_speed(
         cls,
+        *,
         lower_position: T | None = None,
         upper_position: T | None = None,
         maximum_speed: T | None = None,
@@ -161,13 +181,36 @@ class DegreeOfFreedomLimits(Generic[T]):
             upper=DerivativeMap(position=upper_position, velocity=maximum_speed),
         )
 
+    def reached_position_limits(
+        self, *, position: float, range_fraction: float
+    ) -> list[PositionLimitSide]:
+        """
+        :param position: A position of the degree of freedom these limits bound.
+        :param range_fraction: How close to a position limit ``position`` counts as at
+            that limit, as a fraction of the range between the two position limits.
+        :return: Every position limit ``position`` lies at, none if one is missing.
+        """
+        lower = self.lower.position
+        upper = self.upper.position
+        if lower is None or upper is None:
+            return []
+        tolerance = range_fraction * (upper - lower)
+        return [
+            side
+            for side, reached in (
+                (PositionLimitSide.LOWER, position <= lower + tolerance),
+                (PositionLimitSide.UPPER, position >= upper - tolerance),
+            )
+            if reached
+        ]
+
     def __deepcopy__(self, memo):
         return DegreeOfFreedomLimits(
             lower=deepcopy(self.lower), upper=deepcopy(self.upper)
         )
 
 
-@dataclass(eq=False)
+@dataclass(eq=False, kw_only=True)
 class DegreeOfFreedom(WorldEntityWithID, SubclassJSONSerializer):
     """
     A class representing a degree of freedom in a world model with associated
@@ -207,11 +250,16 @@ class DegreeOfFreedom(WorldEntityWithID, SubclassJSONSerializer):
     """
 
     def __post_init__(self):
+        """
+        Gives the degree of freedom default limits when it has none.
+
+        :raises InvalidConnectionLimits: If the lower position limit lies above the upper one.
+        """
         self.limits = self.limits or DegreeOfFreedomLimits()
         lower = self.limits.lower.position
         upper = self.limits.upper.position
         if lower is not None and upper is not None and lower > upper:
-            raise InvalidConnectionLimits(self.name, self.limits)
+            raise InvalidConnectionLimits(name=self.name, limits=self.limits)
 
     def create_variables(self):
         """
@@ -220,16 +268,16 @@ class DegreeOfFreedom(WorldEntityWithID, SubclassJSONSerializer):
         """
         assert self._world is not None
         self.variables.position = PositionVariable(
-            name=str(PrefixedName("position", prefix=str(self.name))), dof=self
+            name=str(PrefixedName(name="position", prefix=str(self.name))), dof=self
         )
         self.variables.velocity = VelocityVariable(
-            name=str(PrefixedName("velocity", prefix=str(self.name))), dof=self
+            name=str(PrefixedName(name="velocity", prefix=str(self.name))), dof=self
         )
         self.variables.acceleration = AccelerationVariable(
-            name=str(PrefixedName("acceleration", prefix=str(self.name))), dof=self
+            name=str(PrefixedName(name="acceleration", prefix=str(self.name))), dof=self
         )
         self.variables.jerk = JerkVariable(
-            name=str(PrefixedName("jerk", prefix=str(self.name))), dof=self
+            name=str(PrefixedName(name="jerk", prefix=str(self.name))), dof=self
         )
 
     def has_position_limits(self) -> bool:
@@ -256,6 +304,7 @@ class DegreeOfFreedom(WorldEntityWithID, SubclassJSONSerializer):
 
     def _overwrite_dof_limits(
         self,
+        *,
         new_lower_limits: DerivativeMap[float],
         new_upper_limits: DerivativeMap[float],
     ):
@@ -274,8 +323,10 @@ class DegreeOfFreedom(WorldEntityWithID, SubclassJSONSerializer):
             derivative.
         """
         if not isinstance(self.variables.position, sm.FloatVariable):
-            raise MimicDofLimitOverwriteError(self.name)
-        for derivative in Derivatives.range(Derivatives.position, Derivatives.jerk):
+            raise MimicDofLimitOverwriteError(dof_name=self.name)
+        for derivative in Derivatives.range(
+            start=Derivatives.position, stop=Derivatives.jerk
+        ):
             if new_lower_limits[derivative] is not None:
                 if self.limits.lower[derivative] is None:
                     self.limits.lower[derivative] = new_lower_limits[derivative]

@@ -28,7 +28,7 @@ class Subtree(robokudo.analysis_engine.SubtreeInterface):
         :return: The sequence that detects objects and answers with them.
         """
         sequence = py_trees.composites.Sequence(
-            "subtree_object_detection_pipeline", memory=True
+            name="subtree_object_detection_pipeline", memory=True
         )
         sequence.add_children(
             [

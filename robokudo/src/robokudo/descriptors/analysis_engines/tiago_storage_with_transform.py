@@ -18,10 +18,13 @@ The pipeline implements the following functionality:
     along with the sensor data.
 """
 
+from __future__ import annotations
+
 from robokudo.analysis_engine import AnalysisEngineInterface
 from robokudo.annotators.collection_reader import CollectionReaderAnnotator
 from robokudo.annotators.image_preprocessor import ImagePreprocessorAnnotator
 from robokudo.annotators.storage import StorageWriter
+from robokudo.annotators.world_updating import WorldUpdatingAnnotator
 from robokudo.descriptors.factories.cr_descriptor_factory import (
     CollectionReaderDescriptorFactory,
 )
@@ -75,15 +78,18 @@ class AnalysisEngine(AnalysisEngineInterface):
 
         :return: The configured pipeline for data recording
         """
-        tiago_config = CollectionReaderDescriptorFactory.create_descriptor("tiago")
+        tiago_config = CollectionReaderDescriptorFactory.create_descriptor(
+            camera="tiago"
+        )
 
         seq = Pipeline()
         seq.add_children(
             [
                 pipeline_init(),
                 CollectionReaderAnnotator(descriptor=tiago_config),
-                ImagePreprocessorAnnotator("ImagePreprocessor"),
+                ImagePreprocessorAnnotator(name="ImagePreprocessor"),
                 StorageWriter(),
+                WorldUpdatingAnnotator(),
             ]
         )
         return seq

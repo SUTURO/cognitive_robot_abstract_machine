@@ -86,13 +86,16 @@ def test_every_turn_takes_the_threshold_of_the_action(hsr_apartment_context) -> 
     the threshold the localization was given.
     """
     _, _, extensions = hsr_apartment_context
-    action = LocalizeAction(threshold=2 * LocalizeAction.threshold)
+    action = LocalizeAction(
+        position_threshold=2 * LocalizeAction.position_threshold,
+        orientation_threshold=2 * LocalizeAction.orientation_threshold,
+    )
 
     statechart_of(robot_executor(extensions), action)
 
-    assert [turn.threshold for turn in action.nodes] == [action.threshold] * len(
-        action.turns
-    )
+    assert [
+        (turn.position_threshold, turn.orientation_threshold) for turn in action.nodes
+    ] == [(action.position_threshold, action.orientation_threshold)] * len(action.turns)
 
 
 # %% turning the base
@@ -106,18 +109,23 @@ def test_the_base_turns_to_both_sides_on_the_spot_and_back(
     the heading it started from without leaving its place.
     """
     _, robot, extensions = hsr_apartment_context
-    action = LocalizeAction(threshold=0.01)
+    action = LocalizeAction(position_threshold=0.01, orientation_threshold=0.01)
     recorder = BaseMotionRecorder(robot=robot)
     # Each turn starts where the last one stopped, so their deviations add up.
-    tolerance = len(action.turns) * action.threshold
+    heading_tolerance = len(action.turns) * action.orientation_threshold
+    distance_tolerance = len(action.turns) * action.position_threshold
 
     run_plan(action, extensions, plan_adaptations=[], pacer=recorder)
 
-    assert max(recorder.headings) == pytest.approx(action.turning_angle, abs=tolerance)
-    assert min(recorder.headings) == pytest.approx(-action.turning_angle, abs=tolerance)
+    assert max(recorder.headings) == pytest.approx(
+        action.turning_angle, abs=heading_tolerance
+    )
+    assert min(recorder.headings) == pytest.approx(
+        -action.turning_angle, abs=heading_tolerance
+    )
     assert np.argmax(recorder.headings) < np.argmin(recorder.headings)
-    assert recorder.headings[-1] == pytest.approx(0.0, abs=tolerance)
-    assert max(recorder.distances) == pytest.approx(0.0, abs=tolerance)
+    assert recorder.headings[-1] == pytest.approx(0.0, abs=heading_tolerance)
+    assert max(recorder.distances) == pytest.approx(0.0, abs=distance_tolerance)
 
 
 # %% rejecting sweeps that cannot be driven

@@ -2,7 +2,7 @@
 Gaussian mixtures and joint probability trees, fitted and scored on the same rows.
 
 The continuous columns are standardized and cast to single precision, the precision
-:class:`~random_events.interval.SimpleInterval` stores its bounds at, so that no tree
+:class:`~krrood.random_events.interval.SimpleInterval` stores its bounds at, so that no tree
 leaves the extreme training rows out of its support.
 """
 
@@ -25,13 +25,15 @@ from experiments.experiment_definitions import (
     ExperimentsTable,
     TypstRenderer,
 )
-from probabilistic_model.learning.gaussian_mixture.gaussian_mixture_model import (
+from krrood.probabilistic_models.learning.structure.gaussian_mixture.gaussian_mixture_model import (
     GaussianMixtureModel,
 )
-from probabilistic_model.learning.gaussian_mixture.step_mix_model import StepMixModel
-from probabilistic_model.learning.jpt.jpt import JointProbabilityTree
-from probabilistic_model.learning.learning_method import LearningMethod
-from probabilistic_model.probabilistic_circuit.rx.probabilistic_circuit import (
+from krrood.probabilistic_models.learning.structure.gaussian_mixture.step_mix_model import (
+    StepMixModel,
+)
+from krrood.probabilistic_models.learning.structure.jpt.jpt import JointProbabilityTree
+from krrood.probabilistic_models.learning.learning_method import LearningMethod
+from krrood.probabilistic_models.probabilistic_circuit.rx.probabilistic_circuit import (
     ProbabilisticCircuit,
 )
 
@@ -116,9 +118,10 @@ class Dataset(enum.StrEnum):
         mixture = (
             Method.GAUSSIAN_MIXTURE if self.symbolic_column is None else Method.STEPMIX
         )
-        return [MixtureSetting(mixture, components) for components in (1, 3, 5, 10)] + [
-            TreeSetting(share) for share in (0.2, 0.1, 0.05, 0.02)
-        ]
+        return [
+            MixtureSetting(mixture=mixture, number_of_components=components)
+            for components in (1, 3, 5, 10)
+        ] + [TreeSetting(minimum_leaf_share=share) for share in (0.2, 0.1, 0.05, 0.02)]
 
 
 def standardized(features: pd.DataFrame) -> pd.DataFrame:
@@ -150,7 +153,7 @@ class Method(enum.Enum):
     """
 
 
-@dataclass
+@dataclass(kw_only=True)
 class Setting(ABC):
     """
     One configuration of a method.
@@ -170,7 +173,7 @@ class Setting(ABC):
         """
 
 
-@dataclass
+@dataclass(kw_only=True)
 class MixtureSetting(Setting):
     """
     A Gaussian mixture with a number of components.
@@ -199,7 +202,7 @@ class MixtureSetting(Setting):
         return f"{self.number_of_components} components"
 
 
-@dataclass
+@dataclass(kw_only=True)
 class TreeSetting(Setting):
     """
     A joint probability tree with a minimum share of the rows in each leaf.
@@ -221,7 +224,7 @@ class TreeSetting(Setting):
         return f"leaves of at least {self.minimum_leaf_share:.0%} of the rows"
 
 
-@dataclass
+@dataclass(kw_only=True)
 class GaussianMixtureBenchmarkResult(ExperimentResult):
     """
     One configuration of a method, fitted on one dataset.
@@ -273,7 +276,7 @@ def measure(
     :return: The configuration fitted and scored on the rows.
     """
     start = time.perf_counter()
-    circuit = setting.learning_method().fit(data)
+    circuit = setting.learning_method().fit(data=data)
     duration = time.perf_counter() - start
 
     joint = log_likelihood(circuit, data)
@@ -307,18 +310,23 @@ def benchmark(
     """
     data = dataset.load()
     return ExperimentsTable(
-        [
+        experiments=[
             measure(dataset, data, setting)
             for setting in tqdm.tqdm(settings or dataset.settings(), desc=str(dataset))
         ]
     )
 
 
-def main(datasets_to_run: Sequence[Dataset] = tuple(Dataset)):
+def main(datasets_to_run: Sequence[Dataset] = tuple(Dataset)) -> None:
+    """
+    Print the benchmark's figure for each dataset.
+
+    :param datasets_to_run: The datasets to benchmark.
+    """
     for dataset in datasets_to_run:
         print(
-            TypstRenderer(benchmark(dataset)).render_figure(
-                f"Gaussian mixtures and joint probability trees fitted and scored on "
+            TypstRenderer(experiments_table=benchmark(dataset)).render_figure(
+                caption=f"Gaussian mixtures and joint probability trees fitted and scored on "
                 f"the whole {dataset} dataset. Higher log-likelihoods are better. Node "
                 f"counts are not comparable across methods."
             )

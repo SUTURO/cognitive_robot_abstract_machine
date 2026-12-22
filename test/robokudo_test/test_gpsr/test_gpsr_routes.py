@@ -171,7 +171,7 @@ def test_human_query_takes_its_route(
     """
     Select the expected pipeline for each person query.
     """
-    assert scheduler.filter_fn(query) == route
+    assert scheduler.filter_function(query) == route
 
 
 @pytest.mark.parametrize("furniture", [member.value for member in Furniture])
@@ -182,7 +182,7 @@ def test_human_near_known_furniture_takes_the_furniture_route(
     Select furniture detection for each supported furniture location.
     """
     assert (
-        scheduler.filter_fn(gpsr_query("human", location=furniture))
+        scheduler.filter_function(gpsr_query("human", location=furniture))
         == GpsrRoute.HUMAN_NEAR_OBJECT.value
     )
 
@@ -228,7 +228,7 @@ def test_combined_query_preserves_route_precedence(
     """
     Select the existing route when a query contains multiple conditions.
     """
-    assert scheduler.filter_fn(query) == route
+    assert scheduler.filter_function(query) == route
 
 
 # %% object queries
@@ -250,7 +250,7 @@ def test_object_query_takes_its_route(
     """
     Select object detection, room filtering, or no route for each query.
     """
-    assert scheduler.filter_fn(query) == route
+    assert scheduler.filter_function(query) == route
 
 
 # %% other queries
@@ -272,4 +272,4 @@ def test_other_query_takes_its_route(
     """
     Select recall or door detection, or reject a missing or unknown type.
     """
-    assert scheduler.filter_fn(query) == route
+    assert scheduler.filter_function(query) == route

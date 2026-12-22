@@ -5,11 +5,13 @@ Selection of the persons near a piece of the queried furniture.
 from __future__ import annotations
 
 # %% Imports
-from dataclasses import dataclass
+from robokudo.datastructures.annotator_descriptor import AnnotatorDescriptor
+from robokudo.datastructures.annotator_parameters import AnnotatorParameters
+from dataclasses import dataclass, field
 
 import numpy as np
 import open3d as o3d
-from krrood_spatial_math.spatial_types import Point3
+from krrood_spatial_math.spatial_types import Point3Dimensional
 from py_trees.common import Status
 from typing_extensions import TYPE_CHECKING
 
@@ -36,7 +38,7 @@ class HumanVisualization:
     A person as the furniture filter draws them, in the camera frame.
     """
 
-    camera_position: Point3
+    camera_position: Point3Dimensional
     """
     Position of the person in the camera frame.
     """
@@ -53,7 +55,52 @@ class HumanVisualization:
 # %% furniture filter
 
 
-class FilterHumansByObjectAnnotator(BaseAnnotator):
+@dataclass(kw_only=True)
+class FilterHumansByObjectAnnotatorParameters(AnnotatorParameters):
+    """
+    Parameters of the furniture filter.
+    """
+    box_x: float = 1.5
+    """
+    Extent of the search box along the world *x* axis, or along the robot's
+    right when a direction is set, in meters.
+    """
+    box_y: float = 1.5
+    """
+    Extent of the search box along the world *y* axis, or along the robot's
+    viewing direction when a direction is set, in meters.
+    """
+    box_z: float = 2.5
+    """
+    Height of the search box, centered on the furniture, in meters.
+    """
+    direction: str | None = None
+    """
+    Side of the furniture the search box is placed on, as seen from the
+    robot. One of ``left``, ``right``, ``front`` or ``back``. *None*
+    searches around the furniture.
+    """
+    target_type: str | None = None
+    """
+    Name of the furniture the persons are searched near. It is written into
+    their location. Without a name, nobody is removed.
+    """
+
+
+@dataclass(kw_only=True)
+class FilterHumansByObjectAnnotatorDescriptor(AnnotatorDescriptor[FilterHumansByObjectAnnotatorParameters]):
+    """
+    Configuration of the furniture filter.
+    """
+    parameters: FilterHumansByObjectAnnotatorParameters = field(
+        default_factory=FilterHumansByObjectAnnotatorParameters.from_defaults
+    )
+    """
+    The settings of :class:`FilterHumansByObjectAnnotator`, starting from the application defaults.
+    """
+
+
+class FilterHumansByObjectAnnotator(BaseAnnotator[FilterHumansByObjectAnnotatorDescriptor]):
     """
     Keeps the persons near the queried furniture, marked with a
     :class:`LocationAnnotation` naming it.
@@ -62,66 +109,21 @@ class FilterHumansByObjectAnnotator(BaseAnnotator):
     side. Without a furniture type nobody is removed, without furniture every person is.
     """
 
-    class Descriptor(BaseAnnotator.Descriptor):
-        """
-        Configuration of the furniture filter.
-        """
-
-        class Parameters:
-            """
-            Parameters of the furniture filter.
-            """
-
-            def __init__(self) -> None:
-                """
-                Start with the default search box around the furniture and no queried furniture.
-                """
-                self.box_x: float = 1.5
-                """
-                Extent of the search box along the world *x* axis, or along the robot's
-                right when a direction is set, in meters.
-                """
-                self.box_y: float = 1.5
-                """
-                Extent of the search box along the world *y* axis, or along the robot's
-                viewing direction when a direction is set, in meters.
-                """
-                self.box_z: float = 2.5
-                """
-                Height of the search box, centered on the furniture, in meters.
-                """
-                self.direction: str | None = None
-                """
-                Side of the furniture the search box is placed on, as seen from the
-                robot. One of ``left``, ``right``, ``front`` or ``back``. *None*
-                searches around the furniture.
-                """
-                self.target_type: str | None = None
-                """
-                Name of the furniture the persons are searched near. It is written into
-                their location. Without a name, nobody is removed.
-                """
-
-        parameters = Parameters()
-        """
-        Default parameters on the class. Each descriptor instance gets its own copy.
-        """
-
     def __init__(
         self,
         name: str = "FilterHumansByObjectAnnotator",
-        descriptor: FilterHumansByObjectAnnotator.Descriptor | None = None,
+        descriptor: FilterHumansByObjectAnnotatorDescriptor | None = None,
     ) -> None:
         """
         :param name: Name of this annotator in the tree.
         :param descriptor: Configuration of this annotator.
         """
-        super().__init__(name, descriptor)
+        super().__init__(name=name, descriptor=descriptor)
 
     def is_inside_box(
         self,
-        human_position: Point3,
-        furniture_position: Point3,
+        human_position: Point3Dimensional,
+        furniture_position: Point3Dimensional,
         box_size: list[float],
         direction: str | None = None,
         right: np.ndarray | None = None,
@@ -168,7 +170,7 @@ class FilterHumansByObjectAnnotator(BaseAnnotator):
             axis is (nearly) vertical.
         """
 
-        def to_world(point: Point3) -> np.ndarray:
+        def to_world(point: Point3Dimensional) -> np.ndarray:
             """
             :param point: The point in the camera frame.
             :return: The camera frame point in the world.
@@ -178,10 +180,10 @@ class FilterHumansByObjectAnnotator(BaseAnnotator):
             pose.rotation = [0.0, 0.0, 0.0, 1.0]
             return np.array(transform_pose_from_camera_to_world(cas, pose).translation)
 
-        origin = to_world(Point3(0.0, 0.0, 0.0))
-        right = to_world(Point3(1.0, 0.0, 0.0)) - origin  # camera image-right axis
+        origin = to_world(Point3Dimensional(0.0, 0.0, 0.0))
+        right = to_world(Point3Dimensional(1.0, 0.0, 0.0)) - origin  # camera image-right axis
         forward = (
-            to_world(Point3(0.0, 0.0, 1.0)) - origin
+            to_world(Point3Dimensional(0.0, 0.0, 1.0)) - origin
         )  # camera optical (forward) axis
 
         def project_ground(vector: np.ndarray) -> np.ndarray | None:
@@ -219,7 +221,7 @@ class FilterHumansByObjectAnnotator(BaseAnnotator):
             return Status.SUCCESS
 
         # the detector only reports furniture of the given type
-        all_hypotheses = cas.filter_annotations_by_type(ObjectHypothesis)
+        all_hypotheses = cas.filter_annotations_by_type(type_to_include=ObjectHypothesis)
         human_hypotheses = [
             hypothesis
             for hypothesis in all_hypotheses
@@ -242,18 +244,18 @@ class FilterHumansByObjectAnnotator(BaseAnnotator):
 
         for furniture_hypothesis in furniture_hypotheses:
             positions = cas.filter_by_type(
-                PositionAnnotation, furniture_hypothesis.annotations
+                type_to_include=PositionAnnotation, input_list=furniture_hypothesis.annotations
             )
             if not positions:
                 continue
             pose = PoseAnnotation()
             pose.translation = positions[0].translation
             pose.rotation = [0.0, 0.0, 0.0, 1.0]
-            furniture_camera_positions.append(Point3.from_iterable(pose.translation))
+            furniture_camera_positions.append(Point3Dimensional.from_iterable(data=pose.translation))
             furniture_clouds.append(self._get_cluster_cloud(furniture_hypothesis))
             furniture_world_positions.append(
-                Point3.from_iterable(
-                    transform_pose_from_camera_to_world(cas, pose).translation
+                Point3Dimensional.from_iterable(
+                    data=transform_pose_from_camera_to_world(cas, pose).translation
                 )
             )
 
@@ -267,7 +269,7 @@ class FilterHumansByObjectAnnotator(BaseAnnotator):
 
         for human_hypothesis in human_hypotheses:
             positions = cas.filter_by_type(
-                PositionAnnotation, human_hypothesis.annotations
+                type_to_include=PositionAnnotation, input_list=human_hypothesis.annotations
             )
             if not positions:
                 cas.annotations.remove(human_hypothesis)
@@ -276,10 +278,10 @@ class FilterHumansByObjectAnnotator(BaseAnnotator):
             pose = PoseAnnotation()
             pose.translation = positions[0].translation
             pose.rotation = [0.0, 0.0, 0.0, 1.0]
-            world_position = Point3.from_iterable(
-                transform_pose_from_camera_to_world(cas, pose).translation
+            world_position = Point3Dimensional.from_iterable(
+                data=transform_pose_from_camera_to_world(cas, pose).translation
             )
-            camera_position = Point3.from_iterable(pose.translation)
+            camera_position = Point3Dimensional.from_iterable(data=pose.translation)
 
             near_furniture = False
             for furniture_position in furniture_world_positions:
@@ -331,7 +333,7 @@ class FilterHumansByObjectAnnotator(BaseAnnotator):
 
     def _visualize(
         self,
-        furniture_camera_positions: list[Point3],
+        furniture_camera_positions: list[Point3Dimensional],
         furniture_clouds: list[o3d.geometry.PointCloud | None],
         human_visualizations: list[HumanVisualization],
         box_size: list[float],
@@ -388,7 +390,7 @@ class FilterHumansByObjectAnnotator(BaseAnnotator):
             sphere.paint_uniform_color(color)
             geometries.append(sphere)
             self._append_cloud(geometries, human.cloud, color)
-        self.get_annotator_output_struct().set_geometries(geometries)
+        self.get_annotator_output_struct().set_geometries(geometries=geometries)
 
     def _get_cluster_cloud(
         self, hypothesis: ObjectHypothesis
@@ -400,7 +402,7 @@ class FilterHumansByObjectAnnotator(BaseAnnotator):
         """
         if hypothesis.points is not None:
             return hypothesis.points
-        clouds = self.get_cas().filter_by_type(CloudAnnotation, hypothesis.annotations)
+        clouds = self.get_cas().filter_by_type(type_to_include=CloudAnnotation, input_list=hypothesis.annotations)
         return clouds[0].points if clouds else None
 
     def _append_cloud(

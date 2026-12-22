@@ -3,6 +3,10 @@
 # %% imports
 from __future__ import annotations
 
+from dataclasses import dataclass, field
+from robokudo.datastructures.annotator_descriptor import AnnotatorDescriptor
+from robokudo.datastructures.annotator_parameters import AnnotatorParameters
+
 from collections import Counter
 from importlib.util import find_spec
 
@@ -20,33 +24,48 @@ from semantic_digital_twin.robots.hsrb import HSRBSpeechEngine
 
 
 # %% announcer
-class DetectedObjectsAnnouncer(BaseAnnotator):
+@dataclass(kw_only=True)
+class DetectedObjectsAnnouncerParameters(AnnotatorParameters):
+    """
+    Parameters of the :class:`DetectedObjectsAnnouncer`.
+    """
+
+    queue_size: int = 10
+    """
+    Depth of the publisher's message queue.
+    """
+
+
+@dataclass(kw_only=True)
+class DetectedObjectsAnnouncerDescriptor(
+    AnnotatorDescriptor[DetectedObjectsAnnouncerParameters]
+):
+    """
+    Configuration of the :class:`DetectedObjectsAnnouncer`.
+    """
+
+    parameters: DetectedObjectsAnnouncerParameters = field(
+        default_factory=DetectedObjectsAnnouncerParameters.from_defaults
+    )
+    """
+    The settings of :class:`DetectedObjectsAnnouncer`, starting from the application defaults.
+    """
+
+
+class DetectedObjectsAnnouncer(BaseAnnotator[DetectedObjectsAnnouncerDescriptor]):
     """Has the robot say a sentence such as "I see a cup and 2 bottles." naming
     the classified object hypotheses in the CAS."""
-
-    class Descriptor(BaseAnnotator.Descriptor):
-        """Configuration of the :class:`DetectedObjectsAnnouncer`."""
-
-        class Parameters:
-            """Parameters of the :class:`DetectedObjectsAnnouncer`."""
-
-            def __init__(self) -> None:
-                """Set the default parameters."""
-                self.queue_size: int = 10
-                """Depth of the publisher's message queue."""
-
-        parameters = Parameters()
 
     def __init__(
         self,
         name: str = "DetectedObjectsAnnouncer",
-        descriptor: DetectedObjectsAnnouncer.Descriptor | None = None,
+        descriptor: DetectedObjectsAnnouncerDescriptor | None = None,
     ) -> None:
         """
         :param name: Name of the annotator in the behaviour tree.
         :param descriptor: Configuration, the default one if not given.
         """
-        super().__init__(name, descriptor)
+        super().__init__(name=name, descriptor=descriptor)
         self.publisher: Publisher | None = None
         """Publisher of the sentences, created in :meth:`setup`."""
         self.voice_message_type: Any = None
@@ -97,7 +116,7 @@ class DetectedObjectsAnnouncer(BaseAnnotator):
         class_counts = Counter(
             annotation.classname.replace("_", " ")
             for hypothesis in self.get_cas().filter_annotations_by_type(
-                ObjectHypothesis
+                type_to_include=ObjectHypothesis
             )
             for annotation in hypothesis.annotations
             if isinstance(annotation, Classification)

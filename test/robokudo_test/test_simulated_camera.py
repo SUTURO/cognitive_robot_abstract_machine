@@ -170,7 +170,7 @@ def test_calibration_reads_back_as_the_camera_model(
     """
     RoboKudo reads the original camera calibration from the message.
     """
-    calibration = RosCameraModelAdapter.from_camera_info(published_frame.camera_info)
+    calibration = RosCameraModelAdapter.from_camera_info(camera_info=published_frame.camera_info)
     pinhole = pinhole_of(camera_facing_a_box)
 
     assert calibration.resolution == pinhole.resolution
@@ -273,7 +273,7 @@ def world_with_a_camera(camera_facing_a_box: CameraFacingABox) -> World:
     camera = camera_facing_a_box.camera
     world = camera.root._world
     with world.modify_world():
-        world.add_semantic_annotation(camera)
+        world.add_semantic_annotation(semantic_annotation=camera)
     return world
 
 
@@ -348,7 +348,7 @@ def test_mounting_adds_the_frame_the_answers_are_given_in_at_the_root() -> None:
     simulated_perception.mount_cameras(world=world)
 
     answer_frame = world.get_kinematic_structure_entity_by_name(
-        simulated_perception.camera_frames.tf_to
+        name=simulated_perception.camera_frames.tf_to
     )
     assert answer_frame.parent_kinematic_structure_entity is world.root
     numpy.testing.assert_allclose(answer_frame.global_pose.to_np(), numpy.eye(4))
@@ -387,8 +387,8 @@ def test_two_cameras_of_the_type_leave_open_which_one_is_perceived_through(
     camera = camera_facing_a_box.camera
     with world_with_a_camera.modify_world():
         world_with_a_camera.add_semantic_annotation(
-            Camera(
-                name=PrefixedName("second_camera"),
+            semantic_annotation=Camera(
+                name=PrefixedName(name="second_camera"),
                 root=camera.root,
                 camera_model=camera.camera_model,
             )
