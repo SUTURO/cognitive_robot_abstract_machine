@@ -426,15 +426,16 @@ class WorldGraphReader:
         return bodies_below
 
     @cached_property
-    def end_effector_roots(self) -> frozenset[KinematicStructureEntity]:
+    def held_bodies(self) -> frozenset[Body]:
         """
-        The roots of the grippers and other end effectors of all robots.
+        The bodies in the grippers and other end effectors of all robots.
         """
         return frozenset(
-            end_effector.root
+            body
             for end_effector in self.world.get_semantic_annotations_by_type(
                 semantic_annotation_type=EndEffector
             )
+            for body in end_effector.held_bodies
         )
 
     @cached_property
@@ -533,7 +534,7 @@ class WorldGraphReader:
             item_type = HouseholdItemType.from_annotation_class(
                 annotation_class=type(item)
             )
-            if self.is_held(item=item):
+            if not self.held_bodies.isdisjoint(item.bodies):
                 builder.add_held_object(item_type=item_type)
                 continue
             furniture = self.find_furniture(item=item)
@@ -592,17 +593,6 @@ class WorldGraphReader:
         ).to_np()[:3]
         closest_point = np.clip(position, bounds.lower, bounds.upper)
         return float(np.linalg.norm(position - closest_point))
-
-    def is_held(self, *, item: IsGraspable) -> bool:
-        """
-        :param item: An object.
-        :return: Whether the object hangs below a gripper of a robot.
-        """
-        return not self.end_effector_roots.isdisjoint(
-            self.world.compute_chain_of_kinematic_structure_entities(
-                root=self.world.root, tip=item.root
-            )
-        )
 
     def find_furniture(
         self, *, item: IsGraspable, ignored_items: frozenset[IsGraspable] = frozenset()
