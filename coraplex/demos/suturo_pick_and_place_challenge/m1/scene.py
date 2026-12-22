@@ -16,12 +16,11 @@ import mujoco
 import numpy as np
 import trimesh
 from coraplex.plans.executors import SimulatedPlanExecutor
-from krrood.patterns.called_positionally import called_positionally
 from krrood_spatial_math.spatial_types import (
-    HomogeneousTransformationMatrix,
-    Pose,
-    Pose2D,
+    HomogeneousTransformationMatrix3Dimensional,
+    Pose3Dimensional,
 )
+from krrood_spatial_math.spatial_types_2_dimensional import Pose2Dimensional
 from semantic_digital_twin.adapters.multi_sim import MujocoSim
 from semantic_digital_twin.datastructures.definitions import TorsoState
 from semantic_digital_twin.robots.robot_parts import AbstractRobot
@@ -160,20 +159,20 @@ class SpotOnSurface:
     Which way the object faces, about the z axis of the surface's body.
     """
 
-    def compute_resting_pose(self, *, surface: Body, body: Body) -> Pose:
+    def compute_resting_pose(self, *, surface: Body, body: Body) -> Pose3Dimensional:
         """
         :param surface: The body whose top the object stands on.
         :param body: The body of the object.
         :return: The pose of ``body`` in the frame of ``surface`` at which its lowest
             point rests on the top of ``surface``.
         """
-        surface_box = surface.collision.as_bounding_box_collection_in_frame(
-            surface
+        surface_box = surface.collision.bounding_box_collection_in_frame(
+            reference_frame=surface
         ).bounding_box()
-        body_box = body.collision.as_bounding_box_collection_in_frame(
-            body
+        body_box = body.collision.bounding_box_collection_in_frame(
+            reference_frame=body
         ).bounding_box()
-        return Pose.from_xyz_rpy(
+        return Pose3Dimensional.from_xyz_rpy(
             x=self.x,
             y=self.y,
             z=surface_box.max_z - body_box.min_z,
@@ -191,12 +190,16 @@ class SpotOnSurface:
             contacts a gripper holds it by.
         """
         world = surface._world
-        standing_object = specification.spawn(world)
-        ContactParameters.create_for_grasped_object().apply_to([standing_object.root])
+        standing_object = specification.spawn(world=world)
+        ContactParameters.create_for_grasped_object().apply_to(
+            bodies=[standing_object.root]
+        )
         standing_object.root.parent_connection.origin = world.transform(
-            self.compute_resting_pose(surface=surface, body=standing_object.root),
-            world.root,
-        ).homogeneous_matrix
+            spatial_object=self.compute_resting_pose(
+                surface=surface, body=standing_object.root
+            ),
+            target_frame=world.root,
+        ).to_coordinate_change()
         return standing_object
 
 
@@ -265,8 +268,8 @@ class MeshPlacement(ObjectPlacement):
             file_type=MeshFileFormat.STL,
         )
         return BodySpecification.mesh(
-            self.body_name.value,
-            untextured_mesh.filename,
+            name=self.body_name.value,
+            filename=untextured_mesh.filename,
             connection_specification=Connection6DoFSpecification(),
         )
 
@@ -322,8 +325,8 @@ class KitchenScene:
     the lowest up; :meth:`arrange_cupboard` puts the kitchen's layers at their heights.
     """
 
-    trash_can_spot: Pose2D = field(
-        default_factory=lambda: Pose2D.from_xy_yaw(x=2.4, y=4.85)
+    trash_can_spot: Pose2Dimensional = field(
+        default_factory=lambda: Pose2Dimensional.from_xy_yaw(x=2.4, y=4.85)
     )
     """
     Where the trash can stands: in the office, against the middle wall just south of the
@@ -402,7 +405,9 @@ class KitchenScene:
             is in ``world``.
         """
         return all(
-            world.is_kinematic_structure_entity_in_world_by_name(placement.body_name)
+            world.is_kinematic_structure_entity_in_world_by_name(
+                name=placement.body_name
+            )
             for placements in [*self.table_objects.values(), *self.shelf_objects]
             for placement in placements
         )
@@ -417,7 +422,7 @@ class KitchenScene:
         """
         self.move_trash_can(world=world)
         for furniture, placements in self.table_objects.items():
-            table = world.get_semantic_annotation_by_name(furniture)
+            table = world.get_semantic_annotation_by_name(name=furniture)
             for placement in placements:
                 placement.spawn_on_surface(surface=table.root)
         self.arrange_cupboard(world=world)
@@ -426,7 +431,7 @@ class KitchenScene:
             for placement in placements:
                 shelf_object = placement.spawn_on_surface(surface=layer.root)
                 with world.modify_world():
-                    layer.add_object(shelf_object)
+                    layer.add_object(stored_object=shelf_object)
 
     def move_trash_can(self, *, world: World) -> None:
         """
@@ -434,11 +439,13 @@ class KitchenScene:
 
         :param world: The scene, which holds no robot yet.
         """
-        [trash_can] = world.get_semantic_annotations_by_type(TrashCan)
+        [trash_can] = world.get_semantic_annotations_by_type(
+            semantic_annotation_type=TrashCan
+        )
         with world.modify_world():
-            world.remove_connection(trash_can.root.parent_connection)
+            world.remove_connection(connection=trash_can.root.parent_connection)
             world.add_connection(
-                FixedConnection(
+                connection=FixedConnection(
                     parent=world.root,
                     child=trash_can.root,
                     parent_T_connection_expression=self.compute_floor_transform(
@@ -455,7 +462,7 @@ class KitchenScene:
 
         :param world: The scene, which holds no robot yet.
         """
-        cupboard = world.get_semantic_annotation_by_name(KitchenFurniture.CUPBOARD)
+        cupboard = world.get_semantic_annotation_by_name(name=KitchenFurniture.CUPBOARD)
         for door in cupboard.doors:
             # The kitchen builds its doors closed, at zero.
             limits = door.movable_joint.dof.limits
@@ -468,20 +475,20 @@ class KitchenScene:
                 added_layer = ShelfLayer.create_with_new_body_in_world(
                     world=world,
                     name=f"{KitchenFurniture.CUPBOARD_SHELF_LAYER}_{layer_index}",
-                    world_root_T_self=cupboard.root.global_pose.homogeneous_matrix,
+                    world_root_T_self=cupboard.root.global_pose.to_coordinate_change(),
                     scale=layers[0].scale,
                 )
-                cupboard.add_object(added_layer)
+                cupboard.add_object(stored_object=added_layer)
                 layers.append(added_layer)
         cupboard_center_height = float(cupboard.root.global_pose.z)
         with world.modify_world():
             for layer, view in zip(layers, self.shelf_layer_views):
-                world.remove_connection(layer.root.parent_connection)
+                world.remove_connection(connection=layer.root.parent_connection)
                 world.add_connection(
-                    FixedConnection(
+                    connection=FixedConnection(
                         parent=cupboard.root,
                         child=layer.root,
-                        parent_T_connection_expression=HomogeneousTransformationMatrix.from_xyz_rpy(
+                        parent_T_connection_expression=HomogeneousTransformationMatrix3Dimensional.from_xyz_rpy(
                             z=view.height - layer.scale.z / 2 - cupboard_center_height,
                             reference_frame=cupboard.root,
                         ),
@@ -497,16 +504,16 @@ class KitchenScene:
         :param world: The kitchen.
         :return: The shelf layers of the cupboard, from the lowest up.
         """
-        cupboard = world.get_semantic_annotation_by_name(KitchenFurniture.CUPBOARD)
+        cupboard = world.get_semantic_annotation_by_name(name=KitchenFurniture.CUPBOARD)
         return sorted(
-            cupboard.get_objects_of_type(ShelfLayer),
+            cupboard.get_objects_of_type(object_type=ShelfLayer),
             key=lambda layer: float(layer.root.global_pose.z),
         )
 
     @staticmethod
     def compute_floor_transform(
-        *, spot: Pose2D, body: Body
-    ) -> HomogeneousTransformationMatrix:
+        *, spot: Pose2Dimensional, body: Body
+    ) -> HomogeneousTransformationMatrix3Dimensional:
         """
         :param spot: Where on the floor `body` stands, and which way it faces.
         :param body: A body with collision geometry, standing upright.
@@ -514,10 +521,10 @@ class KitchenScene:
             collision geometry onto the floor at `spot`.
         """
         world = body._world
-        body_box = body.collision.as_bounding_box_collection_in_frame(
-            body
+        body_box = body.collision.bounding_box_collection_in_frame(
+            reference_frame=body
         ).bounding_box()
-        return HomogeneousTransformationMatrix.from_xyz_rpy(
+        return HomogeneousTransformationMatrix3Dimensional.from_xyz_rpy(
             x=spot.x,
             y=spot.y,
             z=-body_box.min_z,
@@ -587,16 +594,14 @@ class HasKitchenScene(ABC):
         """
         return issubclass(self.executor_type, SimulatedPlanExecutor)
 
-    @called_positionally
-    def is_scene_populated(self, world: World) -> bool:
+    def is_scene_populated(self, *, world: World) -> bool:
         """
         :param world: The world the controller serves.
         :return: Whether ``world`` holds the objects of :attr:`scene` already.
         """
         return self.scene.is_populated_in(world=world)
 
-    @called_positionally
-    def populate_scene(self, world: World) -> None:
+    def populate_scene(self, *, world: World) -> None:
         """
         Unlike :meth:`~coraplex.demonstrations.RobotDemonstration.populate_scene`, sets
         the kitchen up as :attr:`scene` says.
@@ -613,16 +618,17 @@ class HasKitchenScene(ABC):
         world = super().build_simulated_world()
         free_bodies = [
             connection.child
-            for connection in world.get_connections_by_type(Connection6DoF)
+            for connection in world.get_connections_by_type(
+                connection_type=Connection6DoF
+            )
             if connection.parent is not world.root
         ]
         with world.modify_world():
             for free_body in free_bodies:
-                world.move_branch(free_body, world.root)
+                world.move_branch(branch_root=free_body, new_parent=world.root)
         return world
 
-    @called_positionally
-    def build_simulation(self, world: World) -> MujocoSim:
+    def build_simulation(self, *, world: World) -> MujocoSim:
         """
         Build the physics of
         :meth:`~coraplex.demonstrations.RobotDemonstration.build_simulation` with the
@@ -633,16 +639,20 @@ class HasKitchenScene(ABC):
         stiff_contacts = ContactParameters.create_for_grasped_object(
             resolution_time_constant=self.grip_contact_time_constant
         )
-        for tab in world.get_semantic_annotations_by_type(DishwasherTab):
-            stiff_contacts.apply_to(tab.bodies_with_collision)
+        for tab in world.get_semantic_annotations_by_type(
+            semantic_annotation_type=DishwasherTab
+        ):
+            stiff_contacts.apply_to(bodies=tab.bodies_with_collision)
         fingertip_contacts = ContactParameters.create_for_grasped_object(
             sliding_friction=self.fingertip_friction,
             resolution_time_constant=self.grip_contact_time_constant,
         )
-        for robot in world.get_semantic_annotations_by_type(AbstractRobot):
+        for robot in world.get_semantic_annotations_by_type(
+            semantic_annotation_type=AbstractRobot
+        ):
             for arm in robot.all_arms:
                 fingertip_contacts.apply_to(
-                    [finger.tip for finger in arm.end_effector.fingers]
+                    bodies=[finger.tip for finger in arm.end_effector.fingers]
                 )
         return MujocoSim(
             world=world,

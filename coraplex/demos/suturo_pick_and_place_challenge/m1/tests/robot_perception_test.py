@@ -56,7 +56,10 @@ class FixedAnswerQuerying(RoboKudoQuerying):
     The objects every query is answered with.
     """
 
-    def ask(self, requested: ObjectDesignator) -> list[ObjectDesignator]:
+    def ask(self, *, requested: ObjectDesignator) -> list[ObjectDesignator]:
+        """
+        :return: :attr:`answer`, whatever is asked for.
+        """
         return self.answer
 
 
@@ -76,8 +79,8 @@ def designator_above_surface(
     :return: The designator RoboKudo answers the object with, its pose in the frame of
         the surface's body.
     """
-    box = surface.root.collision.as_bounding_box_collection_in_frame(
-        surface.root
+    box = surface.root.collision.bounding_box_collection_in_frame(
+        reference_frame=surface.root
     ).bounding_box()
     return ObjectDesignator(
         type=class_name,
@@ -112,8 +115,8 @@ def designator_in_robot_frame(
     :return: The designator RoboKudo answers the object with, its center 6 cm above the
         top of ``surface``, its pose in the frame of the robot's base.
     """
-    box = surface.root.collision.as_bounding_box_collection_in_frame(
-        perception.robot_base
+    box = surface.root.collision.bounding_box_collection_in_frame(
+        reference_frame=perception.robot_base
     ).bounding_box()
     return ObjectDesignator(
         type=class_name,
@@ -164,7 +167,9 @@ class Kitchen:
         """
         The dining table the Fanta stands on.
         """
-        return self.world.get_semantic_annotation_by_name(KitchenFurniture.DINING_TABLE)
+        return self.world.get_semantic_annotation_by_name(
+            name=KitchenFurniture.DINING_TABLE
+        )
 
 
 @pytest.fixture(scope="module")
@@ -176,7 +181,9 @@ def kitchen() -> Iterator[Kitchen]:
         executor_type=KinematicallySimulatedPlanExecutor
     )
     world = demonstration.acquire_world()
-    [robot] = world.get_semantic_annotations_by_type(demonstration.used_robot)
+    [robot] = world.get_semantic_annotations_by_type(
+        semantic_annotation_type=demonstration.used_robot
+    )
     querying = FixedAnswerQuerying(ros_node=demonstration.ros_node)
     yield Kitchen(
         world=world,
@@ -198,14 +205,15 @@ def kitchen_fixed_to_the_map() -> Iterator[Kitchen]:
         executor_type=KinematicallySimulatedPlanExecutor
     )
     demonstration.ros_session = RobotDemonstrationRosSession.start(
-        demonstration.ros_node_name
+        node_name=demonstration.ros_node_name
     )
     world = World.create_with_root_body()
     scene = demonstration.build_scene()
     world.merge_world(
-        scene, root_connection=FixedConnection(parent=world.root, child=scene.root)
+        other=scene,
+        root_connection=FixedConnection(parent=world.root, child=scene.root),
     )
-    robot = demonstration.robot_specification().spawn(world)
+    robot = demonstration.robot_specification().spawn(world=world)
     querying = FixedAnswerQuerying(ros_node=demonstration.ros_node)
     yield Kitchen(
         world=world,
@@ -279,14 +287,19 @@ def test_seen_challenge_object_stands_where_it_was_seen(any_kitchen: Kitchen) ->
     any_kitchen.querying.answer = [designator]
     any_kitchen.perception.see_objects(surface=any_kitchen.dining_table)
     seen_position = (
-        world.transform(RoboKudoQuerying.pose_in(world, designator.pose[0]), world.root)
+        world.transform(
+            spatial_object=RoboKudoQuerying.pose_in(
+                world=world, pose_stamped=designator.pose[0]
+            ),
+            target_frame=world.root,
+        )
         .position.to_np()[:2]
         .astype(float)
     )
-    fanta = world.get_semantic_annotation_by_name(ChallengeObject.FANTA)
+    fanta = world.get_semantic_annotation_by_name(name=ChallengeObject.FANTA)
     fanta_box, table_box = [
-        annotation.root.collision.as_bounding_box_collection_in_frame(
-            world.root
+        annotation.root.collision.bounding_box_collection_in_frame(
+            reference_frame=world.root
         ).bounding_box()
         for annotation in (fanta, any_kitchen.dining_table)
     ]
@@ -302,7 +315,7 @@ def test_held_object_stays_in_the_hand(any_kitchen: Kitchen) -> None:
     objects seen on the surface, even when RoboKudo sees it there.
     """
     world = any_kitchen.world
-    fanta = world.get_semantic_annotation_by_name(ChallengeObject.FANTA)
+    fanta = world.get_semantic_annotation_by_name(name=ChallengeObject.FANTA)
     kitchen_parent = fanta.root.parent_connection.parent
     world_T_fanta = fanta.root.global_pose.to_np()
     with world.modify_world():
@@ -469,7 +482,7 @@ def test_world_model_sees_the_objects_standing_on_the_surface(kitchen: Kitchen) 
     The stand-in perception sees the objects the challenge sets on the small table.
     """
     coffee_table = kitchen.world.get_semantic_annotation_by_name(
-        KitchenFurniture.COFFEE_TABLE
+        name=KitchenFurniture.COFFEE_TABLE
     )
     observation = WorldModelPerception(world=kitchen.world).see_objects(
         surface=coffee_table

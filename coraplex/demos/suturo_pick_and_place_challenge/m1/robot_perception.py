@@ -142,7 +142,7 @@ class Perception(ABC):
             chooses for ``stored_object``, and the sentence saying why.
         """
         stored_category = type(
-            self.world.get_semantic_annotation_by_name(stored_object)
+            self.world.get_semantic_annotation_by_name(name=stored_object)
         )
         contents_by_shelf_number = {
             self.find_shelf_number(layer=contents.layer): contents
@@ -327,12 +327,12 @@ class CameraPerception(Perception):
     """
 
     def see_objects(self, *, surface: HasRootBody) -> SurfaceObservation:
-        surface_box = surface.root.collision.as_bounding_box_collection_in_frame(
-            self.robot_base
+        surface_box = surface.root.collision.bounding_box_collection_in_frame(
+            reference_frame=self.robot_base
         ).bounding_box()
         seen_object_poses = SeenObjectPose.from_designators(
             world=self.world,
-            designators=self.querying.ask(ObjectDesignator()),
+            designators=self.querying.ask(requested=ObjectDesignator()),
             robot_base=self.robot_base,
         )
         poses_on_surface_from_left = SeenObjectPose.sort_from_left(
@@ -429,7 +429,7 @@ class CameraPerception(Perception):
             does not hold.
         """
         robot_bodies = self.world.get_kinematic_structure_entities_of_branch(
-            self.robot_base
+            root=self.robot_base
         )
         seen_objects = []
         for seen_object_pose in seen_object_poses:
@@ -438,21 +438,23 @@ class CameraPerception(Perception):
             )
             if challenge_object is None:
                 continue
-            body = self.world.get_semantic_annotation_by_name(challenge_object).root
+            body = self.world.get_semantic_annotation_by_name(
+                name=challenge_object
+            ).root
             if body in robot_bodies:
                 continue
             body_bottom = (
-                body.collision.as_bounding_box_collection_in_frame(body)
+                body.collision.bounding_box_collection_in_frame(reference_frame=body)
                 .bounding_box()
                 .min_z
             )
             connection = body.parent_connection
             connection.origin = self.world.transform(
-                seen_object_pose.compute_upright_pose(
+                spatial_object=seen_object_pose.compute_upright_pose(
                     origin_height=surface_top - float(body_bottom)
                 ),
-                connection.parent,
-            ).homogeneous_matrix
+                target_frame=connection.parent,
+            ).to_coordinate_change()
             seen_objects.append(challenge_object)
         return seen_objects
 
@@ -485,7 +487,7 @@ class WorldModelPerception(Perception):
             challenge_object
             for challenge_object in ChallengeObject
             if self.world.is_kinematic_structure_entity_in_world_by_name(
-                challenge_object
+                name=challenge_object
             )
             and self.is_standing_on(challenge_object=challenge_object, surface=surface)
         ]
@@ -509,11 +511,11 @@ class WorldModelPerception(Perception):
             middle lies within the outline of that top.
         """
         object_box, surface_box = [
-            annotation.root.collision.as_bounding_box_collection_in_frame(
-                self.world.root
+            annotation.root.collision.bounding_box_collection_in_frame(
+                reference_frame=self.world.root
             ).bounding_box()
             for annotation in (
-                self.world.get_semantic_annotation_by_name(challenge_object),
+                self.world.get_semantic_annotation_by_name(name=challenge_object),
                 surface,
             )
         ]
@@ -533,7 +535,9 @@ class WorldModelPerception(Perception):
         return [
             ShelfNeighbour(
                 spoken_name=seen_object.spoken_name,
-                category=type(self.world.get_semantic_annotation_by_name(seen_object)),
+                category=type(
+                    self.world.get_semantic_annotation_by_name(name=seen_object)
+                ),
             )
             for seen_object in contents.seen_objects
         ]

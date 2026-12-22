@@ -33,10 +33,10 @@ from giskardpy.motion_statechart.tasks.collision_avoidance import (
     UpdateTemporaryCollisionRules,
 )
 from krrood_spatial_math.spatial_types import (
-    HomogeneousTransformationMatrix,
-    Pose,
-    Pose2D,
+    HomogeneousTransformationMatrix3Dimensional,
+    Pose3Dimensional,
 )
+from krrood_spatial_math.spatial_types_2_dimensional import Pose2Dimensional
 from semantic_digital_twin.collision_checking.collision_rules import (
     AllowCollisionBetweenGroups,
     AvoidCollisionBetweenGroups,
@@ -59,8 +59,7 @@ from m1.scene import KitchenFurniture, KitchenScene, SpotOnSurface
 if TYPE_CHECKING:
     from cramph.node import StatechartNode
     from krrood.entity_query_language.query.match import Match
-    from semantic_digital_twin.robots.abstract_robot import AbstractRobot
-    from semantic_digital_twin.robots.robot_parts import Arm, EndEffector
+    from semantic_digital_twin.robots.robot_parts import AbstractRobot, Arm, EndEffector
     from semantic_digital_twin.collision_checking.collision_matrix import CollisionRule
     from semantic_digital_twin.world_description.world_entity import Body
 
@@ -221,7 +220,7 @@ class PickUpWithinReachAction(PickUpAction):
 # %% the grasps of an object standing on a table
 
 
-@dataclass(eq=False)
+@dataclass(eq=False, kw_only=True)
 class TableGraspsByCloseness(SymbolicFunction):
     """
     The upright grasps of :class:`~coraplex.querying.grasp_closeness.GraspsByCloseness`,
@@ -234,7 +233,7 @@ class TableGraspsByCloseness(SymbolicFunction):
     The object standing on the table.
     """
 
-    standing_position: Pose2D
+    standing_position: Pose2Dimensional
     """
     Where the robot stands while taking one of the grasps.
     """
@@ -264,7 +263,10 @@ class TableGraspsByCloseness(SymbolicFunction):
                 standing_position=self.standing_position,
                 number_of_grasps=None,
             )()
-            if world.transform(grasp.grasp_pose, world.root).to_np()[2, 2] >= 0.0
+            if world.transform(
+                spatial_object=grasp.grasp_pose, target_frame=world.root
+            ).to_np()[2, 2]
+            >= 0.0
         ]
         return [
             ArmManipulation.raise_grasp_clear_of_table(
@@ -335,8 +337,8 @@ class SurfaceSpot:
         How far along :attr:`approach_direction` the point lies from the middle of
         :attr:`surface`, in meters.
         """
-        box = self.surface.collision.as_bounding_box_collection_in_frame(
-            self.surface
+        box = self.surface.collision.bounding_box_collection_in_frame(
+            reference_frame=self.surface
         ).bounding_box()
         middle = np.array([box.min_x + box.max_x, box.min_y + box.max_y]) / 2
         return float((self.position - middle) @ self.approach_direction)
@@ -362,10 +364,10 @@ class SurfaceSpot:
         """
         world = self.surface._world
         neighbour_position = world.transform(
-            neighbour.root.global_pose, self.surface
+            spatial_object=neighbour.root.global_pose, target_frame=self.surface
         ).position.to_np()[:2]
-        box = self.surface.collision.as_bounding_box_collection_in_frame(
-            self.surface
+        box = self.surface.collision.bounding_box_collection_in_frame(
+            reference_frame=self.surface
         ).bounding_box()
         middle = np.array([box.min_x + box.max_x, box.min_y + box.max_y]) / 2
         towards_middle = np.sign(
@@ -380,7 +382,7 @@ class SurfaceSpot:
 
     def compute_resting_pose(
         self, *, grasp: GraspCandidate, height_above_surface: float = 0.0
-    ) -> Pose:
+    ) -> Pose3Dimensional:
         """
         :param grasp: The grasp the object is held by.
         :param height_above_surface: How far above the top of :attr:`surface` the
@@ -399,9 +401,9 @@ class SurfaceSpot:
         )
         resting_pose.z = resting_pose.z + height_above_surface
         world = self.surface._world
-        return world.transform(resting_pose, world.root)
+        return world.transform(spatial_object=resting_pose, target_frame=world.root)
 
-    def compute_standing_pose(self, *, distance: float) -> Pose2D:
+    def compute_standing_pose(self, *, distance: float) -> Pose2Dimensional:
         """
         :param distance: How far the robot's base stands back from the point, in meters.
         :return: Where the robot's base stands on the floor, ``distance`` back from the
@@ -410,15 +412,15 @@ class SurfaceSpot:
         """
         world = self.surface._world
         x, y = self.position - distance * self.approach_direction
-        return Pose2D.from_pose(
-            world.transform(
-                Pose.from_xyz_rpy(
+        return Pose2Dimensional.from_pose(
+            pose=world.transform(
+                spatial_object=Pose3Dimensional.from_xyz_rpy(
                     x=float(x),
                     y=float(y),
                     yaw=self.approach_yaw,
                     reference_frame=self.surface,
                 ),
-                world.root,
+                target_frame=world.root,
             )
         )
 
@@ -534,7 +536,7 @@ class ArmManipulation(Manipulation):
         object_position = picked_object.root.global_pose.position.to_np()
         robot_position = self.robot.root.global_pose.position.to_np()
         world = picked_object.root._world
-        approach = Pose.from_xyz_rpy(
+        approach = Pose3Dimensional.from_xyz_rpy(
             x=float(object_position[0]),
             y=float(object_position[1]),
             z=float(object_position[2]),
@@ -549,8 +551,8 @@ class ArmManipulation(Manipulation):
         taking_pose = self.compute_reaching_pose(
             target_pose=approach, distance=self.standing_distance
         )
-        box = picked_object.root.collision.as_bounding_box_collection_in_frame(
-            picked_object.root
+        box = picked_object.root.collision.bounding_box_collection_in_frame(
+            reference_frame=picked_object.root
         ).bounding_box()
         table_clearance = self.gripper_clearance_share_of_height * (
             box.max_z - box.min_z
@@ -575,7 +577,7 @@ class ArmManipulation(Manipulation):
                             TableGraspsByCloseness(
                                 graspable=picked_object,
                                 standing_position=variable(
-                                    Pose2D, domain=[taking_pose]
+                                    Pose2Dimensional, domain=[taking_pose]
                                 ),
                                 arm=arm,
                                 table_clearance=table_clearance,
@@ -670,8 +672,8 @@ class ArmManipulation(Manipulation):
             away.
         """
         world = door.root._world
-        box = door.root.collision.as_bounding_box_collection_in_frame(
-            world.root
+        box = door.root.collision.bounding_box_collection_in_frame(
+            reference_frame=world.root
         ).bounding_box()
         robot_position = self.robot.root.global_pose.position.to_np()[:2]
         position = np.clip(
@@ -683,10 +685,10 @@ class ArmManipulation(Manipulation):
         approach = approach / np.linalg.norm(approach)
         approach_yaw = float(np.arctan2(approach[1], approach[0]))
         hand_x, hand_y = grasp.grasp_pose.to_np()[:2, 0]
-        held_box = held_object.root.collision.as_bounding_box_collection_in_frame(
-            held_object.root
+        held_box = held_object.root.collision.bounding_box_collection_in_frame(
+            reference_frame=held_object.root
         ).bounding_box()
-        resting_pose = Pose.from_xyz_rpy(
+        resting_pose = Pose3Dimensional.from_xyz_rpy(
             x=float(position[0]),
             y=float(position[1]),
             z=box.max_z - held_box.min_z + self.release_height,
@@ -694,10 +696,13 @@ class ArmManipulation(Manipulation):
             reference_frame=world.root,
         )
 
-        def standing_pose(distance: float) -> Pose2D:
+        def standing_pose(distance: float) -> Pose2Dimensional:
+            """
+            The base pose *distance* behind the resting position, facing along the approach.
+            """
             x, y = position - distance * approach
-            return Pose2D.from_pose(
-                Pose.from_xyz_rpy(
+            return Pose2Dimensional.from_pose(
+                pose=Pose3Dimensional.from_xyz_rpy(
                     x=float(x), y=float(y), yaw=approach_yaw, reference_frame=world.root
                 )
             )
@@ -796,10 +801,10 @@ class ArmManipulation(Manipulation):
         world = trash_can.root._world
         standing_pose = self.compute_reaching_pose(
             target_pose=world.transform(
-                Pose.from_xyz_rpy(
+                spatial_object=Pose3Dimensional.from_xyz_rpy(
                     yaw=self.trash_approach_yaw, reference_frame=trash_can.root
                 ),
-                world.root,
+                target_frame=world.root,
             ),
             distance=self.standing_distance,
         )
@@ -811,16 +816,17 @@ class ArmManipulation(Manipulation):
             ),
         )
         on_the_rim = world.transform(
-            over_the_opening.compute_resting_pose(grasp=grasp), trash_can.root
+            spatial_object=over_the_opening.compute_resting_pose(grasp=grasp),
+            target_frame=trash_can.root,
         )
         dropping_pose = world.transform(
-            (
-                HomogeneousTransformationMatrix.from_xyz_rpy(
+            spatial_object=(
+                HomogeneousTransformationMatrix3Dimensional.from_xyz_rpy(
                     z=self.drop_clearance, reference_frame=trash_can.root
                 )
-                @ on_the_rim.homogeneous_matrix
+                @ on_the_rim.to_coordinate_change()
             ).pose,
-            world.root,
+            target_frame=world.root,
         )
         return [
             self.allow_touching(
@@ -845,11 +851,13 @@ class ArmManipulation(Manipulation):
             exposes, reached from the opening.
         """
         world = layer.root._world
-        cupboard = world.get_semantic_annotation_by_name(KitchenFurniture.CUPBOARD)
-        opening = world.transform(cupboard.hole_direction, layer.root).to_np()[:2]
+        cupboard = world.get_semantic_annotation_by_name(name=KitchenFurniture.CUPBOARD)
+        opening = world.transform(
+            spatial_object=cupboard.hole_direction, target_frame=layer.root
+        ).to_np()[:2]
         inward = -opening / np.linalg.norm(opening)
-        box = layer.root.collision.as_bounding_box_collection_in_frame(
-            layer.root
+        box = layer.root.collision.bounding_box_collection_in_frame(
+            reference_frame=layer.root
         ).bounding_box()
         middle = np.array([box.min_x + box.max_x, box.min_y + box.max_y]) / 2
         corners = np.array(
@@ -870,11 +878,11 @@ class ArmManipulation(Manipulation):
         """
         surface = support.root
         world = surface._world
-        box = surface.collision.as_bounding_box_collection_in_frame(
-            surface
+        box = surface.collision.bounding_box_collection_in_frame(
+            reference_frame=surface
         ).bounding_box()
         robot_position = world.transform(
-            self.robot.root.global_pose, surface
+            spatial_object=self.robot.root.global_pose, target_frame=surface
         ).position.to_np()[:2]
         position = np.clip(
             robot_position,
@@ -932,7 +940,7 @@ class ArmManipulation(Manipulation):
         """
         body = grasp.graspable.root
         bottom_height = (
-            body.collision.as_bounding_box_collection_in_frame(body)
+            body.collision.bounding_box_collection_in_frame(reference_frame=body)
             .bounding_box()
             .min_z
         )
@@ -945,11 +953,11 @@ class ArmManipulation(Manipulation):
         return GraspCandidate(
             graspable=grasp.graspable,
             grasp_pose=(
-                HomogeneousTransformationMatrix.from_xyz_rpy(
+                HomogeneousTransformationMatrix3Dimensional.from_xyz_rpy(
                     z=max(0.0, table_clearance - gripper_gap),
                     reference_frame=body,
                 )
-                @ grasp.grasp_pose.homogeneous_matrix
+                @ grasp.grasp_pose.to_coordinate_change()
             ).pose,
         )
 
@@ -972,9 +980,11 @@ class ArmManipulation(Manipulation):
             object's frame, in meters.
         """
         world = end_effector._world
-        opened = end_effector.get_joint_state_by_type(GripperState.OPEN)
-        closed = end_effector.get_joint_state_by_type(GripperState.CLOSE)
-        object_T_tool = end_effector.tool_frame_goal_for_grasp(grasp.grasp_pose).to_np()
+        opened = end_effector.get_joint_state_by_type(state_type=GripperState.OPEN)
+        closed = end_effector.get_joint_state_by_type(state_type=GripperState.CLOSE)
+        object_T_tool = end_effector.tool_frame_goal_for_grasp(
+            grasp_pose=grasp.grasp_pose
+        ).to_np()
         closing_direction = (
             object_T_tool[:3, :3] @ end_effector.closing_axis.to_np()[:3]
         )
@@ -986,11 +996,15 @@ class ArmManipulation(Manipulation):
         )
 
         def opening(fraction: float) -> JointState:
+            """
+            The gripper state *fraction* of the way from open to closed.
+            """
             return JointState(
                 connections=opened.connections,
                 target_values=[
                     open_value
-                    + fraction * (closed.target_value(connection) - open_value)
+                    + fraction
+                    * (closed.target_value(connection=connection) - open_value)
                     for connection, open_value in opened.items()
                 ],
             )
@@ -1000,18 +1014,21 @@ class ArmManipulation(Manipulation):
             low, high = 0.0, 1.0
             for _ in range(search_steps):
                 middle = (low + high) / 2
-                if end_effector.separation_at(opening(middle)) > object_width:
+                if (
+                    end_effector.separation_at(joint_state=opening(middle))
+                    > object_width
+                ):
                     low = middle
                 else:
                     high = middle
             for fraction in np.linspace(0.0, low, sweep_steps):
-                opening(fraction).apply_to(world)
+                opening(fraction).apply_to(world=world)
                 for body in end_effector.bodies_with_collision:
                     mesh = body.collision.combined_mesh.copy()
                     mesh.apply_transform(
                         object_T_tool
                         @ world.compute_forward_kinematics_np(
-                            end_effector.tool_frame, body
+                            root=end_effector.tool_frame, tip=body
                         )
                     )
                     lowest_heights.append(float(mesh.bounds[0][2]))
@@ -1025,31 +1042,35 @@ class ArmManipulation(Manipulation):
             the object, whose origin may lie anywhere in or under it.
         """
         body = grasp.graspable.root
-        box = body.collision.as_bounding_box_collection_in_frame(body).bounding_box()
+        box = body.collision.bounding_box_collection_in_frame(
+            reference_frame=body
+        ).bounding_box()
         return GraspCandidate(
             graspable=grasp.graspable,
             grasp_pose=(
-                HomogeneousTransformationMatrix.from_xyz_rpy(
+                HomogeneousTransformationMatrix3Dimensional.from_xyz_rpy(
                     x=(box.min_x + box.max_x) / 2,
                     y=(box.min_y + box.max_y) / 2,
                     z=(box.min_z + box.max_z) / 2,
                     reference_frame=body,
                 )
-                @ grasp.grasp_pose.homogeneous_matrix
+                @ grasp.grasp_pose.to_coordinate_change()
             ).pose,
         )
 
     @staticmethod
-    def compute_reaching_pose(*, target_pose: Pose, distance: float) -> Pose2D:
+    def compute_reaching_pose(
+        *, target_pose: Pose3Dimensional, distance: float
+    ) -> Pose2Dimensional:
         """
         :param target_pose: What the robot reaches for, in the world frame.
         :param distance: How far the base stands behind ``target_pose``, in meters.
         :return: Where the robot's base stands on the floor, ``distance`` behind
             ``target_pose`` along its x axis and facing along that axis.
         """
-        return Pose2D.from_pose(
-            (
-                target_pose.homogeneous_matrix
-                @ HomogeneousTransformationMatrix.from_xyz_rpy(x=-distance)
+        return Pose2Dimensional.from_pose(
+            pose=(
+                target_pose.to_coordinate_change()
+                @ HomogeneousTransformationMatrix3Dimensional.from_xyz_rpy(x=-distance)
             ).pose
         )

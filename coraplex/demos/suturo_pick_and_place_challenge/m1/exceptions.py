@@ -18,7 +18,7 @@ if TYPE_CHECKING:
 # %% handling objects
 
 
-@dataclass
+@dataclass(kw_only=True)
 class ObjectNotPickedUp(DataclassException):
     """
     The robot was to set down an object it never picked up.

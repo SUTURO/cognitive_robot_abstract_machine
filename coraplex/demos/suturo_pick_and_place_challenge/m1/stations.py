@@ -8,7 +8,8 @@ from dataclasses import dataclass
 from enum import Enum
 
 import numpy as np
-from krrood_spatial_math.spatial_types import Pose, Pose2D
+from krrood_spatial_math.spatial_types import Pose3Dimensional
+from krrood_spatial_math.spatial_types_2_dimensional import Pose2Dimensional
 from semantic_digital_twin.datastructures.definitions import TorsoState
 from typing_extensions import TYPE_CHECKING
 
@@ -53,29 +54,31 @@ class FurnitureApproach:
     How far the robot raises its torso to look at the top of the furniture.
     """
 
-    def compute_standing_pose(self, *, world: World) -> Pose2D:
+    def compute_standing_pose(self, *, world: World) -> Pose2Dimensional:
         """
         :param world: The kitchen.
         :return: Where the robot's base stands on the floor, in the world frame, facing
             the furniture.
         """
-        body = world.get_semantic_annotation_by_name(self.furniture).root
-        box = body.collision.as_bounding_box_collection_in_frame(body).bounding_box()
+        body = world.get_semantic_annotation_by_name(name=self.furniture).root
+        box = body.collision.bounding_box_collection_in_frame(
+            reference_frame=body
+        ).bounding_box()
         forward = np.array([np.cos(self.facing_yaw), np.sin(self.facing_yaw)])
         leftward = np.array([-forward[1], forward[0]])
         middle = np.array([box.min_x + box.max_x, box.min_y + box.max_y]) / 2
         half_size = np.array([box.max_x - box.min_x, box.max_y - box.min_y]) / 2
         middle_distance = float(np.abs(forward) @ half_size) + self.edge_distance
         position = middle - middle_distance * forward + self.leftward_offset * leftward
-        return Pose2D.from_pose(
-            world.transform(
-                Pose.from_xyz_rpy(
+        return Pose2Dimensional.from_pose(
+            pose=world.transform(
+                spatial_object=Pose3Dimensional.from_xyz_rpy(
                     x=position[0],
                     y=position[1],
                     yaw=self.facing_yaw,
                     reference_frame=body,
                 ),
-                world.root,
+                target_frame=world.root,
             )
         )
 

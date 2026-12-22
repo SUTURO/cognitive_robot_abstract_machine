@@ -27,8 +27,10 @@ from coraplex.robot_plans.actions.core.robot_body import MoveTorsoAction, ParkAr
 from coraplex.robot_plans.actions.core.speech import TalkAction
 from cramph.composites import Sequence
 from cramph.statechart import Statechart
-from krrood.patterns.called_positionally import called_positionally
-from krrood_spatial_math.spatial_types import HomogeneousTransformationMatrix, Pose
+from krrood_spatial_math.spatial_types import (
+    HomogeneousTransformationMatrix3Dimensional,
+    Pose3Dimensional,
+)
 from semantic_digital_twin.collision_checking.collision_rules import (
     AllowCollisionBetweenGroups,
 )
@@ -162,8 +164,10 @@ class PickAndPlaceDemonstration(HasKitchenScene, RobotDemonstration):
     Whether collision avoidance is added to every motion state chart of this run.
     """
 
-    robot_start: HomogeneousTransformationMatrix = field(
-        default_factory=lambda: HomogeneousTransformationMatrix.from_xyz_rpy(x=0, y=0)
+    robot_start: HomogeneousTransformationMatrix3Dimensional = field(
+        default_factory=lambda: (
+            HomogeneousTransformationMatrix3Dimensional.from_xyz_rpy(x=0, y=0)
+        )
     )
     """
     Where the HSR stands before the plan begins.
@@ -268,21 +272,27 @@ class PickAndPlaceDemonstration(HasKitchenScene, RobotDemonstration):
         the whole HSR may touch the kitchen's floors.
         """
         world = super().acquire_world()
-        [robot] = world.get_semantic_annotations_by_type(self.used_robot)
+        [robot] = world.get_semantic_annotations_by_type(
+            semantic_annotation_type=self.used_robot
+        )
         with world.modify_world():
             world.collision_manager.add_ignore_collision_rule(
-                AllowCollisionBetweenGroups(
+                rule=AllowCollisionBetweenGroups(
                     body_group_a=robot.bodies_with_collision,
                     body_group_b=[
                         floor.root
-                        for floor in world.get_semantic_annotations_by_type(Floor)
+                        for floor in world.get_semantic_annotations_by_type(
+                            semantic_annotation_type=Floor
+                        )
                     ],
                 )
             )
         return world
 
-    def build_context_extensions(self, world: World) -> list[ContextExtension]:
-        [robot] = world.get_semantic_annotations_by_type(self.used_robot)
+    def build_context_extensions(self, *, world: World) -> list[ContextExtension]:
+        [robot] = world.get_semantic_annotations_by_type(
+            semantic_annotation_type=self.used_robot
+        )
         return [RobotAccess(robot=robot)]
 
     # %% the parts of the others
@@ -295,7 +305,9 @@ class PickAndPlaceDemonstration(HasKitchenScene, RobotDemonstration):
         """
         if self.runs_in_simulation:
             return WorldModelPerception(world=world)
-        [robot] = world.get_semantic_annotations_by_type(self.used_robot)
+        [robot] = world.get_semantic_annotations_by_type(
+            semantic_annotation_type=self.used_robot
+        )
         return CameraPerception(
             world=world,
             querying=RoboKudoQuerying(ros_node=self.ros_node),
@@ -307,13 +319,14 @@ class PickAndPlaceDemonstration(HasKitchenScene, RobotDemonstration):
         :param world: The world the plan is performed in.
         :return: How the robot picks up and places objects.
         """
-        [robot] = world.get_semantic_annotations_by_type(self.used_robot)
+        [robot] = world.get_semantic_annotations_by_type(
+            semantic_annotation_type=self.used_robot
+        )
         return ArmManipulation(robot=robot, scene=self.scene)
 
     # %% the plan
 
-    @called_positionally
-    def build_statechart(self, context: StatechartContext) -> Statechart:
+    def build_statechart(self, *, context: StatechartContext) -> Statechart:
         """
         Lower the torso and park the arm, the first part of the plan
         :meth:`perform_plan` performs.
@@ -327,32 +340,30 @@ class PickAndPlaceDemonstration(HasKitchenScene, RobotDemonstration):
             ],
         )
 
-    @called_positionally
-    def replace_joints_with_fixed_connections(self, world: World) -> None:
+    def replace_joints_with_fixed_connections(self, *, world: World) -> None:
         """
         Like :meth:`~coraplex.demonstrations.RobotDemonstration.replace_joints_with_fixe
         d_connections`, but keeps the hinge of the dishwasher door, which the plan
         opens.
         """
         [door] = world.get_semantic_annotation_by_name(
-            KitchenFurniture.DISHWASHER
+            name=KitchenFurniture.DISHWASHER
         ).doors
         hinge = door.root.parent_connection
-        super().replace_joints_with_fixed_connections(world)
+        super().replace_joints_with_fixed_connections(world=world)
         with world.modify_world():
-            world.remove_connection(door.root.parent_connection)
-            world.add_degree_of_freedom(hinge.raw_dof)
-            world.add_connection(hinge)
+            world.remove_connection(connection=door.root.parent_connection)
+            world.add_degree_of_freedom(dof=hinge.raw_dof)
+            world.add_connection(connection=hinge)
 
-    @called_positionally
-    def perform_plan(self, world: World) -> None:
+    def perform_plan(self, *, world: World) -> None:
         """
         Does what :meth:`~coraplex.demonstrations.RobotDemonstration.perform_plan` does,
         shows :attr:`captions` in the viewer, then carries out :attr:`transports` and,
         unless it is None, :attr:`dishwasher_tab_transport` and asks for the dishwasher
         to be opened.
         """
-        super().perform_plan(world)
+        super().perform_plan(world=world)
         if self.simulation is not None and not self.headless:
             self.captions = ViewerCaptions(viewer=self.simulation.simulator.renderer)
             self.captions.start()
@@ -436,7 +447,7 @@ class PlanRun:
         The only arm of the robot.
         """
         [robot] = self.world.get_semantic_annotations_by_type(
-            self.demonstration.used_robot
+            semantic_annotation_type=self.demonstration.used_robot
         )
         [arm] = robot.all_arms
         return arm
@@ -461,7 +472,7 @@ class PlanRun:
             )
             return
         furniture = self.world.get_semantic_annotation_by_name(
-            transport.destination.value.furniture
+            name=transport.destination.value.furniture
         )
         self.place_object(
             transport=transport,
@@ -489,7 +500,7 @@ class PlanRun:
             neighbour=(
                 None
                 if neighbour is None
-                else self.world.get_semantic_annotation_by_name(neighbour)
+                else self.world.get_semantic_annotation_by_name(name=neighbour)
             ),
         )
         self.run_steps(
@@ -497,7 +508,7 @@ class PlanRun:
                 TalkAction(sentence=sentence),
                 *self.manipulation.create_placing_steps(
                     held_object=self.world.get_semantic_annotation_by_name(
-                        transport.transported_object
+                        name=transport.transported_object
                     ),
                     target=target,
                     arm=self.arm,
@@ -529,10 +540,10 @@ class PlanRun:
                 talking,
                 *self.manipulation.create_picking_up_steps(
                     picked_object=self.world.get_semantic_annotation_by_name(
-                        transport.transported_object
+                        name=transport.transported_object
                     ),
                     support=self.world.get_semantic_annotation_by_name(
-                        transport.source.value.furniture
+                        name=transport.source.value.furniture
                     ),
                     arm=self.arm,
                 ),
@@ -549,7 +560,7 @@ class PlanRun:
         :return: Whether the robot sees the object.
         """
         approach = transport.source.value
-        surface = self.world.get_semantic_annotation_by_name(approach.furniture)
+        surface = self.world.get_semantic_annotation_by_name(name=approach.furniture)
         if (
             surface in self.first_seen_objects
             and transport.transported_object not in self.first_seen_objects[surface]
@@ -626,7 +637,7 @@ class PlanRun:
         :return: The door of the dishwasher.
         """
         [door] = self.world.get_semantic_annotation_by_name(
-            KitchenFurniture.DISHWASHER
+            name=KitchenFurniture.DISHWASHER
         ).doors
         return door
 
@@ -658,7 +669,8 @@ class PlanRun:
                         world=self.world
                     ),
                     obstacle_clearance=self.demonstration.obstacle_clearance,
-                    threshold=self.demonstration.station_arrival_threshold,
+                    position_threshold=self.demonstration.station_arrival_threshold,
+                    orientation_threshold=self.demonstration.station_arrival_threshold,
                 ),
             ]
         )
@@ -673,14 +685,14 @@ class PlanRun:
         :param torso_state: How far the robot raises its torso for it.
         :return: The objects the robot sees on ``surface``.
         """
-        box = surface.root.collision.as_bounding_box_collection_in_frame(
-            self.world.root
+        box = surface.root.collision.bounding_box_collection_in_frame(
+            reference_frame=self.world.root
         ).bounding_box()
         self.run_steps(
             steps=[
                 MoveTorsoAction(torso_state=torso_state),
                 LookAtAction(
-                    look_target=Pose.from_xyz_rpy(
+                    look_target=Pose3Dimensional.from_xyz_rpy(
                         x=(box.min_x + box.max_x) / 2,
                         y=(box.min_y + box.max_y) / 2,
                         z=box.max_z + self.demonstration.look_height_above_surface,
@@ -707,9 +719,11 @@ class PlanRun:
                 if isinstance(step, TalkAction):
                     self.demonstration.captions.show_sentence(sentence=step.sentence)
         self.demonstration.execute_statechart(
-            self.world,
-            lambda context: self.demonstration.build_sequence_statechart(
-                context=context, steps=steps
+            world=self.world,
+            build_statechart=lambda context: (
+                self.demonstration.build_sequence_statechart(
+                    context=context, steps=steps
+                )
             ),
         )
 
