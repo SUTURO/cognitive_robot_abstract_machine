@@ -14,7 +14,6 @@ from abc import ABC, abstractmethod
 from dataclasses import MISSING, Field, asdict, dataclass, fields
 from enum import StrEnum
 
-from krrood.patterns.caching import memoize
 from krrood.patterns.classproperty import classproperty
 from krrood.utils import recursive_subclasses
 from typing_extensions import Any
@@ -288,15 +287,6 @@ class PlanStep(ABC):
         The action this step calls.
         """
 
-    @staticmethod
-    def keyword_of_field(*, field_name: str) -> PlanKeyword:
-        """
-        :param field_name: The name of a field of a step.
-        :return: The keyword the field is written with: the field name without the suffix
-            that keeps the object of a step from hiding the builtin ``object``.
-        """
-        return PlanKeyword(field_name.removesuffix("_name"))
-
     @classproperty
     def closed_keyword_enums(cls) -> dict[PlanKeyword, type[StrEnum]]:
         """
@@ -310,10 +300,12 @@ class PlanStep(ABC):
     @classmethod
     def keyword_fields(cls) -> dict[PlanKeyword, Field[Any]]:
         """
-        :return: The dataclass fields keyed by their plan keyword, in call order.
+        :return: The dataclass fields keyed by their plan keyword, in call order. The
+            keyword drops the ``_name`` suffix that keeps a field from hiding the
+            builtin ``object``.
         """
         return {
-            cls.keyword_of_field(field_name=step_field.name): step_field
+            PlanKeyword(step_field.name.removesuffix("_name")): step_field
             for step_field in fields(cls)
         }
 
@@ -329,7 +321,6 @@ class PlanStep(ABC):
         )
 
     @classproperty
-    @memoize
     def parse_table(cls) -> dict[tuple[PlanAction, PlanKeyword], type[PlanStep]]:
         """
         Every step class by the action it calls and its first keyword, which together
@@ -343,23 +334,15 @@ class PlanStep(ABC):
             for step_class in recursive_subclasses(PlanStep)
         }
 
-    def keyword_arguments(self) -> dict[PlanKeyword, str]:
-        """
-        :return: The keyword arguments this step has a value for, in call order.
-        """
-        return {
-            self.keyword_of_field(field_name=name): value
-            for name, value in asdict(self).items()
-            if value is not None
-        }
-
     def render_call(self) -> str:
         """
         :return: The call as one line of plan text.
         """
+        values = asdict(self)
         arguments = ", ".join(
-            f"{keyword.value}={json.dumps(value, ensure_ascii=False)}"
-            for keyword, value in self.keyword_arguments().items()
+            f"{keyword.value}={json.dumps(values[step_field.name], ensure_ascii=False)}"
+            for keyword, step_field in self.keyword_fields().items()
+            if values[step_field.name] is not None
         )
         return f"{self.action_name.value}({arguments})"
 

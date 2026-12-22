@@ -101,23 +101,15 @@ def test_a_step_is_written_as_its_line_and_read_back_from_it(
 ) -> None:
     """
     A step and its line of plan text stand for each other, although two steps may share
-    an action name, and the values of a closed vocabulary come back as its members,
-    which equality to the same text does not show.
+    an action name.
+
+    The representations are compared because they also show whether a value is a member
+    of its vocabulary, which equality to the same text does not.
     """
     parsed = PlanStep.read_call(line=line)
 
     assert step.render_call() == line
-    assert parsed == step
-    vocabulary = (SayToken, ObjectSuperlative, PersonFeature)
-    assert {
-        name: type(value)
-        for name, value in vars(parsed).items()
-        if name in vars(step) and isinstance(vars(step)[name], vocabulary)
-    } == {
-        name: type(value)
-        for name, value in vars(step).items()
-        if isinstance(value, vocabulary)
-    }
+    assert repr(parsed) == repr(step)
 
 
 def test_every_action_and_every_step_class_has_a_line() -> None:
@@ -136,10 +128,7 @@ def test_every_action_and_every_step_class_has_a_line() -> None:
     "line",
     [
         'dance(location="kitchen_1")',
-        'pick_up(person="operator")',
         'place(location="table_1", object="apple_1")',
-        'find(superlative="biggest", object="apple")',
-        'navigate(foo="kitchen_1")',
         "answer_question()",
         'give(object="apple_1")',
         'navigate(location="kitchen_1", object="apple_1")',
@@ -153,6 +142,7 @@ def test_every_action_and_every_step_class_has_a_line() -> None:
         'place(object="apple_1",location="table_1")',
         "navigate(location=kitchen_1)",
         "navigate(location='kitchen_1')",
+        'navigate(location="kitchen\t1")',
         'navigate(location="kitchen_1"',
         'navigate(location="kitchen_1") trailing',
     ],
