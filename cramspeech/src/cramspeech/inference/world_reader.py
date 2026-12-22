@@ -452,25 +452,13 @@ class WorldGraphReader:
             open_containers=frozenset(
                 read_world.furniture_places[furniture].identifier
                 for furniture, closures in self.furniture_closures.items()
-                if any(self.is_open(closure=closure) for closure in closures)
+                if any(
+                    closure.movable_joint is not None
+                    and closure.opening_ratio >= self.minimum_opening_ratio
+                    for closure in closures
+                )
             ),
         )
-
-    def is_open(self, *, closure: Door | Drawer) -> bool:
-        """
-        :param closure: A door or a drawer, which is closed where its joint stands at
-            zero, whichever way it opens.
-        :return: Whether it stands almost fully open. One that cannot move, or whose
-            joint has no limits, does not.
-        """
-        joint = closure.movable_joint
-        if joint is None:
-            return False
-        limits = (joint.dof.limits.lower.position, joint.dof.limits.upper.position)
-        if None in limits:
-            return False
-        travel = max(abs(limit) for limit in limits)
-        return travel > 0 and abs(joint.position) >= self.minimum_opening_ratio * travel
 
     def read_world(self) -> ReadWorld:
         """
