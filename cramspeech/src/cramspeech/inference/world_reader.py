@@ -10,11 +10,9 @@ from functools import cached_property
 
 import numpy as np
 from krrood.entity_query_language.utils import camel_case_to_words
-from semantic_digital_twin.reasoning.predicates import SupportedBy
 from semantic_digital_twin.robots.robot_parts import AbstractRobot, EndEffector
 from semantic_digital_twin.semantic_annotations import semantic_annotations
 from semantic_digital_twin.semantic_annotations.mixins import (
-    HasCaseAsRootBody,
     HasRootBody,
     HasSeatPlaces,
     HasSupportingSurface,
@@ -28,12 +26,15 @@ from semantic_digital_twin.semantic_annotations.part_whole.relationship import H
 from semantic_digital_twin.semantic_annotations.semantic_annotations import (
     Door,
     Drawer,
+    Floor,
     Furniture,
     Handle,
     Room,
+    RoomWithWallsAndDoors,
     Sink,
     TrashCan,
 )
+from semantic_digital_twin.spatial_computations.raytracer import RayTracer
 from semantic_digital_twin.world import World
 from semantic_digital_twin.world_description.geometry import VolumetricBoundingBox
 from semantic_digital_twin.world_description.world_entity import (
@@ -344,13 +345,6 @@ class WorldGraphReader:
         ]
 
     @cached_property
-    def objects_by_body(self) -> dict[Body, IsGraspable]:
-        """
-        The object each body of an object belongs to.
-        """
-        return {body: item for item in self.objects for body in item.bodies}
-
-    @cached_property
     def object_boxes(self) -> dict[IsGraspable, VolumetricBoundingBox]:
         """
         The bounding box of each object with geometry, in the frame of the world root.
@@ -362,28 +356,6 @@ class WorldGraphReader:
             for item in self.objects
             if item.bodies_with_collision
         }
-
-    @cached_property
-    def bodies_below(self) -> dict[IsGraspable, list[Body]]:
-        """
-        The bodies straight below the center of each object with geometry, the closest
-        first.
-        """
-        items = list(self.object_boxes)
-        if not items:
-            return {}
-        origins = np.array([self.object_boxes[item].center[:3] for item in items])
-        hits = self.world.ray_tracer.ray_test(
-            origin_points=origins,
-            target_points=origins - np.array([0.0, 0.0, 1.0]),
-            multiple_hits=True,
-        )
-        bodies_below: dict[IsGraspable, list[Body]] = {item: [] for item in items}
-        for hit_index in np.argsort(-hits.hit_points[:, 2]):
-            bodies_below[items[hits.ray_indices[hit_index]]].append(
-                hits.bodies[hit_index]
-            )
-        return bodies_below
 
     @cached_property
     def held_bodies(self) -> frozenset[Body]:
@@ -403,10 +375,11 @@ class WorldGraphReader:
         """
         The furniture each body with geometry belongs to, without the bodies of objects.
         """
+        object_bodies = {body for item in self.objects for body in item.bodies}
         furniture_by_body = {
             body: self.find_parent_furniture(entity=body)
             for body in self.world.bodies_with_collision
-            if body not in self.objects_by_body
+            if body not in object_bodies
         }
         return {
             body: furniture
@@ -417,15 +390,55 @@ class WorldGraphReader:
     @cached_property
     def furniture_boxes(self) -> dict[Body, VolumetricBoundingBox]:
         """
-        The bounding box of each body of furniture that can hold something inside, in
-        the frame of the body.
+        The bounding box of each body of furniture, in the frame of the body.
         """
         return {
             body: body.collision.bounding_box_collection_in_frame(
                 reference_frame=body
             ).bounding_box()
-            for body, furniture in self.furniture_by_body.items()
-            if isinstance(furniture, (HasCaseAsRootBody, HasDoors, Sink))
+            for body in self.furniture_by_body
+        }
+
+    @cached_property
+    def supporting_bodies(self) -> frozenset[Body]:
+        """
+        The bodies that say where an object resting on them is: those of furniture, of
+        the floors and those the robot holds.
+        """
+        floors = self.world.get_semantic_annotations_by_type(
+            semantic_annotation_type=Floor
+        )
+        return self.held_bodies.union(
+            self.furniture_by_body, (floor.root for floor in floors)
+        )
+
+    @cached_property
+    def supports(self) -> dict[IsGraspable, Body]:
+        """
+        The body of furniture, floor or held object that comes first straight below the
+        center of each object.
+        """
+        # A new ray tracer: the world's own one is shared, so nothing may be removed
+        # from it, and it misses some bodies added later.
+        ray_tracer = RayTracer(world=self.world)
+        ray_tracer.scene.delete_geometry(
+            [
+                ray_tracer.scene.graph[node][1]
+                for node, body_index in ray_tracer.scene_to_index.items()
+                if ray_tracer.index_to_body[body_index] not in self.supporting_bodies
+            ]
+        )
+        items = list(self.object_boxes)
+        if not items or not ray_tracer.scene.geometry:
+            return {}
+        origins = np.array([self.object_boxes[item].center[:3] for item in items])
+        hits = ray_tracer.ray_test(
+            origin_points=origins,
+            target_points=origins - np.array([0.0, 0.0, 1.0]),
+        )
+        return {
+            items[ray_index]: body
+            for ray_index, body in zip(hits.ray_indices, hits.bodies)
         }
 
     def read_snapshot(self) -> WorldSnapshot:
@@ -462,7 +475,7 @@ class WorldGraphReader:
         """
         builder = WorldGraphBuilder()
         floors: dict[Room | None, PlaceNode] = {
-            room: builder.add_room(kind=camel_case_to_words(type(room).__name__))
+            room: builder.add_room(kind=self.read_room_kind(room=room))
             for room in self.world.get_semantic_annotations_by_type(
                 semantic_annotation_type=Room
             )
@@ -480,7 +493,7 @@ class WorldGraphReader:
             item_type = HouseholdItemType.from_annotation_class(
                 annotation_class=type(item)
             )
-            if not self.held_bodies.isdisjoint(item.bodies):
+            if self.is_held(item=item):
                 builder.add_held_object(item_type=item_type)
                 continue
             furniture = self.find_furniture(item=item)
@@ -489,7 +502,7 @@ class WorldGraphReader:
                 item_type=item_type,
                 place=place,
                 is_enclosed=PlaceCapability.OPENABLE in place.capabilities
-                and furniture in self.find_enclosing_furniture(item=item),
+                and self.is_inside(item=item, furniture=furniture),
             )
         return ReadWorld(
             world_graph=builder.build(), floors=floors, furniture_places=places
@@ -510,6 +523,16 @@ class WorldGraphReader:
             item_type,
             capabilities=item_type.capabilities | {PlaceCapability.OPENABLE},
         )
+
+    @staticmethod
+    def read_room_kind(*, room: Room) -> str:
+        """
+        :param room: A room of the world.
+        :return: The words for its stated room type, else those for its class.
+        """
+        if isinstance(room, RoomWithWallsAndDoors) and room.room_type:
+            return room.room_type.replace("_", " ").lower()
+        return camel_case_to_words(type(room).__name__)
 
     def find_room(self, *, item: HasRootBody) -> Room | None:
         """
@@ -540,44 +563,26 @@ class WorldGraphReader:
         closest_point = np.clip(position, bounds.lower, bounds.upper)
         return float(np.linalg.norm(position - closest_point))
 
+    def is_held(self, *, item: IsGraspable) -> bool:
+        """
+        :param item: An object.
+        :return: Whether the robot holds the object or what it rests on.
+        """
+        return (
+            not self.held_bodies.isdisjoint(item.bodies)
+            or self.supports.get(item) in self.held_bodies
+        )
+
     def find_furniture(self, *, item: IsGraspable) -> HasRootBody | None:
         """
         :param item: An object.
-        :return: The furniture the object is attached to, else the smallest one around
-            it, else the one it rests on, else that of an object with a lower bottom it
-            rests on, else that of the first body straight below it, skipping objects
-            without a lower bottom. Nothing if that body belongs to no furniture.
+        :return: The furniture the object is attached to, else the one of its support.
+            Nothing if the support belongs to no furniture.
         """
         attached_to = self.find_parent_furniture(entity=item.root)
         if attached_to is not None:
             return attached_to
-        if item not in self.object_boxes:
-            return None
-        enclosing_furniture = self.find_enclosing_furniture(item=item)
-        if enclosing_furniture:
-            return enclosing_furniture[0]
-        for body, furniture in self.furniture_by_body.items():
-            if self.is_supported(item=item, body=body):
-                return furniture
-        bottom_height = self.object_boxes[item].min_z
-        lower_items = [
-            other
-            for other, box in self.object_boxes.items()
-            if box.min_z < bottom_height
-        ]
-        for lower_item in lower_items:
-            if any(
-                self.is_supported(item=item, body=body)
-                for body in lower_item.bodies_with_collision
-            ):
-                return self.find_furniture(item=lower_item)
-        for body in self.bodies_below[item]:
-            item_below = self.objects_by_body.get(body)
-            if item_below is None:
-                return self.furniture_by_body.get(body)
-            if item_below in lower_items:
-                return self.find_furniture(item=item_below)
-        return None
+        return self.furniture_by_body.get(self.supports.get(item))
 
     def find_parent_furniture(
         self, *, entity: KinematicStructureEntity
@@ -598,32 +603,18 @@ class WorldGraphReader:
             None,
         )
 
-    def find_enclosing_furniture(self, *, item: IsGraspable) -> list[HasRootBody]:
+    def is_inside(self, *, item: IsGraspable, furniture: HasRootBody | None) -> bool:
         """
         :param item: An object.
-        :return: The furniture that can hold something inside and has a body whose bounding
-            box contains the center of the object, the smallest one first. Nothing if the
-            object has no geometry.
+        :param furniture: The furniture the object is at, if any.
+        :return: Whether the bounding box of a body of the furniture contains the center
+            of the object.
         """
         if item not in self.object_boxes:
-            return []
+            return False
         center = self.object_boxes[item].center
-        enclosing_bodies = [
-            body
-            for body, box in self.furniture_boxes.items()
-            if box.contains(point=center)
-        ]
-        enclosing_bodies.sort(key=lambda body: self.furniture_boxes[body].volume)
-        return [self.furniture_by_body[body] for body in enclosing_bodies]
-
-    @staticmethod
-    def is_supported(*, item: IsGraspable, body: Body) -> bool:
-        """
-        :param item: An object.
-        :param body: A body that is not part of the object.
-        :return: Whether the object rests on the body.
-        """
         return any(
-            SupportedBy(supported=item_body, supporting=body)()
-            for item_body in item.bodies_with_collision
+            box.contains(point=center)
+            for body, box in self.furniture_boxes.items()
+            if self.furniture_by_body[body] is furniture
         )
