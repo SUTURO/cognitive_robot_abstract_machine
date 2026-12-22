@@ -10,12 +10,12 @@ from krrood.entity_query_language.factories import a, an
 from krrood.parametrization.feature_extraction.feature_extractor import FeatureExtractor
 from krrood.parametrization.model_registries import DictRegistry
 from krrood.parametrization.parameterizer import UnderspecifiedParameters
-from probabilistic_model.probabilistic_circuit.relational.relational_probabilistic_circuit import (
+from krrood.probabilistic_models.probabilistic_circuit.relational.relational_probabilistic_circuit import (
     RelationalProbabilisticCircuit,
 )
-from probabilistic_model.probabilistic_circuit.rx.helper import fully_factorized
-from random_events.set import Set
-from random_events.variable import Symbolic
+from krrood.probabilistic_models.probabilistic_circuit.rx.helper import fully_factorized
+from krrood.random_events.set import Set
+from krrood.random_events.variable import Symbolic
 from ..dataset.example_classes import (
     ApproachSceneObject,
     NestedAction,
@@ -38,9 +38,7 @@ def test_an_entity_carrying_an_enum_keeps_that_enums_members_as_its_domain():
     enum has to come from the value standing there; without it the variable describing
     the entity's kind has no members to be conditioned on.
     """
-    action = an(ApproachSceneObject)(
-        target=SceneObject(type=SceneObjectType.TABLE), speed=...
-    )
+    action = an(ApproachSceneObject)(target=SceneObject(type=SceneObjectType.TABLE))
 
     parameters = UnderspecifiedParameters(statement=action)
 
@@ -49,7 +47,7 @@ def test_an_entity_carrying_an_enum_keeps_that_enums_members_as_its_domain():
         for name, variable in parameters.variables.items()
         if name.endswith(".type")
     ]
-    assert kind.domain == Set.from_iterable(SceneObjectType)
+    assert kind.domain == Set.from_iterable(iterable=SceneObjectType)
 
 
 @pytest.fixture
@@ -77,8 +75,8 @@ def scenario():
 def test_features_extraction():
     action = a(NestedAction)(
         pose=a(KRROODPose)(
-            position=a(KRROODPosition)(x=2.0, y=..., z=...),
-            orientation=a(KRROODOrientation)(x=..., y=..., z=..., w=...),
+            position=a(KRROODPosition)(x=2.0),
+            orientation=a(KRROODOrientation),
         ),
         obj=Body(name="body"),
     )
@@ -113,15 +111,15 @@ def test_features_extraction():
 def test_feature_extraction_with_aggregations(scenario):
     room, room2, feature_extractor = scenario
     relational_probabilistic_circuit = RelationalProbabilisticCircuit()
-    relational_probabilistic_circuit.fit([room, room2])
+    relational_probabilistic_circuit.fit(instances=[room, room2])
 
     room_query = a(SceneRoom)(
-        position=a(KRROODPosition)(x=..., y=..., z=...),
-        orientation=a(KRROODOrientation)(x=..., y=..., z=..., w=...),
-        objects=[a(SceneObject)(type=...) for _ in range(4)],
+        position=a(KRROODPosition),
+        orientation=a(KRROODOrientation),
+        objects=[a(SceneObject) for _ in range(4)],
     )
     room_query.resolve()
-    model = relational_probabilistic_circuit.ground(room_query)
+    model = relational_probabilistic_circuit.ground(query=room_query)
     model = model.simplify()
 
     assert model.is_valid()
@@ -155,7 +153,7 @@ def test_aggregation_features_flatten_the_features_of_every_exchangeable_part(
 def test_dataframe_preprocessing(scenario):
     room, room2, feature_extractor = scenario
     dataframe = feature_extractor.create_dataframe(instances=[room, room2])
-    preprocessed_df = feature_extractor.preprocess_dataframe(df=dataframe)
+    preprocessed_df = feature_extractor.preprocess_dataframe(dataframe=dataframe)
     assert preprocessed_df.shape == (2, len(feature_extractor.features))
     assert preprocessed_df.columns.tolist() == feature_extractor.features
     assert preprocessed_df.iloc[0, 0] == room.type_in_need_of_preprocessing
@@ -184,8 +182,8 @@ def test_feature_extractor_on_non_compatible_attribute_types():
 
 def test_iterable_literal_with_enum_feature_uses_symbolic_variable():
     query = a(SceneRoom)(
-        position=a(KRROODPosition)(x=..., y=..., z=...),
-        orientation=a(KRROODOrientation)(x=..., y=..., z=..., w=...),
+        position=a(KRROODPosition),
+        orientation=a(KRROODOrientation),
         objects=[SceneObject(type=SceneObjectType.TABLE)],
     )
     parameters = UnderspecifiedParameters(statement=query)

@@ -23,25 +23,28 @@ import os
 from enum import StrEnum
 
 from pymongo import MongoClient
-from typing_extensions import Any, TYPE_CHECKING
-from robokudo import world
+from semantic_digital_twin.adapters.world_entity_kwargs_tracker import (
+    WorldEntityWithIDKwargsTracker,
+)
+from typing_extensions import TYPE_CHECKING, Any
 
 from robokudo.cas import CAS
 from robokudo.io.cas_annotation_codecs import (
-    serialize_annotations,
     deserialize_annotations,
+    serialize_annotations,
 )
 from robokudo.io.cas_view_codecs import CASViewCodecRegistry
 from robokudo.io.exceptions import (
-    RecordedViewMissing,
     CASViewCodecMissing,
-    ViewStorageFailed,
+    RecordedViewMissing,
     RecordedViewNameMismatch,
+    ViewStorageFailed,
 )
 
 if TYPE_CHECKING:
     from pymongo.results import InsertOneResult
     from pymongo.synchronous.database import Database
+    from semantic_digital_twin.world import World
 
 
 class StorageDocumentField(StrEnum):
@@ -79,7 +82,7 @@ class Storage:
     cas_view_codecs = CASViewCodecRegistry()
 
     @staticmethod
-    def is_blacklisted(obj: Any) -> bool:
+    def is_blacklisted(*, obj: Any) -> bool:
         """
         Check if an object is of a blacklisted type.
 
@@ -114,15 +117,15 @@ class Storage:
         better compatibility across pymongo versions and simpler cursor management.
         """
 
-        def __init__(self, db_name: str) -> None:
+        def __init__(self, database_name: str) -> None:
             """
             Initialize the list reader.
 
-            :param db_name: Name of the MongoDB database
+            :param database_name: Name of the MongoDB database
             """
             client = Storage.instantiate_mongo_client()
 
-            self.db_reader = client[db_name]
+            self.db_reader = client[database_name]
             """
             MongoDB database instance.
             """
@@ -167,13 +170,13 @@ class Storage:
             self.index += 1
             return data
 
-    def __init__(self, db_name: str) -> None:
+    def __init__(self, database_name: str) -> None:
         """
         Initialize the storage interface.
 
-        :param db_name: Name of the MongoDB database
+        :param database_name: Name of the MongoDB database
         """
-        self.db_name = db_name
+        self.database_name = database_name
         """
         Name of the MongoDB database.
         """
@@ -181,7 +184,7 @@ class Storage:
         """
         MongoDB client connection.
         """
-        self.db: Database = self.client[db_name]
+        self.database: Database = self.client[database_name]
         """
         MongoDB database instance.
         """
@@ -190,10 +193,10 @@ class Storage:
         """
         Drop the entire database.
         """
-        self.client.drop_database(self.db_name)
+        self.client.drop_database(self.database_name)
 
     @staticmethod
-    def encode_view_document(view_name: str, view_value: Any) -> dict[str, Any]:
+    def encode_view_document(*, view_name: str, view_value: Any) -> dict[str, Any]:
         """
         Encode one CAS view value into a serializable view document.
 
@@ -212,13 +215,21 @@ class Storage:
         return document
 
     @staticmethod
-    def decode_view_document(view_document: dict[str, Any]) -> tuple[str, Any]:
+    def decode_view_document(
+        *, view_document: dict[str, Any], world: World
+    ) -> tuple[str, Any]:
         """
         Decode one serialized view document into a CAS view value.
-        """
-        return Storage.cas_view_codecs.decode_view(view_document)
 
-    def store_views_in_mongo(self, cas_dict: dict[str, Any]) -> None:
+        :param view_document: The serialized view document.
+        :param world: The world whose entities the view refers to.
+        """
+        return Storage.cas_view_codecs.decode_view(
+            document=view_document,
+            **WorldEntityWithIDKwargsTracker.from_world(world=world).create_kwargs(),
+        )
+
+    def store_views_in_mongo(self, *, cas_dict: dict[str, Any]) -> None:
         """
         Store CAS views in MongoDB.
 
@@ -232,7 +243,9 @@ class Storage:
                 view_name=view_name,
                 view_value=view_value,
             )
-            result = self.db[Storage.VIEW_COLLECTION_NAME].insert_one(view_document)
+            result = self.database[Storage.VIEW_COLLECTION_NAME].insert_one(
+                view_document
+            )
             if not result.acknowledged:
                 raise ViewStorageFailed(view_name=view_name)
 
@@ -240,7 +253,9 @@ class Storage:
 
     def load_views_from_mongo_in_cas(
         self,
+        *,
         cas_document: dict[str, Any],
+        world: World,
         excluded_view_names: set[str] | None = None,
         included_view_names: set[str] | None = None,
     ) -> None:
@@ -251,6 +266,7 @@ class Storage:
         ``view_ids``.
 
         :param cas_document: CAS document to update with loaded views
+        :param world: The world whose entities the views refer to
         :param excluded_view_names: View names to leave undecoded for
             caller-specific handling.
         :param included_view_names: View names to decode when a reader
@@ -267,9 +283,11 @@ class Storage:
                 and expected_view_name not in included_view_names
             ):
                 continue
-            view_document = self.load_view_document(cas_document, expected_view_name)
+            view_document = self.load_view_document(
+                cas_document=cas_document, view_name=expected_view_name
+            )
             decoded_view_name, decoded_view_value = Storage.decode_view_document(
-                view_document
+                view_document=view_document, world=world
             )
             if decoded_view_name != expected_view_name:
                 raise RecordedViewNameMismatch(
@@ -280,7 +298,7 @@ class Storage:
             )
 
     def load_view_document(
-        self, cas_document: dict[str, Any], view_name: str
+        self, *, cas_document: dict[str, Any], view_name: str
     ) -> dict[str, Any]:
         """
         Fetch one CAS view document referenced by a recorded frame.
@@ -291,14 +309,16 @@ class Storage:
         :raises RecordedViewMissing: If the referenced view document does not exist.
         """
         view_id = cas_document[StorageDocumentField.VIEW_IDS][view_name]
-        document = self.db[Storage.VIEW_COLLECTION_NAME].find_one({"_id": view_id})
+        document = self.database[Storage.VIEW_COLLECTION_NAME].find_one(
+            {"_id": view_id}
+        )
         if document is None:
             raise RecordedViewMissing(view_name=view_name, view_id=view_id)
         return document
 
     @staticmethod
     def load_annotations_from_mongo_in_cas(
-        cas_document: dict[str, Any], cas: CAS
+        *, cas_document: dict[str, Any], cas: CAS, world: World
     ) -> None:
         """
         Load annotations from MongoDB into a CAS.
@@ -311,16 +331,18 @@ class Storage:
             database
         :param cas: The 'robokudo.cas.CAS' instance where the
             annotations shall be inserted to
+        :param world: The world whose entities the annotations refer to
         """
         if cas_document["annotations"]:
-            tracker = world.get_world_entity_tracker()
-            kwargs = tracker.create_kwargs() if tracker is not None else {}
             cas.annotations = deserialize_annotations(
-                cas_document["annotations"], **kwargs
+                cas_document["annotations"],
+                **WorldEntityWithIDKwargsTracker.from_world(
+                    world=world
+                ).create_kwargs(),
             )
 
     @staticmethod
-    def generate_dict_from_real_cas(cas: CAS) -> dict[str, Any]:
+    def generate_dict_from_real_cas(*, cas: CAS) -> dict[str, Any]:
         """
         Convert a CAS instance to a MongoDB-compatible dictionary.
 
@@ -344,7 +366,7 @@ class Storage:
 
         return result
 
-    def store_cas_dict(self, cas_dict: dict[str, Any]) -> InsertOneResult:
+    def store_cas_dict(self, *, cas_dict: dict[str, Any]) -> InsertOneResult:
         """
         Store a CAS dictionary in MongoDB.
 
@@ -353,4 +375,4 @@ class Storage:
         :param cas_dict: Dictionary representation of a CAS
         :return: MongoDB ObjectId of the stored CAS document
         """
-        return self.db.cas.insert_one(cas_dict)
+        return self.database.cas.insert_one(cas_dict)

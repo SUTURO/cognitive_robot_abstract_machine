@@ -66,12 +66,12 @@ def test_the_hsr_drives_from_the_kitchen_through_the_office_into_the_bedroom(
 
     world = demonstration.run()
 
-    [robot] = world.get_semantic_annotations_by_type(HSRB)
+    [robot] = world.get_semantic_annotations_by_type(semantic_annotation_type=HSRB)
     base_pose = robot.root.global_pose
     assert (
         np.hypot(
             float(base_pose.x) - demonstration.second_goal_x,
             float(base_pose.y) - demonstration.second_goal_y,
         )
-        <= DifferentialDriveBaseGoal.threshold
+        <= DifferentialDriveBaseGoal.position_threshold
     )

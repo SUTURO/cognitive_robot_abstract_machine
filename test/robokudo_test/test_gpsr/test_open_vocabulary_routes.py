@@ -43,5 +43,5 @@ def test_query_selects_a_registered_open_vocabulary_route(
     """
     Select an available route for a query answered by open-vocabulary detection.
     """
-    assert scheduler.filter_fn(query) == expected_route
+    assert scheduler.filter_function(query) == expected_route
     assert expected_route in scheduler.tasks
