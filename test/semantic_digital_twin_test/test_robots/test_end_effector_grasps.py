@@ -9,6 +9,7 @@ from dataclasses import dataclass
 
 import numpy as np
 import pytest
+import trimesh
 from typing_extensions import Iterator
 
 from semantic_digital_twin.adapters.urdf import URDFParser
@@ -34,6 +35,8 @@ from krrood_spatial_math.spatial_types import (
 )
 from krrood_spatial_math.spatial_types import (
     Point3Dimensional,
+    Pose3Dimensional,
+    RotationMatrix,
     Vector3Dimensional,
 )
 from krrood_spatial_math.spatial_types_2_dimensional import Point2Dimensional
@@ -43,7 +46,7 @@ from semantic_digital_twin.world_description.connections import (
     Connection6DoF,
     FixedConnection,
 )
-from semantic_digital_twin.world_description.geometry import Box, Scale
+from semantic_digital_twin.world_description.geometry import Box, Mesh, Scale
 from semantic_digital_twin.world_description.shape_collection import ShapeCollection
 from semantic_digital_twin.world_description.world_entity import (
     Body,
@@ -415,18 +418,25 @@ def test_the_grasp_on_a_body_not_below_the_tool_frame_is_read_the_same(pr2_gripp
 def add_box_at_the_gripper(
     end_effector: EndEffector,
     connection_type: type[Connection6DoF | FixedConnection] = Connection6DoF,
+    forward: float = 0.0,
     sideways: float = 0.0,
+    parent: Body | None = None,
 ) -> Body:
     """
     Put a small box where ``end_effector`` grasps, without attaching it to the gripper.
 
     :param end_effector: The gripper the box is put at.
-    :param connection_type: How the box is connected to the root of the world.
+    :param connection_type: How the box is connected to its parent.
+    :param forward: How far the box is moved from there along the x-axis of the tool
+        frame, in meters.
     :param sideways: How far the box is moved from there along the y-axis of the tool
         frame, in meters.
+    :param parent: The body the box is connected to; the root of the world when
+        ``None``.
     :return: The box.
     """
     world = end_effector._world
+    parent = parent or world.root
     box = Body(
         name=PrefixedName(name="box_at_the_gripper"),
         collision=ShapeCollection(shapes=[Box(scale=Scale(x=0.02, y=0.02, z=0.02))]),
@@ -435,27 +445,31 @@ def add_box_at_the_gripper(
         world.add_connection(
             connection=connection_type.create_with_dofs(
                 world=world,
-                parent=world.root,
+                parent=parent,
                 child=box,
-                parent_T_connection_expression=(
-                    end_effector.tool_frame.global_transform
+                parent_T_connection_expression=world.transform(
+                    spatial_object=end_effector.tool_frame.global_transform
                     @ HomogeneousTransformationMatrix3Dimensional.from_xyz_rpy(
-                        y=sideways
-                    )
+                        x=forward, y=sideways
+                    ),
+                    target_frame=parent,
                 ),
             )
         )
     return box
 
 
+@pytest.mark.parametrize(
+    "forward", [0.0, -0.08], ids=["at the fingertips", "at the palm"]
+)
 def test_a_gripper_encloses_a_loose_body_between_its_fingers(
-    pr2_gripper, graspable_box
+    pr2_gripper: HasTwoFingers, graspable_box: Milk, forward: float
 ) -> None:
     """
     The carton in front of the robot is outside the gripper, and the gripper's own
     bodies are no bodies it encloses.
     """
-    box = add_box_at_the_gripper(pr2_gripper)
+    box = add_box_at_the_gripper(pr2_gripper, forward=forward)
 
     assert pr2_gripper.enclosed_bodies == [box]
 
@@ -472,25 +486,32 @@ def test_a_gripper_does_not_enclose_a_body_that_is_fixed_to_the_world(
     assert pr2_gripper.enclosed_bodies == []
 
 
+@pytest.mark.parametrize(
+    "fraction_of_the_way_to_the_middle",
+    [0.0, 1.0],
+    ids=["beside the fingertips", "beside the middle"],
+)
 def test_a_gripper_turned_diagonally_does_not_enclose_what_stands_beside_it(
-    pr2_gripper,
+    pr2_gripper: HasTwoFingers, fraction_of_the_way_to_the_middle: float
 ) -> None:
     """
-    A box around the gripper that is aligned with the world would reach past the
-    gripper's sides and take in its neighbour.
+    A box around the gripper or its fingertips that is aligned with the world would
+    reach past the gripper's sides and take in its neighbour.
     """
-    [robot] = pr2_gripper._world.get_semantic_annotations_by_type(
-        semantic_annotation_type=PR2
-    )
-    robot.root.parent_connection.origin = (
+    world = pr2_gripper._world
+    pr2_gripper._robot.root.parent_connection.origin = (
         HomogeneousTransformationMatrix3Dimensional.from_xyz_rpy(
-            yaw=np.pi / 4, reference_frame=pr2_gripper._world.root
+            yaw=np.pi / 4, reference_frame=world.root
         )
     )
     gripper_box = pr2_gripper.bounding_box_collection_in_frame(
         reference_frame=pr2_gripper.tool_frame
     ).bounding_box()
-    add_box_at_the_gripper(pr2_gripper, sideways=gripper_box.max_y + 0.02)
+    add_box_at_the_gripper(
+        pr2_gripper,
+        forward=fraction_of_the_way_to_the_middle * float(gripper_box.center.x),
+        sideways=gripper_box.max_y + 0.02,
+    )
 
     assert pr2_gripper.enclosed_bodies == []
 
@@ -506,6 +527,22 @@ def test_a_gripper_without_geometry_encloses_nothing(pr2_gripper) -> None:
     assert pr2_gripper.enclosed_bodies == []
 
 
+def is_floor_free_below(point: Point3Dimensional, *, robot: AbstractRobot) -> bool:
+    """
+    :param point: A point in the frame of the root of the world.
+    :param robot: The robot that is to stand on the floor.
+    :return: Whether the robot can stand below the point on a new floor.
+    """
+    world = robot._world
+    with world.modify_world():
+        floor = Floor.create_with_new_body_in_world(
+            name="floor", world=world, scale=Scale(x=10, y=10, z=0.01)
+        )
+    return floor.navigable_space(robot=robot, margin=0.0).is_free(
+        point=Point2Dimensional(point.x, point.y, reference_frame=world.root)
+    )
+
+
 @pytest.mark.parametrize(
     ("connection_type", "is_free"),
     [(Connection6DoF, True), (FixedConnection, False)],
@@ -517,21 +554,188 @@ def test_what_a_gripper_encloses_does_not_block_the_floor_for_its_robot(
     The robot can stand below what it holds, but not below something fixed that its
     gripper only surrounds.
     """
-    world = pr2_gripper._world
-    [robot] = world.get_semantic_annotations_by_type(semantic_annotation_type=PR2)
-    with world.modify_world():
-        floor = Floor.create_with_new_body_in_world(
-            name="floor", world=world, scale=Scale(x=10, y=10, z=0.01)
-        )
     box = add_box_at_the_gripper(pr2_gripper, connection_type=connection_type)
-    position = box.global_pose.position
 
-    space = floor.navigable_space(robot=robot, margin=0.0)
-
-    below_the_box = Point2Dimensional(
-        position.x, position.y, reference_frame=world.root
+    assert (
+        is_floor_free_below(box.global_pose.position, robot=pr2_gripper._robot)
+        == is_free
     )
-    assert space.is_free(point=below_the_box) == is_free
+
+
+# %% a bowl pinched at its rim
+
+
+@pytest.fixture(
+    params=[(PR2, "pr2_world_copy"), (HSRB, "hsr_world_copy")], ids=["pr2", "hsr"]
+)
+def closed_gripper(request: pytest.FixtureRequest) -> HasTwoFingers:
+    """
+    A gripper that is closed, once of a PR2 and once of an HSR.
+    """
+    robot_type, world_fixture = request.param
+    world = request.getfixturevalue(world_fixture)
+    [robot] = world.get_semantic_annotations_by_type(
+        semantic_annotation_type=robot_type
+    )
+    gripper = robot.all_end_effectors[0]
+    gripper.get_joint_state_by_type(state_type=GripperState.CLOSE).apply_to(world=world)
+    return gripper
+
+
+def add_bowl_at_the_gripper(
+    gripper: HasTwoFingers, *, outer_radius: float = 0.075, distance: float = 0.0
+) -> Body:
+    """
+    Put a bowl where ``gripper`` pinches its wall from above, without attaching it to
+    the gripper.
+
+    :param gripper: The gripper the bowl is put at.
+    :param outer_radius: The radius of the outside of the wall, in meters.
+    :param distance: How far the whole bowl is moved away from the fingers from there,
+        across its wall, in meters.
+    :return: The bowl.
+    """
+    world = gripper._world
+    wall_thickness, height = 0.004, 0.06
+    wall = trimesh.creation.annulus(
+        r_min=outer_radius - wall_thickness, r_max=outer_radius, height=height
+    )
+    bowl = Body(name=PrefixedName(name="bowl"))
+    bowl.collision = ShapeCollection(
+        shapes=[
+            Mesh.from_trimesh(
+                mesh=wall,
+                origin=HomogeneousTransformationMatrix3Dimensional(
+                    reference_frame=bowl
+                ),
+            )
+        ],
+        reference_frame=bowl,
+    )
+    bowl_T_pinch = Pose3Dimensional(
+        position=Point3Dimensional(
+            outer_radius - wall_thickness / 2, 0.0, height / 2 - 0.01
+        ),
+        orientation=RotationMatrix.from_vectors(
+            x=Vector3Dimensional.NEGATIVE_Z(), y=Vector3Dimensional.X()
+        ).quaternion,
+        reference_frame=bowl,
+    )
+    with world.modify_world():
+        world.add_connection(
+            connection=Connection6DoF.create_with_dofs(
+                world=world, parent=world.root, child=bowl
+            )
+        )
+    bowl_T_tool = gripper.tool_frame_goal_for_grasp(grasp_pose=bowl_T_pinch)
+    bowl.parent_connection.origin = (
+        gripper.tool_frame.global_transform
+        @ bowl_T_tool.to_coordinate_change().inverse()
+        @ HomogeneousTransformationMatrix3Dimensional.from_xyz_rpy(x=-distance)
+    )
+    return bowl
+
+
+def test_a_gripper_encloses_a_bowl_it_pinches_at_the_rim(
+    closed_gripper: HasTwoFingers,
+) -> None:
+    """
+    Only the wall is between the fingers, the centre of the bowl is outside the gripper.
+    """
+    bowl = add_bowl_at_the_gripper(closed_gripper)
+
+    assert closed_gripper.enclosed_bodies == [bowl]
+
+
+@pytest.mark.parametrize(
+    ("outer_radius", "distance"),
+    [(0.075, 0.055), (0.5, -0.3)],
+    ids=["beside the bowl", "inside a large bowl"],
+)
+def test_a_gripper_does_not_enclose_a_bowl_whose_wall_is_not_between_its_fingers(
+    closed_gripper: HasTwoFingers, outer_radius: float, distance: float
+) -> None:
+    """
+    The bowl is as close as the pinched one, or its bounding box is around the fingers.
+    """
+    add_bowl_at_the_gripper(
+        closed_gripper, outer_radius=outer_radius, distance=distance
+    )
+
+    assert closed_gripper.enclosed_bodies == []
+
+
+# %% an object of several bodies
+
+
+def test_a_gripper_that_holds_a_part_encloses_the_whole_object(
+    closed_gripper: HasTwoFingers,
+) -> None:
+    """
+    A cup held at its handle has no shape of its own between the fingers, since the
+    handle is a body fixed to it.
+    """
+    whole = add_box_at_the_gripper(closed_gripper, forward=0.5)
+    part = add_box_at_the_gripper(
+        closed_gripper, connection_type=FixedConnection, parent=whole
+    )
+
+    assert set(closed_gripper.enclosed_bodies) == {whole, part}
+
+
+def test_a_gripper_does_not_enclose_what_the_object_it_holds_stands_on(
+    closed_gripper: HasTwoFingers,
+) -> None:
+    """
+    An object can be taken off a tray that is free to move itself.
+    """
+    tray = add_box_at_the_gripper(closed_gripper, forward=0.5)
+    item = add_box_at_the_gripper(closed_gripper, parent=tray)
+
+    assert closed_gripper.enclosed_bodies == [item]
+
+
+def test_loose_furniture_the_fingers_touch_blocks_the_floor_for_the_robot(
+    closed_gripper: HasTwoFingers,
+) -> None:
+    """
+    The fingers are around the edge of a table top, but the robot does not carry the
+    table, which stands on its leg.
+    """
+    world = closed_gripper._world
+    position = closed_gripper.tool_frame.global_pose.position
+    height = float(position.z)
+    table = Body(
+        name=PrefixedName(name="table"),
+        collision=ShapeCollection(
+            shapes=[
+                Box(scale=Scale(x=2.0, y=2.0, z=0.01)),
+                Box(
+                    origin=HomogeneousTransformationMatrix3Dimensional.from_xyz_rpy(
+                        z=-height / 2
+                    ),
+                    scale=Scale(x=0.1, y=0.1, z=height),
+                ),
+            ]
+        ),
+    )
+    with world.modify_world():
+        world.add_connection(
+            connection=Connection6DoF.create_with_dofs(
+                world=world,
+                parent=world.root,
+                child=table,
+                parent_T_connection_expression=HomogeneousTransformationMatrix3Dimensional.from_xyz_rpy(
+                    x=position.x + 0.8, y=position.y, z=height
+                ),
+            )
+        )
+
+    assert closed_gripper.enclosed_bodies == [table]
+    assert not is_floor_free_below(
+        Point3Dimensional(position.x + 0.4, position.y, height),
+        robot=closed_gripper._robot,
+    )
 
 
 # %% where a two-finger gripper's fingers meet

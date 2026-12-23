@@ -1805,6 +1805,20 @@ class VolumetricBoundingBox(AxisAlignedBox[Point3Dimensional]):
         x, y, z = (float(point_in_bb.x), float(point_in_bb.y), float(point_in_bb.z))
         return self.simple_event.contains(item=(x, y, z))
 
+    def intersects_surface(self, *, mesh: trimesh.Trimesh) -> bool:
+        """
+        :param mesh: A mesh in the frame the bounds of this box are relative to.
+        :return: Whether any part of the surface of ``mesh`` lies in this box.
+        """
+        vertices, faces = mesh.vertices, mesh.faces
+        bounds = self.to_array_bounds()
+        for corner, inward in ((bounds.lower, 1.0), (bounds.upper, -1.0)):
+            for axis in np.eye(3):
+                vertices, faces, _ = trimesh.intersections.slice_faces_plane(
+                    vertices, faces, plane_normal=inward * axis, plane_origin=corner
+                )
+        return len(faces) > 0
+
     @classmethod
     def from_simple_event(
         cls,
