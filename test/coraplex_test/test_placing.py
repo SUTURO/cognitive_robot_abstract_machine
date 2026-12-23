@@ -28,6 +28,7 @@ from krrood_spatial_math.spatial_types import (
 )
 from semantic_digital_twin.semantic_annotations.semantic_annotations import Milk
 from krrood_spatial_math.spatial_types import Pose3Dimensional, Vector3Dimensional
+from semantic_digital_twin.world import World
 from semantic_digital_twin.world_description.connections import FixedConnection
 from semantic_digital_twin.world_description.geometry import Box, Scale
 from semantic_digital_twin.world_description.shape_collection import ShapeCollection
@@ -146,10 +147,12 @@ def test_a_place_puts_the_held_object_on_the_target_however_it_is_held(
     )
 
 
-def _hold_upright(robot: PR2, milk: Milk) -> None:
+def _hold_turned(robot: PR2, milk: Milk, *, pitch: float = 0.0) -> None:
     """
-    Turn `milk` in the left gripper of `robot` so that it stands upright in the world,
-    turned by :data:`HELD_YAW`.
+    Turn `milk` in the left gripper of `robot` by :data:`HELD_YAW` about the vertical.
+
+    :param pitch: How far the milk is tipped over in that direction; it stands upright
+        by default.
     """
     world = robot._world
     tool_frame = robot.left_arm.end_effector.tool_frame
@@ -158,6 +161,7 @@ def _hold_upright(robot: PR2, milk: Milk) -> None:
         x=x,
         y=y,
         z=z,
+        pitch=pitch,
         yaw=HELD_YAW,
         reference_frame=world.root,
     )
@@ -167,9 +171,22 @@ def _hold_upright(robot: PR2, milk: Milk) -> None:
     world.notify_state_change()
 
 
+def _turn_robot(robot: PR2, *, yaw: float) -> None:
+    """
+    Turn `robot` on the spot so that its base faces `yaw` in the world.
+    """
+    world = robot._world
+    robot.root.parent_connection.origin = (
+        HomogeneousTransformationMatrix3Dimensional.from_xyz_rpy(
+            yaw=yaw, reference_frame=world.root
+        )
+    )
+    world.notify_state_change()
+
+
 def test_a_forward_reaching_place_points_the_gripper_the_way_the_robot_faces(
     pr2_holding_milk,
-):
+) -> None:
     """
     The object ends at the position of the target and as upright as the target, reached
     by a gripper that points the way the base faces, however the robot is turned and
@@ -177,16 +194,12 @@ def test_a_forward_reaching_place_points_the_gripper_the_way_the_robot_faces(
     """
     world, robot, milk, extensions = pr2_holding_milk
     heading = np.pi / 3
-    robot.root.parent_connection.origin = (
-        HomogeneousTransformationMatrix3Dimensional.from_xyz_rpy(
-            yaw=heading, reference_frame=world.root
-        )
-    )
+    _turn_robot(robot, yaw=heading)
     world.get_connection_by_name(name="l_wrist_flex_joint").position = -0.5
     world.notify_state_change()
-    _hold_upright(robot, milk)
+    _hold_turned(robot, milk)
     target = Pose3Dimensional.from_xyz_rpy(
-        x=0.6, y=0.1, z=0.9, roll=0.1, yaw=2.0, reference_frame=robot.root
+        x=0.6, y=0.1, z=0.9, yaw=2.0, reference_frame=robot.root
     )
     root_T_target = world.transform(
         spatial_object=target, target_frame=world.root
@@ -206,21 +219,56 @@ def test_a_forward_reaching_place_points_the_gripper_the_way_the_robot_faces(
     root_V_approach = root_T_milk @ milk_V_approach
 
     np.testing.assert_allclose(root_T_milk[:3, 3], root_T_target[:3, 3], atol=1e-9)
-    assert root_T_milk[2, 2] == pytest.approx(root_T_target[2, 2])
+    np.testing.assert_allclose(root_T_milk[:3, 2], root_T_target[:3, 2], atol=1e-9)
     assert np.arctan2(root_V_approach[1], root_V_approach[0]) == pytest.approx(heading)
 
 
 @pytest.mark.parametrize(
-    ("forearm_roll", "wrist_flex"),
+    ("roll", "upright_axis"),
     [
-        pytest.param(0.0, -1.5, id="from below"),
-        pytest.param(np.pi, -1.5, id="from above"),
-        pytest.param(0.0, -1.0, id="from steeply below"),
+        pytest.param(0.2, 2, id="on a slope"),
+        pytest.param(np.pi / 2, 1, id="on its side"),
+    ],
+)
+def test_a_forward_reaching_place_leans_the_object_the_way_the_target_leans(
+    pr2_holding_milk, roll: float, upright_axis: int
+) -> None:
+    """
+    The object is only turned about its axis that points up at the target, so it still
+    rests on the side the target puts it on.
+    """
+    world, robot, milk, extensions = pr2_holding_milk
+    _hold_turned(robot, milk)
+    target = Pose3Dimensional.from_xyz_rpy(
+        x=1.2, y=0.4, z=0.9, roll=roll, yaw=2.0, reference_frame=world.root
+    )
+
+    place = _start(
+        ForwardReachingPlaceAction(
+            arm=robot.left_arm, graspable=milk, goal_pose=target
+        ),
+        extensions,
+    )
+
+    np.testing.assert_allclose(
+        _root_T_placed_object(place)[:3, upright_axis],
+        target.to_np()[:3, upright_axis],
+        atol=1e-9,
+    )
+
+
+@pytest.mark.parametrize(
+    ("forearm_roll", "wrist_flex", "steepest_slope"),
+    [
+        pytest.param(0.0, -1.5, np.pi / 4, id="from below"),
+        pytest.param(np.pi, -1.5, np.pi / 4, id="from above"),
+        pytest.param(0.0, -1.0, np.pi / 4, id="from steeply below"),
+        pytest.param(0.0, -0.5, 0.1, id="beyond a smaller limit"),
     ],
 )
 def test_a_forward_reaching_place_keeps_the_turn_of_an_object_held_steeply(
-    pr2_holding_milk, forearm_roll, wrist_flex
-):
+    pr2_holding_milk, forearm_roll: float, wrist_flex: float, steepest_slope: float
+) -> None:
     """
     A gripper that points up or down faces no side the robot could be aligned with, so
     the object is put down turned the way it is held.
@@ -229,7 +277,48 @@ def test_a_forward_reaching_place_keeps_the_turn_of_an_object_held_steeply(
     world.get_connection_by_name(name="l_forearm_roll_joint").position = forearm_roll
     world.get_connection_by_name(name="l_wrist_flex_joint").position = wrist_flex
     world.notify_state_change()
-    _hold_upright(robot, milk)
+    _hold_turned(robot, milk)
+    target = Pose3Dimensional.from_xyz_rpy(
+        x=1.2, y=0.4, z=0.9, reference_frame=world.root
+    )
+
+    place = _start(
+        ForwardReachingPlaceAction(
+            arm=robot.left_arm,
+            graspable=milk,
+            goal_pose=target,
+            steepest_slope=steepest_slope,
+        ),
+        extensions,
+    )
+
+    expected = Pose3Dimensional.from_xyz_rpy(
+        x=1.2, y=0.4, z=0.9, yaw=HELD_YAW, reference_frame=world.root
+    )
+    np.testing.assert_allclose(
+        _root_T_placed_object(place), expected.to_np(), atol=1e-9
+    )
+
+
+@pytest.mark.parametrize(
+    "tipped",
+    [
+        pytest.param(-np.radians(89), id="less than flat"),
+        pytest.param(-np.radians(91), id="more than flat"),
+    ],
+)
+def test_a_forward_reaching_place_stands_a_tipped_object_up_the_shortest_way(
+    pr2_holding_milk, tipped: float
+) -> None:
+    """
+    An object taken from above lies on its side while the arm is level.
+
+    It is stood up without turning it about the vertical, whichever side of lying flat
+    it is on.
+    """
+    world, robot, milk, extensions = pr2_holding_milk
+    _turn_robot(robot, yaw=HELD_YAW)
+    _hold_turned(robot, milk, pitch=tipped)
     target = Pose3Dimensional.from_xyz_rpy(
         x=1.2, y=0.4, z=0.9, reference_frame=world.root
     )
@@ -249,7 +338,43 @@ def test_a_forward_reaching_place_keeps_the_turn_of_an_object_held_steeply(
     )
 
 
-def test_a_forward_reaching_place_is_refused_for_a_robot_without_a_base(tracy_world):
+def test_a_forward_reaching_place_measures_the_hold_when_it_starts(
+    pr2_holding_milk,
+) -> None:
+    """
+    A place is built before the robot drives to where it starts, and the base turning on
+    the way turns an object held from above with it.
+    """
+    world, robot, milk, extensions = pr2_holding_milk
+    world.get_connection_by_name(name="l_forearm_roll_joint").position = np.pi
+    world.get_connection_by_name(name="l_wrist_flex_joint").position = -1.5
+    world.notify_state_change()
+    _hold_turned(robot, milk)
+    place = _start(
+        ForwardReachingPlaceAction(
+            arm=robot.left_arm,
+            graspable=milk,
+            goal_pose=Pose3Dimensional.from_xyz_rpy(
+                x=1.2, y=0.4, z=0.9, reference_frame=world.root
+            ),
+        ),
+        extensions,
+    )
+
+    _turn_robot(robot, yaw=np.pi / 2)
+    place.on_start()
+
+    expected = Pose3Dimensional.from_xyz_rpy(
+        x=1.2, y=0.4, z=0.9, yaw=HELD_YAW + np.pi / 2, reference_frame=world.root
+    )
+    np.testing.assert_allclose(
+        _root_T_placed_object(place), expected.to_np(), atol=1e-9
+    )
+
+
+def test_a_forward_reaching_place_is_refused_for_a_robot_without_a_base(
+    tracy_world: World,
+) -> None:
     """
     A robot that cannot drive has no direction it faces.
     """

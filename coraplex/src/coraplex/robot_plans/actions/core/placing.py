@@ -7,6 +7,7 @@ from __future__ import annotations
 from dataclasses import dataclass, field
 
 import numpy as np
+from numpy.typing import NDArray
 
 from cramph.node import StatechartNode
 from coraplex.robot_plans.actions.base import SequentialAction
@@ -36,7 +37,13 @@ from semantic_digital_twin.grasping.grasp_candidates import GraspCandidate
 from semantic_digital_twin.robots.exceptions import MissingMobileBaseError
 from semantic_digital_twin.robots.robot_part_mixins import HasMobileBase
 from krrood.patterns.field_metadata import JSONMetadata
-from krrood_spatial_math.spatial_types import Pose3Dimensional, RotationMatrix
+from krrood_spatial_math.spatial_types import (
+    AxisAngle,
+    HomogeneousTransformationMatrix3Dimensional,
+    Pose3Dimensional,
+    RotationMatrix,
+    Vector3Dimensional,
+)
 
 # %% placing a held object
 
@@ -197,58 +204,89 @@ class PlaceAction(
 @dataclass(eq=False, repr=False, kw_only=True)
 class ForwardReachingPlaceAction(PlaceAction):
     """
-    Puts down :attr:`graspable` at the position of :attr:`goal_pose`, upright as the
+    Puts down :attr:`graspable` at the position of :attr:`goal_pose`, leaning as the
     goal pose says, but turned so that the gripper points the way the robot's base faces
-    when the place starts, unless the gripper points up or down.
+    when the place starts, unless the gripper would point up or down.
     """
 
     steepest_slope: float = np.pi / 4
     """
-    How far the gripper may point above or below the horizontal, in radians, to still be
-    turned.
+    How far the gripper may point above or below the surface the object is put down on,
+    in radians, to still be turned.
 
     Beyond that, the object is put down turned as it is held.
     """
 
     def placed_object_pose(self) -> Pose3Dimensional:
         """
-        Differs from :meth:`PlaceAction.placed_object_pose` in the yaw, which points the
-        gripper the way the base faces.
+        Differs from :meth:`PlaceAction.placed_object_pose` in how far the object is
+        turned about its upright axis.
 
         :raises MissingMobileBaseError: If the robot has no mobile base.
         """
         if not isinstance(self.robot, HasMobileBase):
             raise MissingMobileBaseError(robot_part=self.robot)
-        root = self.world.root
         root_T_goal = self.world.transform(
-            spatial_object=self.goal_pose, target_frame=root
+            spatial_object=self.goal_pose, target_frame=self.world.root
+        ).to_coordinate_change()
+        goal_V_upright = self._upright_axis(root_T_goal=root_T_goal)
+        angle = self._angle_to_turn(
+            root_T_goal=root_T_goal, goal_V_upright=goal_V_upright
         )
-        roll, pitch, _ = root_T_goal.rotation_matrix.rpy
-        upright_R_object = RotationMatrix.from_rpy(roll=roll, pitch=pitch).to_np()
+        goal_R_object = RotationMatrix.from_axis_angle(
+            axis_angle=AxisAngle(
+                axis=Vector3Dimensional.from_iterable(data=goal_V_upright), angle=angle
+            )
+        )
+        return Pose3Dimensional(
+            position=root_T_goal.position,
+            orientation=(root_T_goal @ goal_R_object).quaternion,
+            reference_frame=self.world.root,
+        )
+
+    @staticmethod
+    def _upright_axis(
+        *, root_T_goal: HomogeneousTransformationMatrix3Dimensional
+    ) -> NDArray[np.float64]:
+        """
+        :param root_T_goal: The goal pose in the root of the world.
+        :return: The axis of the goal pose that is closest to vertical, which is not its
+            z-axis if it lays the object on its side.
+        """
+        return np.eye(3)[np.argmax(np.abs(root_T_goal.to_np()[2, :3]))]
+
+    def _angle_to_turn(
+        self,
+        *,
+        root_T_goal: HomogeneousTransformationMatrix3Dimensional,
+        goal_V_upright: NDArray[np.float64],
+    ) -> float:
+        """
+        :param root_T_goal: The goal pose in the root of the world.
+        :param goal_V_upright: The axis of the goal pose the object is turned about.
+        :return: How far to turn the object, in radians, for the gripper to point the
+            way the base faces, or, if the gripper points too steeply for that, for the
+            object to be turned as it is held.
+        """
+        goal_T_root = root_T_goal.inverse()
         object_V_approach = self.world.transform(
             spatial_object=self.arm.end_effector.approach_axis,
             target_frame=self.graspable.root,
-        ).to_np()
-        upright_V_approach = upright_R_object @ object_V_approach
-        mobile_base = self.robot.mobile_base
-        _, _, heading = (
-            mobile_base.root.global_transform.rotation @ mobile_base.base_R_front
-        ).rpy
-        slope = np.arctan2(
-            abs(upright_V_approach[2]), np.hypot(*upright_V_approach[:2])
-        )
-        if slope <= self.steepest_slope:
-            yaw = float(heading) - np.arctan2(
-                upright_V_approach[1], upright_V_approach[0]
-            )
+        ).to_np()[:3]
+        if abs(goal_V_upright @ object_V_approach) > np.sin(self.steepest_slope):
+            goal_T_held = goal_T_root @ self.graspable.root.global_transform
+            turned, wanted = np.eye(3), goal_T_held.to_np()[:3, :3]
         else:
-            _, _, yaw = self.graspable.root.global_pose.rotation_matrix.rpy
-        return Pose3Dimensional.from_xyz_rpy(
-            x=root_T_goal.x,
-            y=root_T_goal.y,
-            z=root_T_goal.z,
-            roll=roll,
-            pitch=pitch,
-            yaw=yaw,
-            reference_frame=root,
+            mobile_base = self.robot.mobile_base
+            goal_V_front = (
+                goal_T_root
+                @ mobile_base.root.global_transform
+                @ mobile_base.forward_axis
+            )
+            turned, wanted = object_V_approach[:, None], goal_V_front.to_np()[:3, None]
+        # The turn that brings the columns of both closest together.
+        sine = goal_V_upright @ np.cross(turned, wanted, axis=0).sum(axis=1)
+        cosine = np.sum(turned * wanted) - (goal_V_upright @ turned) @ (
+            goal_V_upright @ wanted
         )
+        return float(np.arctan2(sine, cosine))
