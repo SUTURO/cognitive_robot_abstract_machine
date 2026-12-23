@@ -475,7 +475,7 @@ def test_a_gripper_encloses_a_loose_body_between_its_fingers(
 
 
 def test_a_gripper_does_not_enclose_a_body_that_is_fixed_to_the_world(
-    pr2_gripper,
+    pr2_gripper: HasTwoFingers,
 ) -> None:
     """
     The robot may hold the handle of a drawer, which stays where it is when the robot
@@ -516,7 +516,9 @@ def test_a_gripper_turned_diagonally_does_not_enclose_what_stands_beside_it(
     assert pr2_gripper.enclosed_bodies == []
 
 
-def test_a_gripper_without_geometry_encloses_nothing(pr2_gripper) -> None:
+def test_a_gripper_without_geometry_encloses_nothing(
+    pr2_gripper: HasTwoFingers,
+) -> None:
     """
     There is no box around such a gripper that a body could be in.
     """
@@ -548,7 +550,9 @@ def is_floor_free_below(point: Point3Dimensional, *, robot: AbstractRobot) -> bo
     [(Connection6DoF, True), (FixedConnection, False)],
 )
 def test_what_a_gripper_encloses_does_not_block_the_floor_for_its_robot(
-    pr2_gripper, connection_type: type[Connection6DoF | FixedConnection], is_free: bool
+    pr2_gripper: HasTwoFingers,
+    connection_type: type[Connection6DoF | FixedConnection],
+    is_free: bool,
 ) -> None:
     """
     The robot can stand below what it holds, but not below something fixed that its
@@ -560,6 +564,52 @@ def test_what_a_gripper_encloses_does_not_block_the_floor_for_its_robot(
         is_floor_free_below(box.global_pose.position, robot=pr2_gripper._robot)
         == is_free
     )
+
+
+def test_a_robot_that_holds_something_can_stand_on_a_floor_without_a_shape(
+    pr2_gripper: HasTwoFingers,
+) -> None:
+    """
+    The supporting surface of the floor is all it takes to find the free space on it.
+    """
+    world, robot = pr2_gripper._world, pr2_gripper._robot
+    with world.modify_world():
+        floor = Floor.create_with_new_body_in_world(
+            name="floor", world=world, scale=Scale(x=10, y=10, z=0.01)
+        )
+    floor.navigable_space(robot=robot, margin=0.0)
+    floor.root.collision = ShapeCollection(shapes=[], reference_frame=floor.root)
+    position = add_box_at_the_gripper(pr2_gripper).global_pose.position
+    add_box_at_the_gripper(pr2_gripper, forward=2.0, connection_type=FixedConnection)
+
+    space = floor.navigable_space(robot=robot, margin=0.0)
+
+    assert space.is_free(
+        point=Point2Dimensional(position.x, position.y, reference_frame=world.root)
+    )
+
+
+def test_a_gripper_at_a_building_that_is_free_to_move_does_not_carry_its_floor(
+    pr2_gripper: HasTwoFingers,
+) -> None:
+    """
+    Merging a building into the world of a robot connects it by a free connection.
+    """
+    building = World.create_with_root_body()
+    with building.modify_world():
+        Floor.create_with_new_body_in_world(
+            name="floor", world=building, scale=Scale(x=10, y=10, z=0.01)
+        )
+    world = pr2_gripper._world
+    world.merge_world(other=building)
+    [floor] = world.get_semantic_annotations_by_type(semantic_annotation_type=Floor)
+    add_box_at_the_gripper(
+        pr2_gripper, connection_type=FixedConnection, parent=floor.root
+    )
+
+    space = floor.navigable_space(robot=pr2_gripper._robot, margin=0.0)
+
+    assert space.is_free(point=Point2Dimensional(3.0, 3.0, reference_frame=world.root))
 
 
 # %% a bowl pinched at its rim

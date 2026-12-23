@@ -918,11 +918,15 @@ class Floor(HasSupportingSurface):
         carried_bodies = []
         for end_effector in robot.all_end_effectors:
             enclosed_bodies = end_effector.enclosed_bodies
-            if not any(
-                SupportedBy(supported=body, supporting=self.root)()
-                for body in enclosed_bodies
+            if self.root in enclosed_bodies or (
+                self.root.has_collision()
+                and any(
+                    SupportedBy(supported=body, supporting=self.root)()
+                    for body in enclosed_bodies
+                )
             ):
-                carried_bodies.extend(enclosed_bodies)
+                continue
+            carried_bodies.extend(enclosed_bodies)
         return carried_bodies
 
     @classmethod

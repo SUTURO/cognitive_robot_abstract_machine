@@ -82,6 +82,7 @@ from semantic_digital_twin.world_description.shape_collection import ShapeCollec
 from semantic_digital_twin.world_description.world_entity import Body
 
 from ._statements import allowed_intervals
+from .test_grasp_trials import in_world
 
 # %% fixtures
 
@@ -460,24 +461,7 @@ def _cup(*, diameter: float, stretch: float = 1.0, cup_type: type[Cup] = Cup) ->
         height=CupMeasure.HEIGHT,
     ).subdivide()
     wall.apply_scale([stretch, 1.0, 1.0])
-    body = Body(name=PrefixedName(name="cup", prefix="grasp_candidates"))
-    body.collision = ShapeCollection(
-        shapes=[
-            Mesh.from_trimesh(
-                mesh=wall,
-                origin=HomogeneousTransformationMatrix3Dimensional(
-                    reference_frame=body
-                ),
-            )
-        ],
-        reference_frame=body,
-    )
-    cup = cup_type(root=body)
-    world = World()
-    with world.modify_world():
-        world.add_kinematic_structure_entity(kinematic_structure_entity=body)
-        world.add_semantic_annotation(semantic_annotation=cup)
-    return cup
+    return in_world(cup_type, wall, "cup")
 
 
 @pytest.fixture
@@ -544,10 +528,16 @@ class CupGraspedBelowItsMiddle(Cup):
 
     @classproperty
     def grasp_strategy(cls) -> GraspAroundTheMiddle:
+        """
+        Unlike :attr:`Cup.grasp_strategy`, always from the side, within that range.
+        """
         return GraspAroundTheMiddle(position=Bounds(lower=0.2, upper=0.6))
 
 
 def test_a_cup_is_grasped_in_the_middle_of_the_heights_it_may_be_grasped_at() -> None:
+    """
+    The heights range from 0.2 to 0.6 of the axis.
+    """
     cup = _cup(diameter=0.08, cup_type=CupGraspedBelowItsMiddle)
     axis = cup.grasp_axis()
     start, end = axis.start.to_np()[:3], axis.end.to_np()[:3]
@@ -701,6 +691,9 @@ def test_a_cup_mostly_above_a_drawer_is_grasped_from_the_side(
 
 
 def test_a_cup_with_a_handle_is_grasped_at_its_handle() -> None:
+    """
+    The handle takes precedence over grasping the cup from the side.
+    """
     mug = _mug(with_handle=True)
     cup = Cup(root=mug.root, handle=mug.handle)
 
@@ -711,6 +704,9 @@ def test_a_cup_with_a_handle_is_grasped_at_its_handle() -> None:
 
 
 def test_a_cup_with_a_rim_is_grasped_at_its_rim(bowl: Bowl) -> None:
+    """
+    The rim takes precedence over grasping the cup from the side.
+    """
     cup = Cup(root=bowl.root, rim=bowl.rim)
 
     grasps = cup.grasp_candidates()
