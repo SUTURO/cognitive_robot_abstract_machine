@@ -560,10 +560,14 @@ class HasRootBody(HasRootKinematicStructureEntity[Body], HasMaterialElasticity, 
         :return: The annotations of this type whose root body's origin lies within the
             bounding boxes of the region's area.
         """
-        bounding_boxes = region.area.bounding_box_collection_in_frame(reference_frame=region)
+        bounding_boxes = region.area.bounding_box_collection_in_frame(
+            reference_frame=region
+        )
         return [
             annotation
-            for annotation in region._world.get_semantic_annotations_by_type(semantic_annotation_type=cls)
+            for annotation in region._world.get_semantic_annotations_by_type(
+                semantic_annotation_type=cls
+            )
             if bounding_boxes.contains(point=annotation.root.global_pose.position)
         ]
 
@@ -701,6 +705,14 @@ class IsGraspable(HasRootBody, Mixin):
             ),
             end=Point3Dimensional.from_iterable(data=end, reference_frame=self.root),
         )
+
+    def pinched_surface_pose(self) -> Pose3Dimensional | None:
+        """
+        :return: Where on its surface the object is pinched, in the root body's frame,
+            approached along the pose's x-axis and closed along its y-axis; ``None``
+            unless the annotation knows such a place.
+        """
+        return None
 
     def grasped_part(self) -> IsGraspable:
         """

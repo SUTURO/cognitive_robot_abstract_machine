@@ -13,8 +13,9 @@ from __future__ import annotations
 
 from abc import ABC, abstractmethod
 from dataclasses import dataclass, field
-from typing_extensions import Iterable, Iterator, Self, TYPE_CHECKING
+from enum import StrEnum
 
+from typing_extensions import Iterable, Self, TYPE_CHECKING
 
 import numpy as np
 
@@ -34,7 +35,11 @@ from semantic_digital_twin.exceptions import (
     MissingSemanticAnnotationError,
     MissingMovableJointError,
 )
+from semantic_digital_twin.physics.equations.projectile_motion import ProjectileMotion
 from semantic_digital_twin.reasoning.predicates import InsideOf
+from semantic_digital_twin.semantic_annotations.exceptions import (
+    LandmarkPositionUnknown,
+)
 from semantic_digital_twin.robots.exceptions import MissingMobileBaseError
 from semantic_digital_twin.robots.robot_part_mixins import HasMobileBase
 from semantic_digital_twin.semantic_annotations.part_whole.relationship_marker import (
@@ -115,7 +120,9 @@ from semantic_digital_twin.grasping.grasp_strategies import (
     GraspAcrossTheLength,
     GraspStrategy,
     PinchARim,
+    PinchASurface,
 )
+from semantic_digital_twin.grasping.pinch_grasp import PinchGrasp
 from krrood_spatial_math.spatial_types import (
     Point3Dimensional,
     HomogeneousTransformationMatrix3Dimensional,
@@ -136,6 +143,9 @@ from semantic_digital_twin.world_description.shape_collection import (
 from semantic_digital_twin.world_description.world_entity import (
     SemanticAnnotation,
     Body,
+)
+from semantic_digital_twin.world_description.world_modification import (
+    synchronized_attribute_modification,
 )
 from semantic_digital_twin.specifications.connections import ConnectionSpecification
 from semantic_digital_twin.specifications.kinematic_structure_entities import (
@@ -2398,10 +2408,89 @@ class WallDecor(Decor):
 
 
 @dataclass(eq=False, kw_only=True)
-class Cloth(IsGraspable):
+class Cloth(IsGraspable, HasPhysicalThickness):
     """
-    A piece of fabric, such as a towel or a rag.
+    A piece of fabric, such as a towel or a rag, taken hold of by a pinch where
+    perception last found one, since its shape changes with every touch.
+
+    Its root body locates the cloth; the body's geometry does not describe the cloth's
+    current shape.
     """
+
+    pinch_pose: Pose3Dimensional | None = field(default=None, hash=False)
+    """
+    Where perception last found to pinch the cloth, on its surface, approached along the
+    pose's x-axis and closed along its y-axis, or ``None`` before it found one.
+    """
+
+    @classproperty
+    def grasp_strategy(cls) -> PinchASurface:
+        """
+        :return: A pinch where perception last found one.
+        """
+        return PinchASurface()
+
+    @property
+    def bending_length(self) -> float | None:
+        """
+        The length at which a strip of the cloth bends under its own weight to a set
+        extent, in metres :cite:`peirce1930handle`: a cloth much longer than that does
+        not keep its shape. ``None`` if a quality it follows from is unknown.
+        """
+        if (
+            self.material_elasticity is None
+            or self.mass_density is None
+            or self.physical_thickness is None
+        ):
+            return None
+        poissons_ratio = self.material_elasticity.poissons_ratio
+        thickness = self.physical_thickness.value.center()
+        flexural_rigidity = (
+            self.material_elasticity.youngs_modulus.center()
+            * thickness**3
+            / (12 * (1 - (poissons_ratio.center() if poissons_ratio else 0.0) ** 2))
+        )
+        weight_per_area = (
+            self.mass_density.value.center()
+            * thickness
+            * ProjectileMotion.standard_gravity
+        )
+        return float((flexural_rigidity / weight_per_area) ** (1 / 3))
+
+    @synchronized_attribute_modification
+    def update_pinch_pose(self, *, pinch_pose: Pose3Dimensional | None) -> None:
+        """
+        Record where perception last found to pinch the cloth.
+
+        :param pinch_pose: The pinch, or ``None`` if perception found none.
+        """
+        self.pinch_pose = pinch_pose
+
+    def pinched_surface_pose(self) -> Pose3Dimensional | None:
+        """
+        :return: :attr:`pinch_pose` in the root body's frame.
+        """
+        if self.pinch_pose is None:
+            return None
+        return self._world.transform(
+            spatial_object=self.pinch_pose, target_frame=self.root
+        )
+
+    def default_grasp_candidates(self) -> list[GraspCandidate]:
+        """
+        :return: The pinch where perception last found one and the same pinch turned
+            half a turn about its approach, both at the least depth of the
+            :attr:`grasp_strategy`; none before perception found one.
+        """
+        if self.pinch_pose is None:
+            return []
+        return [
+            PinchGrasp(
+                depth=self.grasp_strategy.depth.lower,
+                turned_about_approach=turned_about_approach,
+            ).grasp_candidate(graspable=self)
+            for turned_about_approach in (False, True)
+        ]
 
 
 @dataclass(eq=False, kw_only=True)
@@ -3362,3 +3451,199 @@ class Propeller(HasDrawnGraspsByDefault):
     A part with blades that turns about its hub to push air or water, and so drives what
     it belongs to.
     """
+
+
+# %% garments
+
+
+class TShirtLandmark(StrEnum):
+    """
+    The points that outline a T-shirt lying spread out, as in the T-shirt model of Miller
+    et al., *A Geometric Approach to Robotic Laundry Folding* (IJRR 2012). Left and right
+    are the wearer's. The members follow the outline from the right hem corner over the
+    collar to the left hem corner.
+    """
+
+    RIGHT_HEM = "right_hem"
+    """
+    Where the hem meets the right side seam.
+    """
+
+    RIGHT_ARMPIT = "right_armpit"
+    """
+    Where the right side seam meets the seam under the right sleeve.
+    """
+
+    RIGHT_SLEEVE_BOTTOM = "right_sleeve_bottom"
+    """
+    Where the right cuff meets the seam under the right sleeve.
+    """
+
+    RIGHT_SLEEVE_TOP = "right_sleeve_top"
+    """
+    Where the right cuff meets the seam over the right sleeve.
+    """
+
+    RIGHT_SHOULDER = "right_shoulder"
+    """
+    The point of the right shoulder seam above the right armpit, where the sleeve
+    begins.
+    """
+
+    RIGHT_COLLAR = "right_collar"
+    """
+    Where the neckline meets the right shoulder seam.
+    """
+
+    LEFT_COLLAR = "left_collar"
+    """
+    Where the neckline meets the left shoulder seam.
+    """
+
+    LEFT_SHOULDER = "left_shoulder"
+    """
+    The point of the left shoulder seam above the left armpit, where the sleeve begins.
+    """
+
+    LEFT_SLEEVE_TOP = "left_sleeve_top"
+    """
+    Where the left cuff meets the seam over the left sleeve.
+    """
+
+    LEFT_SLEEVE_BOTTOM = "left_sleeve_bottom"
+    """
+    Where the left cuff meets the seam under the left sleeve.
+    """
+
+    LEFT_ARMPIT = "left_armpit"
+    """
+    Where the left side seam meets the seam under the left sleeve.
+    """
+
+    LEFT_HEM = "left_hem"
+    """
+    Where the hem meets the left side seam.
+    """
+
+
+@dataclass(kw_only=True)
+class TShirtLandmarkPosition:
+    """
+    Where a landmark of a T-shirt lies.
+    """
+
+    landmark: TShirtLandmark
+    """
+    The landmark.
+    """
+
+    position: Point3Dimensional
+    """
+    Where the landmark lies, in a frame it moves with: the gripper holding it, or the
+    world when nothing does.
+    """
+
+
+@dataclass(eq=False, kw_only=True)
+class TShirt(Cloth, IsPerceivable):
+    """
+    A shirt with short sleeves and no collar or buttons, pulled on over the head, whose
+    shape is known by where its landmarks lie.
+
+    Its root body locates the T-shirt and does not follow the cloth; the landmarks do.
+    """
+
+    mass_density: MassDensity | None = field(
+        default_factory=lambda: MassDensity.cotton,
+        hash=False,
+        metadata=IsQualityRelationship().as_dict(),
+    )
+    """
+    The mass density of the T-shirt's fabric, cotton unless stated otherwise.
+    """
+
+    material_elasticity: MaterialElasticity | None = field(
+        default_factory=lambda: MaterialElasticity.cotton,
+        hash=False,
+        metadata=IsQualityRelationship().as_dict(),
+    )
+    """
+    How stiffly the T-shirt's fabric resists being stretched, as cotton does unless
+    stated otherwise.
+    """
+
+    physical_thickness: PhysicalThickness | None = field(
+        default_factory=lambda: PhysicalThickness.cotton,
+        hash=False,
+        metadata=IsQualityRelationship().as_dict(),
+    )
+    """
+    How thick the T-shirt's fabric is, as cotton is unless stated otherwise.
+    """
+
+    landmark_positions: list[TShirtLandmarkPosition] = field(
+        default_factory=list, hash=False
+    )
+    """
+    Where the landmarks lie whose position is known; a landmark nobody knows the
+    position of is missing.
+    """
+
+    def landmark_position(self, *, landmark: TShirtLandmark) -> TShirtLandmarkPosition:
+        """
+        :param landmark: The landmark to look up.
+        :return: Where the landmark lies.
+        :raises LandmarkPositionUnknown: If the position of the landmark is not known.
+        """
+        for landmark_position in self.landmark_positions:
+            if landmark_position.landmark is landmark:
+                return landmark_position
+        raise LandmarkPositionUnknown(t_shirt=self, landmark=landmark)
+
+    @synchronized_attribute_modification
+    def update_landmark_positions(
+        self, *, landmark_positions: list[TShirtLandmarkPosition]
+    ) -> None:
+        """
+        Record where the landmarks lie whose position is known.
+
+        :param landmark_positions: Each known landmark at most once; a landmark left out
+            is no longer known.
+        """
+        self.landmark_positions = sorted(
+            landmark_positions,
+            key=lambda landmark_position: list(TShirtLandmark).index(
+                landmark_position.landmark
+            ),
+        )
+
+
+# %% laundry
+
+
+@dataclass(eq=False, kw_only=True)
+class LaundryBasket(Container, HasCaseAsRootBody, IsPerceivable):
+    """
+    A basket that laundry is kept and carried in, open at the top.
+    """
+
+    @classproperty
+    def _hole_direction_axis(cls) -> Vector3Dimensional:
+        return Vector3Dimensional.Z()
+
+    @property
+    def laundry(self) -> Cloth | None:
+        """
+        The cloth standing for the laundry in the basket, whose root hangs off the
+        basket's root, or ``None`` if the basket holds none.
+        """
+        return next(
+            (
+                cloth
+                for cloth in self._world.get_semantic_annotations_by_type(
+                    semantic_annotation_type=Cloth
+                )
+                if cloth.root.parent_kinematic_structure_entity is self.root
+            ),
+            None,
+        )
