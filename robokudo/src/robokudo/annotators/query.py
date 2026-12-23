@@ -429,7 +429,7 @@ class GenerateQueryResult(BaseAnnotator[GenerateQueryResultDescriptor]):
                 skipped_object_hypotheses_count += 1
                 continue
 
-            object_designator = ObjectDesignator(uid=annotation.id)
+            object_designator = ObjectDesignator(uid=str(annotation.id))
 
             for oh_annotation in annotation.annotations:
                 converter = self.type_converter.get(type(oh_annotation), None)
