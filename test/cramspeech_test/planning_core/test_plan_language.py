@@ -26,6 +26,7 @@ from cramspeech.planning_core.plan_language import (
     ObjectSuperlative,
     OpenStep,
     PersonFeature,
+    PersonReference,
     PickUpStep,
     PlaceStep,
     PlanAction,
@@ -33,7 +34,7 @@ from cramspeech.planning_core.plan_language import (
     SayStep,
     SayToken,
 )
-from krrood.utils import recursive_subclasses
+from krrood.patterns.specificity_ranking import concrete_subclasses
 
 
 # %% steps
@@ -44,7 +45,9 @@ def steps_by_line() -> dict[str, PlanStep]:
     """
     return {
         'navigate(location="fridge_1")': NavigateToLocationStep(location="fridge_1"),
-        'navigate(person="operator")': NavigateToPersonStep(person="operator"),
+        'navigate(person="operator")': NavigateToPersonStep(
+            person=PersonReference.OPERATOR.value
+        ),
         'open(location="fridge_1")': OpenStep(location="fridge_1"),
         'close(location="fridge_1")': CloseStep(location="fridge_1"),
         'find(object="apple")': FindObjectStep(object_name="apple"),
@@ -68,7 +71,7 @@ def steps_by_line() -> dict[str, PlanStep]:
         'say(text="<not_found>")': SayStep(text=SayToken.NOT_FOUND),
         'say(text="<cannot_do>")': SayStep(text=SayToken.CANNOT_DO),
         'answer_question(person="alice")': AnswerQuestionStep(person="alice"),
-        'follow(person="alice")': FollowStep(person="alice"),
+        'follow(person="person")': FollowStep(person=PersonReference.ANYBODY.value),
         'follow(person="alice", destination="kitchen_1")': FollowStep(
             person="alice", destination="kitchen_1"
         ),
@@ -120,7 +123,7 @@ def test_every_action_and_every_step_class_has_a_line() -> None:
     steps = steps_by_line().values()
 
     assert {step.action_name for step in steps} == set(PlanAction)
-    assert {type(step) for step in steps} == set(recursive_subclasses(PlanStep))
+    assert {type(step) for step in steps} == set(concrete_subclasses(PlanStep))
 
 
 # %% lines that call no step
@@ -133,6 +136,8 @@ def test_every_action_and_every_step_class_has_a_line() -> None:
         'give(object="apple_1")',
         'navigate(location="kitchen_1", object="apple_1")',
         'navigate(location="kitchen_1", location="bedroom_1")',
+        'navigate(person="")',
+        'say(text="")',
         'find(object="apple", superlative="fastest")',
         'say(text="<count>")',
         'say(text="<the time>")',
