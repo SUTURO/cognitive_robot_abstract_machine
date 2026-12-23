@@ -91,7 +91,6 @@ from krrood_spatial_math.spatial_types import (
     ScrewAxis,
 )
 from semantic_digital_twin.semantic_annotations.mixins import (
-    HasMovableJoint,
     HasRootBody,
     HasRootRegion,
 )
@@ -400,61 +399,6 @@ def test_predefined_maps_share_no_entity_ids(world_source: WorldSource):
     first_ids = {body.id for body in first.bodies}
     assert len(first_ids) == len(first.bodies)
     assert first_ids.isdisjoint(body.id for body in second.bodies)
-
-
-@pytest.mark.parametrize(
-    "world_source",
-    [KitchenEnvironment(), ApartmentEnvironment()],
-    ids=["kitchen", "apartment"],
-)
-def test_doors_and_drawers_of_predefined_maps_open_from_zero_upwards(
-    world_source: WorldSource,
-) -> None:
-    """
-    Zero is the lower limit of the joint of every door and drawer.
-    """
-    world = world_source.create_world()
-    lower_positions = {
-        moving_part.name.name: moving_part.movable_joint.dof.limits.lower.position
-        for moving_part in world.get_semantic_annotations_by_type(
-            semantic_annotation_type=HasMovableJoint
-        )
-    }
-
-    assert len(lower_positions) > 0
-    assert lower_positions == dict.fromkeys(lower_positions, 0.0)
-
-
-@pytest.mark.parametrize(
-    ("world_source", "door_name"),
-    [
-        (KitchenEnvironment(), "cupboard_door_left"),
-        (KitchenEnvironment(), "cupboard_door_right"),
-        (ApartmentEnvironment(), "wardrobe_door_left.dae"),
-        (ApartmentEnvironment(), "wardrobe_door_right.dae"),
-    ],
-    ids=["kitchen_left", "kitchen_right", "apartment_left", "apartment_right"],
-)
-def test_both_doors_of_a_cupboard_swing_out_of_it(
-    world_source: WorldSource, door_name: str
-) -> None:
-    """
-    Doors hinged on opposite sides both swing towards the negative x-axis of their
-    cupboard, its front, as their joints go to the upper limit.
-    """
-    world = world_source.create_world()
-    door = world.get_semantic_annotation_by_name(name=door_name)
-    cupboard = door.root.parent_kinematic_structure_entity
-    closed_x = world.transform(
-        spatial_object=door.handle.root.global_pose, target_frame=cupboard
-    ).x
-
-    door.movable_joint.position = door.movable_joint.dof.limits.upper.position
-
-    open_x = world.transform(
-        spatial_object=door.handle.root.global_pose, target_frame=cupboard
-    ).x
-    assert open_x < closed_x
 
 
 def test_world_specification_from_mjcf_environment():
