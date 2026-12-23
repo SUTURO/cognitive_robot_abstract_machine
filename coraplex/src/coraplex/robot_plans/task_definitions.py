@@ -5,7 +5,7 @@ room by room.
 
 from __future__ import annotations
 
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 
 from coraplex.robot_plans.actions.base import Action
 from semantic_digital_twin.semantic_annotations.semantic_annotations import Room
@@ -31,7 +31,24 @@ class Step:
     """
 
 
-@dataclass(eq=False)
+@dataclass(eq=False, kw_only=True)
+class Carry:
+    """
+    The part of a command during which the robot holds an object in its hand.
+    """
+
+    pick_up: Step
+    """
+    The step of the command that takes the object into the hand.
+    """
+
+    put_down: Step
+    """
+    The step of the command that empties the hand again, not before :attr:`pick_up`.
+    """
+
+
+@dataclass(eq=False, kw_only=True)
 class Command:
     """
     One command, such as "bring the milk to the living room", split into the steps it
@@ -46,4 +63,10 @@ class Command:
     steps: list[Step]
     """
     The steps of this command, in the order they are performed.
+    """
+
+    carries: list[Carry] = field(default_factory=list)
+    """
+    The parts of the command during which the robot holds an object, in the order of
+    :attr:`steps`.
     """

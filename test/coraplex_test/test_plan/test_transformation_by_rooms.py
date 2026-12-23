@@ -9,9 +9,14 @@ from itertools import pairwise
 import pytest
 
 from coraplex.exceptions import MissingTasksOrRooms, NoRoomVisitOrderFound
-from coraplex.robot_plans.task_definitions import Command, Step
+from coraplex.robot_plans.task_definitions import Carry, Command, Step
 from coraplex.robot_plans.transformation_by_room import RoomVisit, RoomVisitPlanner
-from semantic_digital_twin.semantic_annotations.semantic_annotations import Kitchen
+from semantic_digital_twin.semantic_annotations.semantic_annotations import (
+    Bedroom,
+    Kitchen,
+    LivingRoom,
+    Room,
+)
 from ...dataset.mock_gpsr_tasks import MOCK_GPSR_PLAN
 
 
@@ -139,3 +144,82 @@ def test_unsolvable_tasks_report_the_search_time_limit_of_the_planner():
         planner.transform_plan_by_rooms([cook_then_go_nowhere()])
 
     assert error.value.search_time_limit == planner.search_time_limit
+
+
+# %% carrying with one hand
+
+
+def carry(*, pick_up_in: type[Room], put_down_in: type[Room]) -> Command:
+    """
+    :param pick_up_in: The room the robot takes the object from.
+    :param put_down_in: The room the robot brings the object to.
+    :return: A task that does nothing else.
+    """
+    pick_up, put_down = Step({pick_up_in}, []), Step({put_down_in}, [])
+    return Command(
+        instruction=f"from the {pick_up_in.__name__} to the {put_down_in.__name__}",
+        steps=[pick_up, put_down],
+        carries=[Carry(pick_up=pick_up, put_down=put_down)],
+    )
+
+
+def test_a_task_carries_its_object_only_while_the_hand_is_free():
+    """
+    Both tasks carry something from the kitchen to the bedroom, which takes two visits
+    of each room with one hand instead of one.
+    """
+    commands = [carry(pick_up_in=Kitchen, put_down_in=Bedroom) for _ in range(2)]
+
+    room_visits = RoomVisitPlanner().transform_plan_by_rooms(commands)
+
+    hand_is_full = False
+    for step in [step for room_visit in room_visits for step in room_visit.steps]:
+        assert hand_is_full == (step.rooms == {Bedroom})
+        hand_is_full = not hand_is_full
+    assert [room_visit.room for room_visit in room_visits] == [
+        Kitchen,
+        Bedroom,
+        Kitchen,
+        Bedroom,
+    ]
+
+
+def test_a_task_that_carries_nothing_shares_the_visits_of_one_that_does():
+    """
+    Looking at something in the kitchen needs no hand, so it needs no visit of its own.
+    """
+    commands = [
+        carry(pick_up_in=Kitchen, put_down_in=Bedroom),
+        Command(instruction="count the cups", steps=[Step({Kitchen}, [])]),
+    ]
+
+    assert len(RoomVisitPlanner().transform_plan_by_rooms(commands)) == 2
+
+
+@pytest.mark.parametrize(
+    ("routes", "expected_rooms"),
+    [
+        pytest.param(
+            [(LivingRoom, Kitchen), (Kitchen, Bedroom)],
+            [LivingRoom, Kitchen, Bedroom],
+            id="the first task empties the hand for the second",
+        ),
+        pytest.param(
+            [(Kitchen, Bedroom), (LivingRoom, Kitchen)],
+            [Kitchen, Bedroom, LivingRoom, Kitchen],
+            id="the first task would fill the hand before the second empties it",
+        ),
+    ],
+)
+def test_two_carrying_tasks_share_a_visit_only_if_the_first_one_empties_the_hand(
+    routes: list[tuple[type[Room], type[Room]]], expected_rooms: list[type[Room]]
+):
+    """
+    The steps sharing a visit run in the order the tasks arrived, so an object can only
+    be picked up in the visit that ends the carry of an earlier task.
+    """
+    commands = [carry(pick_up_in=start, put_down_in=end) for start, end in routes]
+
+    room_visits = RoomVisitPlanner().transform_plan_by_rooms(commands)
+
+    assert [room_visit.room for room_visit in room_visits] == expected_rooms
