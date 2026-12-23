@@ -37,7 +37,6 @@ from semantic_digital_twin.grasping.grasp_candidates import GraspCandidate
 from semantic_digital_twin.grasping.grasp_strategies import (
     GraspABar,
     GraspAcrossTheLength,
-    GraspAroundTheMiddle,
     GraspFromAnySide,
     GraspStrategy,
     PinchARim,
@@ -447,13 +446,12 @@ class CupMeasure(float, Enum):
     """
 
 
-def _cup(*, diameter: float, stretch: float = 1.0, cup_type: type[Cup] = Cup) -> Cup:
+def _cup(*, diameter: float, stretch: float = 1.0) -> Cup:
     """
     :param diameter: How wide the cup is along its y-axis, in meters.
     :param stretch: How many times as wide the cup is along its x-axis.
-    :param cup_type: The annotation the cup is given.
-    :return: A cup without a rim or handle of its own, whose wall is a tube with
-        vertices all along its height.
+    :return: A cup without a rim or handle of its own, standing on the origin of its
+        body, whose wall is a tube with vertices all along its height.
     """
     wall = trimesh.creation.annulus(
         r_min=diameter / 2 - CupMeasure.WALL_THICKNESS,
@@ -461,7 +459,8 @@ def _cup(*, diameter: float, stretch: float = 1.0, cup_type: type[Cup] = Cup) ->
         height=CupMeasure.HEIGHT,
     ).subdivide()
     wall.apply_scale([stretch, 1.0, 1.0])
-    return in_world(cup_type, wall, "cup")
+    wall.apply_translation([0.0, 0.0, CupMeasure.HEIGHT / 2])
+    return in_world(Cup, wall, "cup")
 
 
 @pytest.fixture
@@ -472,35 +471,18 @@ def wide_cup() -> Cup:
     return _cup(diameter=0.08)
 
 
-def test_a_cup_is_grasped_around_its_upright_axis_however_wide_it_is(
-    wide_cup: Cup,
-) -> None:
+def test_a_cup_is_grasped_from_the_side_around_its_middle(wide_cup: Cup) -> None:
     """
-    The axis of the cup is the one it stands on, although another extent is longer.
+    Every grasp holds the middle of the cup, half its height above the origin of its
+    body, and both the approach and the closing run level.
     """
-    axis = wide_cup.grasp_axis()
+    grasps = wide_cup.grasp_candidates()
 
-    np.testing.assert_allclose(
-        axis.direction.to_np()[:3], Vector3Dimensional.Z().to_np()[:3], atol=1e-9
-    )
-
-
-def test_a_cup_is_grasped_from_the_side_at_the_middle_of_its_axis(
-    wide_cup: Cup,
-) -> None:
-    """
-    Every grasp, offered by default or drawn, holds the same point of the axis, so the
-    grasps differ only in the side they approach the cup from, and both the approach and
-    the closing run level.
-    """
-    axis = wide_cup.grasp_axis()
-    middle = axis.start.midpoint(other=axis.end).to_np()[:3]
-
-    offered, drawn = wide_cup.grasp_candidates(), wide_cup.drawn_grasp_candidates()
-
-    assert offered and drawn
-    for grasp in [*offered, *drawn]:
-        np.testing.assert_allclose(grasp.grasp_pose.to_np()[:3, 3], middle, atol=1e-9)
+    assert grasps
+    for grasp in grasps:
+        np.testing.assert_allclose(
+            grasp.grasp_pose.to_np()[:3, 3], [0, 0, CupMeasure.HEIGHT / 2], atol=1e-9
+        )
         np.testing.assert_allclose(
             np.abs(axes_of(grasp.grasp_pose)[:, 2]), [0, 0, 1], atol=1e-9
         )
@@ -518,37 +500,6 @@ def test_a_cup_is_approached_from_evenly_spaced_sides(wide_cup: Cup) -> None:
     np.testing.assert_allclose(
         np.diff(angles), 2 * np.pi / wide_cup.grasp_candidate_count, atol=1e-9
     )
-
-
-@dataclass(eq=False, kw_only=True)
-class CupGraspedBelowItsMiddle(Cup):
-    """
-    A cup that may be grasped within a range of heights that is not centred on it.
-    """
-
-    @classproperty
-    def grasp_strategy(cls) -> GraspAroundTheMiddle:
-        """
-        Unlike :attr:`Cup.grasp_strategy`, always from the side, within that range.
-        """
-        return GraspAroundTheMiddle(position=Bounds(lower=0.2, upper=0.6))
-
-
-def test_a_cup_is_grasped_in_the_middle_of_the_heights_it_may_be_grasped_at() -> None:
-    """
-    The heights range from 0.2 to 0.6 of the axis.
-    """
-    cup = _cup(diameter=0.08, cup_type=CupGraspedBelowItsMiddle)
-    axis = cup.grasp_axis()
-    start, end = axis.start.to_np()[:3], axis.end.to_np()[:3]
-
-    grasps = cup.grasp_candidates()
-
-    assert grasps
-    for grasp in grasps:
-        np.testing.assert_allclose(
-            grasp.grasp_pose.to_np()[:3, 3], start + 0.4 * (end - start), atol=1e-9
-        )
 
 
 # %% cups that cannot be grasped from the side
@@ -652,7 +603,7 @@ def create_cup_at_a_drawer(*, height_above_the_bottom: float) -> Cup:
     world.merge_world_at_pose(
         other=_cup(diameter=0.08)._world,
         pose=HomogeneousTransformationMatrix3Dimensional.from_xyz_rpy(
-            z=height_above_the_bottom + (CupMeasure.HEIGHT - drawer_scale.z) / 2
+            z=height_above_the_bottom - drawer_scale.z / 2
         ),
     )
     [cup] = world.get_semantic_annotations_by_type(semantic_annotation_type=Cup)

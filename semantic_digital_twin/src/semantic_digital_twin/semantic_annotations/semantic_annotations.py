@@ -112,12 +112,10 @@ from semantic_digital_twin.semantic_annotations.qualities.mixins import (
     HasRipeness,
     HasPhysicalThickness,
 )
-from semantic_digital_twin.grasping.axial_grasp import AxialGrasp
 from semantic_digital_twin.grasping.grasp_candidates import GraspCandidate
 from semantic_digital_twin.grasping.grasp_strategies import (
     GraspABar,
     GraspAcrossTheLength,
-    GraspAroundTheMiddle,
     GraspStrategy,
     PinchARim,
 )
@@ -153,8 +151,6 @@ from semantic_digital_twin.specifications.semantic_annotations import (
 )
 
 if TYPE_CHECKING:
-    from numpy.typing import NDArray
-
     from semantic_digital_twin.robots.robot_parts import AbstractRobot
     from semantic_digital_twin.world import World
     from semantic_digital_twin.world_description.graph_of_convex_sets.boxes import (
@@ -1281,28 +1277,34 @@ class DrinkingContainer(Container, Tableware):
 @dataclass(eq=False, kw_only=True)
 class Cup(HasHandle, HasRim, DrinkingContainer, IsPerceivable):
     """
-    A cup, grasped at its handle or its rim if it has one, otherwise from the side
-    around its middle, or at the top of its wall where that is not possible.
+    A cup.
     """
 
-    @property
-    def grasp_strategy(self) -> GraspStrategy:
+    def default_grasp_candidates(self) -> list[GraspCandidate]:
         """
-        Unlike :attr:`~semantic_digital_twin.semantic_annotations.part_whole.furniture_parts.HasRim.grasp_strategy`,
-        grasping the cup from the side around its middle if that is possible.
-        """
-        if self.is_graspable_from_the_side():
-            return GraspAroundTheMiddle()
-        return super().grasp_strategy
+        Unlike :meth:`~semantic_digital_twin.semantic_annotations.mixins.HasDrawnGraspsByDefault.default_grasp_candidates`,
+        grasps around the middle of the cup from evenly spaced sides, if it is graspable
+        from the side.
 
-    def grasp_axis_direction(
-        self, *, extents: NDArray[np.float64]
-    ) -> Vector3Dimensional:
+        :raises NoGraspGeometry: If the cup has no shape, or is not graspable from the
+            side and has no wall to pinch.
         """
-        Unlike :meth:`~semantic_digital_twin.semantic_annotations.mixins.IsGraspable.grasp_axis_direction`,
-        the root body's z-axis, along which the cup stands upright, however wide it is.
-        """
-        return Vector3Dimensional.Z()
+        if not self.is_graspable_from_the_side():
+            return super().default_grasp_candidates()
+        middle = Point3Dimensional.from_iterable(
+            data=self.grasp_surface().bounds.mean(axis=0)
+        )
+        return [
+            GraspCandidate(
+                graspable=self,
+                grasp_pose=Pose3Dimensional(
+                    position=middle,
+                    orientation=grasp.grasp_pose.orientation,
+                    reference_frame=self.root,
+                ),
+            )
+            for grasp in IsGraspable.default_grasp_candidates(self)
+        ]
 
     def is_graspable_from_the_side(self) -> bool:
         """
@@ -1321,26 +1323,6 @@ class Cup(HasHandle, HasRim, DrinkingContainer, IsPerceivable):
                 semantic_annotation_type=Drawer
             )
         )
-
-    def default_grasp_candidates(self) -> list[GraspCandidate]:
-        """
-        Unlike :meth:`~semantic_digital_twin.semantic_annotations.mixins.HasDrawnGraspsByDefault.default_grasp_candidates`,
-        grasps around the middle of the cup from evenly spaced sides, if it is graspable
-        from the side.
-
-        :raises NoGraspGeometry: If the cup is not graspable from the side and has no
-            wall to pinch, such as a solid shape.
-        """
-        strategy = self.grasp_strategy
-        if not isinstance(strategy, GraspAroundTheMiddle):
-            return super().default_grasp_candidates()
-        position = (strategy.position.lower + strategy.position.upper) / 2
-        return [
-            AxialGrasp(position=position, angle=float(angle)).grasp_candidate(
-                graspable=self
-            )
-            for angle in self.evenly_spaced_angles()
-        ]
 
 
 @dataclass(eq=False, kw_only=True)

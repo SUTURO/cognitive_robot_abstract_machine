@@ -136,8 +136,6 @@ from semantic_digital_twin.world_description.degree_of_freedom import (
 from semantic_digital_twin.world_description.derivatives import DerivativeMap
 
 if TYPE_CHECKING:
-    from numpy.typing import NDArray
-
     from semantic_digital_twin.world_description.inertial_properties import Inertial
     from semantic_digital_twin.grasping.object_relative_grasp import GraspResult
     from semantic_digital_twin.world import World
@@ -644,15 +642,10 @@ class IsGraspable(HasRootBody, Mixin):
                     reference_frame=self.root,
                 ),
             )
-            for yaw in self.evenly_spaced_angles()
+            for yaw in np.linspace(
+                0, 2 * np.pi, self.grasp_candidate_count, endpoint=False
+            )
         ]
-
-    def evenly_spaced_angles(self) -> NDArray[np.float64]:
-        """
-        :return: One angle for each of the :attr:`grasp_candidate_count` grasps, spread
-            evenly over a full turn, in radians.
-        """
-        return np.linspace(0, 2 * np.pi, self.grasp_candidate_count, endpoint=False)
 
     def drawn_grasp_candidates(
         self,
@@ -707,37 +700,19 @@ class IsGraspable(HasRootBody, Mixin):
         """
         :return: The axis an elongated object is grasped around, in the root body's
             frame: through the centre of the bounding box of :meth:`grasp_surface`,
-            along :meth:`grasp_axis_direction`, from its lower to its upper end.
+            along its longest extent, from its lower to its upper end.
         :raises NoGraspGeometry: If the object has no grasp surface.
         """
         lowest, highest = self.grasp_surface().bounds
-        extents = highest - lowest
-        root_V_axis = self.grasp_axis_direction(extents=extents).to_np()[:3]
-        half_axis = root_V_axis * float(np.abs(root_V_axis) @ extents) / 2
-        centre = (lowest + highest) / 2
+        axis_index = int(np.argmax(highest - lowest))
+        start, end = (lowest + highest) / 2, (lowest + highest) / 2
+        start[axis_index], end[axis_index] = lowest[axis_index], highest[axis_index]
         return LineSegment3Dimensional(
             start=Point3Dimensional.from_iterable(
-                data=centre - half_axis, reference_frame=self.root
+                data=start, reference_frame=self.root
             ),
-            end=Point3Dimensional.from_iterable(
-                data=centre + half_axis, reference_frame=self.root
-            ),
+            end=Point3Dimensional.from_iterable(data=end, reference_frame=self.root),
         )
-
-    def grasp_axis_direction(
-        self, *, extents: NDArray[np.float64]
-    ) -> Vector3Dimensional:
-        """
-        :param extents: The extents of the bounding box of :meth:`grasp_surface` along
-            the root body's x-, y- and z-axis.
-        :return: The axis of the root body that :meth:`grasp_axis` runs along: that of
-            the longest extent.
-        """
-        return (
-            Vector3Dimensional.X(),
-            Vector3Dimensional.Y(),
-            Vector3Dimensional.Z(),
-        )[int(np.argmax(extents))]
 
     def grasped_part(self) -> IsGraspable:
         """
