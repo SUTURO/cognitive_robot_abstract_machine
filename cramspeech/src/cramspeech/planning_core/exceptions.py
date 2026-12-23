@@ -21,8 +21,8 @@ class PlanLanguageError(DataclassException, ABC):
 @dataclass(kw_only=True)
 class MalformedPlanStatement(PlanLanguageError):
     """
-    Plan text that is no call of the plan language, or a call whose keywords or values
-    are not the ones its action takes.
+    Plan text that is no call of the plan language, or a call whose keywords, their
+    order or values are not the ones its action takes.
     """
 
     statement_text: str
@@ -31,15 +31,14 @@ class MalformedPlanStatement(PlanLanguageError):
     """
 
     def error_message(self) -> str:
-        return (
-            f"The plan text {self.statement_text!r} is no call, or its keywords or values "
-            "are not the ones its action takes."
-        )
+        return f"The plan text {self.statement_text!r} is no call of the plan language."
 
     def suggest_correction(self) -> str:
         return (
             'Write one call per line as action(keyword="value"), with an action of the '
             "plan language. Give every required keyword of the action, no keyword it does "
-            "not take, and none twice. Take a superlative, a feature or a placeholder in "
-            "angle brackets only from the plan language."
+            "not take, none twice and none without a value, in the order of the step's "
+            "fields and with one space after each comma. Take superlatives, features and "
+            "placeholders from the plan language, and use angle brackets only for a "
+            "placeholder that is the whole text."
         )

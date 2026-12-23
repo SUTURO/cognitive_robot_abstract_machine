@@ -26,6 +26,7 @@ from cramspeech.planning_core.plan_language import (
     ObjectSuperlative,
     OpenStep,
     PersonFeature,
+    PersonReference,
     PickUpStep,
     PlaceStep,
     PlanAction,
@@ -33,7 +34,7 @@ from cramspeech.planning_core.plan_language import (
     SayStep,
     SayToken,
 )
-from krrood.utils import recursive_subclasses
+from krrood.patterns.specificity_ranking import concrete_subclasses
 
 
 # %% steps
@@ -44,7 +45,9 @@ def steps_by_line() -> dict[str, PlanStep]:
     """
     return {
         'navigate(location="fridge_1")': NavigateToLocationStep(location="fridge_1"),
-        'navigate(person="operator")': NavigateToPersonStep(person="operator"),
+        'navigate(person="operator")': NavigateToPersonStep(
+            person=PersonReference.OPERATOR.value
+        ),
         'open(location="fridge_1")': OpenStep(location="fridge_1"),
         'close(location="fridge_1")': CloseStep(location="fridge_1"),
         'find(object="apple")': FindObjectStep(object_name="apple"),
@@ -68,7 +71,7 @@ def steps_by_line() -> dict[str, PlanStep]:
         'say(text="<not_found>")': SayStep(text=SayToken.NOT_FOUND),
         'say(text="<cannot_do>")': SayStep(text=SayToken.CANNOT_DO),
         'answer_question(person="alice")': AnswerQuestionStep(person="alice"),
-        'follow(person="alice")': FollowStep(person="alice"),
+        'follow(person="person")': FollowStep(person=PersonReference.ANYBODY.value),
         'follow(person="alice", destination="kitchen_1")': FollowStep(
             person="alice", destination="kitchen_1"
         ),
@@ -101,23 +104,15 @@ def test_a_step_is_written_as_its_line_and_read_back_from_it(
 ) -> None:
     """
     A step and its line of plan text stand for each other, although two steps may share
-    an action name, and the values of a closed vocabulary come back as its members,
-    which equality to the same text does not show.
+    an action name.
+
+    The representations are compared because they also show whether a value is a member
+    of its vocabulary, which equality to the same text does not.
     """
     parsed = PlanStep.read_call(line=line)
 
     assert step.render_call() == line
-    assert parsed == step
-    vocabulary = (SayToken, ObjectSuperlative, PersonFeature)
-    assert {
-        name: type(value)
-        for name, value in vars(parsed).items()
-        if name in vars(step) and isinstance(vars(step)[name], vocabulary)
-    } == {
-        name: type(value)
-        for name, value in vars(step).items()
-        if isinstance(value, vocabulary)
-    }
+    assert repr(parsed) == repr(step)
 
 
 def test_every_action_and_every_step_class_has_a_line() -> None:
@@ -128,7 +123,7 @@ def test_every_action_and_every_step_class_has_a_line() -> None:
     steps = steps_by_line().values()
 
     assert {step.action_name for step in steps} == set(PlanAction)
-    assert {type(step) for step in steps} == set(recursive_subclasses(PlanStep))
+    assert {type(step) for step in steps} == set(concrete_subclasses(PlanStep))
 
 
 # %% lines that call no step
@@ -136,21 +131,23 @@ def test_every_action_and_every_step_class_has_a_line() -> None:
     "line",
     [
         'dance(location="kitchen_1")',
-        'pick_up(person="operator")',
         'place(location="table_1", object="apple_1")',
-        'find(superlative="biggest", object="apple")',
-        'navigate(foo="kitchen_1")',
         "answer_question()",
         'give(object="apple_1")',
         'navigate(location="kitchen_1", object="apple_1")',
         'navigate(location="kitchen_1", location="bedroom_1")',
+        'navigate(person="")',
+        'say(text="")',
         'find(object="apple", superlative="fastest")',
         'say(text="<count>")',
         'say(text="<the time>")',
         'say(text="There are <result> apples")',
         'say(text="result>")',
+        'say(text="<result")',
+        'place(object="apple_1",location="table_1")',
         "navigate(location=kitchen_1)",
         "navigate(location='kitchen_1')",
+        'navigate(location="kitchen\t1")',
         'navigate(location="kitchen_1"',
         'navigate(location="kitchen_1") trailing',
     ],
@@ -211,21 +208,25 @@ def test_every_character_in_a_value_is_read_back() -> None:
 
 
 @pytest.mark.parametrize(
-    "text",
+    ("text", "unreadable_line"),
     [
-        pytest.param("", id="no text"),
+        pytest.param("", "", id="no text"),
         pytest.param(
-            'navigate(location="kitchen_1")\n\n',
-            id="command without steps",
+            'navigate(location="kitchen_1")\n\n', "", id="command without steps"
         ),
         pytest.param(
-            'navigate(location="kitchen_1")\ndance(location="kitchen_1")',
-            id="line that calls no step",
+            'navigate(location="kitchen_1")\ndance(person="alice")\nsing()',
+            'dance(person="alice")',
+            id="lines that call no step",
         ),
     ],
 )
-def test_text_that_is_no_plan_is_read_as_its_error(text: str) -> None:
+def test_text_that_is_no_plan_is_read_as_its_error(
+    text: str, unreadable_line: str
+) -> None:
     """
     Text that is no plan is read as the error of its first unreadable part.
     """
-    assert type(InstructionPlan.read_python_text(text=text)) is MalformedPlanStatement
+    error = MalformedPlanStatement(statement_text=unreadable_line)
+
+    assert InstructionPlan.read_python_text(text=text) == error

@@ -1,9 +1,9 @@
 """
-The plan language: one Python call per line, with double-quoted keyword
-arguments, and a blank line between the commands of one instruction.
+The plan language: one Python call per line, with double-quoted keyword arguments, and a
+blank line between the commands of one instruction.
 
-Only the form :meth:`PlanStep.render_call` writes is read: keywords in the order of the
-step's fields, one space after each comma and none elsewhere outside the quotes.
+Keywords stand in the order of the step's fields, with a space only after each comma.
+A value is a JSON string that is not empty and has no escaped slash.
 """
 
 from __future__ import annotations
@@ -14,9 +14,8 @@ from abc import ABC, abstractmethod
 from dataclasses import MISSING, Field, asdict, dataclass, fields
 from enum import StrEnum
 
-from krrood.patterns.caching import memoize
 from krrood.patterns.classproperty import classproperty
-from krrood.utils import recursive_subclasses
+from krrood.patterns.specificity_ranking import concrete_subclasses
 from typing_extensions import Any
 
 from cramspeech.planning_core.exceptions import (
@@ -200,6 +199,22 @@ class PersonFeature(StrEnum):
     """
 
 
+class PersonReference(StrEnum):
+    """
+    What a plan calls people other than by their names or a description.
+    """
+
+    OPERATOR = "operator"
+    """
+    The person who gives the instructions.
+    """
+
+    ANYBODY = "person"
+    """
+    A person nothing is known about.
+    """
+
+
 class SayToken(StrEnum):
     """
     The placeholders the robot fills in when it speaks.
@@ -288,15 +303,6 @@ class PlanStep(ABC):
         The action this step calls.
         """
 
-    @staticmethod
-    def keyword_of_field(*, field_name: str) -> PlanKeyword:
-        """
-        :param field_name: The name of a field of a step.
-        :return: The keyword the field is written with: the field name without the suffix
-            that keeps the object of a step from hiding the builtin ``object``.
-        """
-        return PlanKeyword(field_name.removesuffix("_name"))
-
     @classproperty
     def closed_keyword_enums(cls) -> dict[PlanKeyword, type[StrEnum]]:
         """
@@ -310,10 +316,12 @@ class PlanStep(ABC):
     @classmethod
     def keyword_fields(cls) -> dict[PlanKeyword, Field[Any]]:
         """
-        :return: The dataclass fields keyed by their plan keyword, in call order.
+        :return: The dataclass fields keyed by their plan keyword, in call order. The
+            keyword drops the ``_name`` suffix that keeps a field from hiding the
+            builtin ``object``.
         """
         return {
-            cls.keyword_of_field(field_name=step_field.name): step_field
+            PlanKeyword(step_field.name.removesuffix("_name")): step_field
             for step_field in fields(cls)
         }
 
@@ -325,11 +333,10 @@ class PlanStep(ABC):
         return frozenset(
             keyword
             for keyword, step_field in cls.keyword_fields().items()
-            if step_field.default is MISSING and step_field.default_factory is MISSING
+            if step_field.default is MISSING
         )
 
     @classproperty
-    @memoize
     def parse_table(cls) -> dict[tuple[PlanAction, PlanKeyword], type[PlanStep]]:
         """
         Every step class by the action it calls and its first keyword, which together
@@ -340,39 +347,30 @@ class PlanStep(ABC):
                 step_class.action_name,
                 next(iter(step_class.keyword_fields())),
             ): step_class
-            for step_class in recursive_subclasses(PlanStep)
-        }
-
-    def keyword_arguments(self) -> dict[PlanKeyword, str]:
-        """
-        :return: The keyword arguments this step has a value for, in call order.
-        """
-        return {
-            self.keyword_of_field(field_name=name): value
-            for name, value in asdict(self).items()
-            if value is not None
+            for step_class in concrete_subclasses(PlanStep)
         }
 
     def render_call(self) -> str:
         """
         :return: The call as one line of plan text.
         """
+        values = asdict(self)
         arguments = ", ".join(
-            f"{keyword.value}={json.dumps(value, ensure_ascii=False)}"
-            for keyword, value in self.keyword_arguments().items()
+            f"{keyword.value}={json.dumps(values[step_field.name], ensure_ascii=False)}"
+            for keyword, step_field in self.keyword_fields().items()
+            if values[step_field.name] is not None
         )
         return f"{self.action_name.value}({arguments})"
 
     @classproperty
     def quoted_value_pattern(cls) -> str:
         """
-        A regular expression for an argument value as :meth:`render_call` writes it: a
-        double-quoted JSON string.
+        A regular expression for an argument value: a double-quoted JSON string that is
+        not empty and has no escaped slash.
         """
-        return r'"(?:[^"\\\x00-\x1f]|\\["\\bfnrt]|\\u[0-9a-fA-F]{4})*"'
+        return r'"(?:[^"\\\x00-\x1f]|\\["\\bfnrt]|\\u[0-9a-fA-F]{4})+"'
 
     @classproperty
-    @memoize
     def argument_pattern(cls) -> re.Pattern[str]:
         """
         One keyword argument of a call.
@@ -380,12 +378,11 @@ class PlanStep(ABC):
         return re.compile(rf"(\w+)=({cls.quoted_value_pattern})")
 
     @classproperty
-    @memoize
     def call_pattern(cls) -> re.Pattern[str]:
         """
         One line of plan text: a call with at least one keyword argument.
         """
-        argument = rf"\w+={cls.quoted_value_pattern}"
+        argument = cls.argument_pattern.pattern
         return re.compile(rf"(\w+)\(({argument}(?:, {argument})*)\)")
 
     @classmethod
@@ -398,16 +395,18 @@ class PlanStep(ABC):
         call = cls.call_pattern.fullmatch(line)
         if call is None:
             return malformed
-        action_name, argument_text = call.groups()
+        action_name, argument_text = call.group(1, 2)
         arguments = cls.argument_pattern.findall(argument_text)
         step_class = PlanStep.parse_table.get((action_name, arguments[0][0]))
         if step_class is None:
             return malformed
         values = {keyword: json.loads(value) for keyword, value in arguments}
         step_fields = step_class.keyword_fields()
+        written_keywords = [keyword for keyword, _ in arguments]
         if (
-            len(values) != len(arguments)
-            or not step_class.required_keywords() <= values.keys() <= step_fields.keys()
+            written_keywords
+            != [keyword for keyword in step_fields if keyword in values]
+            or not step_class.required_keywords() <= values.keys()
         ):
             return malformed
         vocabularies = cls.closed_keyword_enums
