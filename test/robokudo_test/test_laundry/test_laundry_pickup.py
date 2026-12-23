@@ -10,10 +10,10 @@ import cv2
 import numpy as np
 import open3d
 import pytest
-from robokudo.annotators.laundry.exceptions import FloorPlaneMissing
 from robokudo.annotators.laundry.laundry_grasp_pose import LaundryGraspPoseAnnotator
 from robokudo.annotators.mask_point_cloud import MaskPointCloudAnnotator
 from robokudo.cas import CAS, CASViews
+from robokudo.exceptions import PlaneModelMissing
 from robokudo.types.annotation import Classification, Plane
 from robokudo.types.camera import RegisteredDepthImage
 from robokudo.types.cv import Rect
@@ -178,7 +178,7 @@ def test_without_a_detected_floor_the_laundry_has_no_height(
     [floor] = CAS.filter_by_type(type_to_include=Plane, input_list=cas.annotations)
     cas.annotations.remove(floor)
 
-    with pytest.raises(FloorPlaneMissing):
+    with pytest.raises(PlaneModelMissing):
         update_in_pipeline(grasp_annotator, cas)
 
 

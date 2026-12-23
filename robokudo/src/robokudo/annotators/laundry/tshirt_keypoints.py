@@ -22,7 +22,6 @@ from semantic_digital_twin.semantic_annotations.semantic_annotations import Tabl
 from krrood_image.color import Color
 
 from robokudo.annotators.core import ThreadedAnnotator
-from robokudo.annotators.laundry.exceptions import SurfacePlaneMissing
 from robokudo.annotators.laundry.tshirt_keypoint_estimator import (
     TShirtKeypointEstimator,
     TShirtKeypointPixels,
@@ -30,6 +29,7 @@ from robokudo.annotators.laundry.tshirt_keypoint_estimator import (
 from robokudo.cas import CAS, CASViews
 from robokudo.datastructures.annotator_descriptor import AnnotatorDescriptor
 from robokudo.datastructures.annotator_parameters import AnnotatorParameters
+from robokudo.exceptions import PlaneModelMissing
 from robokudo.types.annotation import Plane, PlaneOutline
 from robokudo.types.camera import CameraObservation
 from robokudo.types.cv import Point2D, Rect
@@ -116,13 +116,13 @@ class TShirtKeypointAnnotator(ThreadedAnnotator[TShirtKeypointDescriptor]):
         """
         Annotate each T-shirt hypothesis with its keypoints.
 
-        :raises SurfacePlaneMissing: If no plane was detected in the CAS.
+        :raises PlaneModelMissing: If no plane was detected in the CAS.
         """
         start_timer = default_timer()
         cas = self.get_cas()
         planes = CAS.filter_by_type(type_to_include=Plane, input_list=cas.annotations)
         if len(planes) == 0:
-            raise SurfacePlaneMissing()
+            raise PlaneModelMissing(context="T-shirt keypoint annotation")
         camera_observation = cas.require_camera_observation()
         color_image = cas.get(view_name=CASViews.COLOR_IMAGE)
         rgb_image = cv2.cvtColor(color_image, cv2.COLOR_BGR2RGB)

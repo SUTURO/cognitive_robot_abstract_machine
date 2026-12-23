@@ -16,10 +16,7 @@ import numpy.typing as npt
 import open3d
 import pytest
 from robokudo.annotators.laundry.cloth_edges import ClothEdgeAnnotator
-from robokudo.annotators.laundry.exceptions import (
-    KeypointModelMismatch,
-    SurfacePlaneMissing,
-)
+from robokudo.annotators.laundry.exceptions import KeypointModelMismatch
 from robokudo.annotators.laundry.tshirt_keypoint_estimator import (
     TShirtKeypointEstimator,
     TShirtKeypointPixels,
@@ -32,6 +29,7 @@ from robokudo.annotators.plane import PlaneAnnotator
 from robokudo.annotators.query import GenerateQueryResult
 from robokudo.cas import CAS, CASViews
 from robokudo.descriptors.analysis_engines.subtree_tshirt_keypoints import Subtree
+from robokudo.exceptions import PlaneModelMissing
 from robokudo.types.annotation import Classification, Plane
 from robokudo.types.cv import Rect
 from robokudo.types.scene import ObjectHypothesis
@@ -326,7 +324,7 @@ def test_keypoints_need_a_detected_surface(
     )
     place_in_pipeline(annotator, cas)
 
-    with pytest.raises(SurfacePlaneMissing):
+    with pytest.raises(PlaneModelMissing):
         annotator.compute()
 
 

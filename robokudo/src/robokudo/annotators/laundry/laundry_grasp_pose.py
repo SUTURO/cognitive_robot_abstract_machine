@@ -28,12 +28,12 @@ from krrood_image.color import Color
 from robokudo.annotators.core import BaseAnnotator
 from robokudo.annotators.laundry.exceptions import (
     CameraImageAxisVertical,
-    FloorPlaneMissing,
     GripperOpeningMissing,
 )
 from robokudo.cas import CAS, CASViews
 from robokudo.datastructures.annotator_descriptor import AnnotatorDescriptor
 from robokudo.datastructures.annotator_parameters import AnnotatorParameters
+from robokudo.exceptions import PlaneModelMissing
 from robokudo.types.annotation import Plane
 from robokudo.types.camera import RegisteredDepthImage
 from robokudo.types.cv import Point2D
@@ -193,7 +193,7 @@ class LaundryGraspPoseAnnotator(BaseAnnotator[LaundryGraspPoseDescriptor]):
 
         :raises GripperOpeningMissing: If no maximum opening of the gripper is set and
             the pipeline's world holds not exactly one two-fingered gripper.
-        :raises FloorPlaneMissing: If no plane was detected to measure heights from.
+        :raises PlaneModelMissing: If no plane was detected to measure heights from.
         :raises CameraImageAxisVertical: If the image's horizontal axis points straight
             up or down in the world.
         """
@@ -201,7 +201,7 @@ class LaundryGraspPoseAnnotator(BaseAnnotator[LaundryGraspPoseDescriptor]):
         cas = self.get_cas()
         floors = CAS.filter_by_type(type_to_include=Plane, input_list=cas.annotations)
         if len(floors) == 0:
-            raise FloorPlaneMissing()
+            raise PlaneModelMissing(context="laundry grasp pose annotation")
         depth = RegisteredDepthImage.from_cas(cas=cas)
         visualization_image = cas.get_copy(view_name=CASViews.COLOR_IMAGE)
         image_shape = visualization_image.shape[:2]

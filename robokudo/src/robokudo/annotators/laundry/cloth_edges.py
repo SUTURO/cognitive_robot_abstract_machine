@@ -22,10 +22,11 @@ from krrood_image.color import Color
 
 from robokudo.annotators.core import BaseAnnotator
 from robokudo.annotators.laundry.cloth_edge_finder import ClothEdgeFinder, SurfaceEdge
-from robokudo.annotators.laundry.exceptions import ClothMaskMissing, SurfacePlaneMissing
+from robokudo.annotators.laundry.exceptions import ClothMaskMissing
 from robokudo.cas import CAS, CASViews
 from robokudo.datastructures.annotator_descriptor import AnnotatorDescriptor
 from robokudo.datastructures.annotator_parameters import AnnotatorParameters
+from robokudo.exceptions import PlaneModelMissing
 from robokudo.types.annotation import Plane
 from robokudo.types.camera import RegisteredDepthImage
 from robokudo.types.cloth_edges import ClothEdge, ClothEdgeAnnotation
@@ -104,13 +105,13 @@ class ClothEdgeAnnotator(BaseAnnotator[ClothEdgeDescriptor]):
         """
         Annotate each T-shirt hypothesis with its edges.
 
-        :raises SurfacePlaneMissing: If no plane was detected in the CAS.
+        :raises PlaneModelMissing: If no plane was detected in the CAS.
         :raises ClothMaskMissing: If a T-shirt was detected but not segmented.
         """
         cas = self.get_cas()
         planes = CAS.filter_by_type(type_to_include=Plane, input_list=cas.annotations)
         if len(planes) == 0:
-            raise SurfacePlaneMissing()
+            raise PlaneModelMissing(context="cloth edge detection")
         depth = RegisteredDepthImage.from_cas(cas=cas)
         camera_T_surface = self.surface_frame(plane=planes[-1])
         visualization_image = cas.get_copy(view_name=CASViews.COLOR_IMAGE)

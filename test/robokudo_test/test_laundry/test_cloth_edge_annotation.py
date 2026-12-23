@@ -11,9 +11,10 @@ import pytest
 from krrood_spatial_math.spatial_types import Point3Dimensional, Vector3Dimensional
 from robokudo.annotators.laundry.cloth_edge_finder import ClothEdgeFinder
 from robokudo.annotators.laundry.cloth_edges import ClothEdgeAnnotator
-from robokudo.annotators.laundry.exceptions import ClothMaskMissing, SurfacePlaneMissing
+from robokudo.annotators.laundry.exceptions import ClothMaskMissing
 from robokudo.annotators.query import GenerateQueryResult
 from robokudo.cas import CAS, CASViews
+from robokudo.exceptions import PlaneModelMissing
 from robokudo.types.annotation import Classification, Plane
 from robokudo.types.camera import RegisteredDepthImage
 from robokudo.types.cloth_edges import ClothEdge, ClothEdgeAnnotation
@@ -165,7 +166,7 @@ def test_edges_need_a_detected_surface(scene: FoldedClothScene) -> None:
     """
     Without a plane there is no surface to place the edges on.
     """
-    with pytest.raises(SurfacePlaneMissing):
+    with pytest.raises(PlaneModelMissing):
         update_in_pipeline(ClothEdgeAnnotator(), scene.cas())
 
 

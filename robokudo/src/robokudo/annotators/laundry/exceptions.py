@@ -27,19 +27,6 @@ class CameraImageAxisVertical(RoboKudoError, ValueError):
 
 
 @dataclass(kw_only=True)
-class FloorPlaneMissing(RoboKudoError, LookupError):
-    """
-    Laundry heights are measured from the floor, but no plane was detected in the CAS.
-    """
-
-    def error_message(self) -> str:
-        return "No floor plane was detected to measure the laundry's height from."
-
-    def suggest_correction(self) -> str:
-        return "run a PlaneAnnotator before the LaundryGraspPoseAnnotator."
-
-
-@dataclass(kw_only=True)
 class GripperOpeningMissing(RoboKudoError, ValueError):
     """
     The laundry grasp keeps the gripper's fingers clear of the basket's walls, but no
@@ -66,20 +53,6 @@ class GripperOpeningMissing(RoboKudoError, ValueError):
 
 
 # %% T-shirt keypoints
-
-
-@dataclass(kw_only=True)
-class SurfacePlaneMissing(RoboKudoError, LookupError):
-    """
-    What is found on a T-shirt is placed on the surface the shirt lies on, but no plane
-    was detected in the CAS.
-    """
-
-    def error_message(self) -> str:
-        return "No plane was detected for the T-shirt to lie on."
-
-    def suggest_correction(self) -> str:
-        return "run a PlaneAnnotator before the annotators of T-shirts."
 
 
 @dataclass(kw_only=True)
