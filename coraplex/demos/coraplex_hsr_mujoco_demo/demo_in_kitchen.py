@@ -1,5 +1,6 @@
 """
-The HSR drives from its start to a goal pose in the kitchen environment, in MuJoCo.
+The HSR drives to the living room and then to the kitchen of the kitchen environment, in
+MuJoCo.
 
 Run it from this folder::
 
@@ -10,17 +11,12 @@ from __future__ import annotations
 
 from dataclasses import dataclass, field
 from datetime import timedelta
-from enum import StrEnum
 
 from typing_extensions import TYPE_CHECKING
 
 from coraplex.demonstrations import RobotDemonstration
 from coraplex.plans.context_extensions import RobotAccess
-from coraplex.plans.executors import (
-    PhysicallySimulatedPlanExecutor,
-    ForwardDrivingPlanExecutor,
-)
-from coraplex.plans.plan_transformation import ConfigurationTransformation
+from coraplex.plans.executors import ForwardDrivingPlanExecutor
 from coraplex.robot_plans.actions.core.navigation import (
     DrivesBase,
     PathPlanningNavigateAction,
@@ -28,19 +24,22 @@ from coraplex.robot_plans.actions.core.navigation import (
 from coraplex.robot_plans.actions.core.robot_body import ParkArmsAction
 from cramph.composites import Parallel, Sequence
 from cramph.statechart import Statechart
-from giskardpy.motion_statechart.tasks.drive_tasks import StraightLineBaseGoal
 from giskardpy.motion_statechart.tasks.joint_tasks import JointPositionList
 from krrood_spatial_math.spatial_types import (
     HomogeneousTransformationMatrix3Dimensional,
 )
-from krrood_spatial_math.spatial_types_2_dimensional import Pose2Dimensional
 from semantic_digital_twin.collision_checking.collision_rules import (
     AllowCollisionBetweenGroups,
 )
 from semantic_digital_twin.datastructures.joint_state import JointState
 from semantic_digital_twin.predefined_maps.kitchen_environment import KitchenEnvironment
 from semantic_digital_twin.robots.hsrb import HSRB, HSRBJoint
-from semantic_digital_twin.semantic_annotations.semantic_annotations import Floor
+from semantic_digital_twin.reasoning.queries import find_free_standing_pose
+from semantic_digital_twin.semantic_annotations.semantic_annotations import (
+    Floor,
+    Kitchen,
+    LivingRoom,
+)
 from semantic_digital_twin.specifications.robots import RobotSpecification
 from semantic_digital_twin.specifications.worlds import WorldSpecification
 
@@ -49,13 +48,15 @@ if TYPE_CHECKING:
     from cramph.context import ContextExtension, StatechartContext
     from semantic_digital_twin.robots.robot_parts import AbstractRobot
     from semantic_digital_twin.world import World
+    from semantic_digital_twin.world_description.world_entity import SemanticAnnotation
 
 
 @dataclass(kw_only=True)
 class KitchenNavigationDemonstration(RobotDemonstration):
     """
     The HSR parks its arm, turns its head to the front of its base and drives from
-    :attr:`robot_start` to the goal, facing the way it drives.
+    :attr:`robot_start` to the free floor nearest :attr:`first_goal_type`, then to the
+    free floor nearest :attr:`second_goal_type`, each time facing the goal.
     """
 
     used_robot: type[AbstractRobot] = HSRB
@@ -90,37 +91,22 @@ class KitchenNavigationDemonstration(RobotDemonstration):
     """
 
     robot_start: HomogeneousTransformationMatrix3Dimensional = field(
-        default_factory=lambda: HomogeneousTransformationMatrix3Dimensional.from_xyz_rpy(x=0, y=0)
+        default_factory=lambda: (
+            HomogeneousTransformationMatrix3Dimensional.from_xyz_rpy(x=0, y=0)
+        )
     )
     """
     Where the HSR stands before the plan begins.
     """
 
-    goal_x: float = 3.75189
+    first_goal_type: type[SemanticAnnotation] = LivingRoom
     """
-    Where the HSR drives to along the world's x axis, in meters.
-    """
-
-    goal_y: float = 4.66774
-    """
-    Where the HSR drives to along the world's y axis, in meters.
+    The type of the annotation the HSR drives to first.
     """
 
-    goal_yaw: float = 0.0
+    second_goal_type: type[SemanticAnnotation] = Kitchen
     """
-    Which way the HSR faces at the goal, in radians around the world's z axis.
-    """
-
-    second_goal_x: float = 0.973906
-    """
-    Where the HSR drives to after the goal, in the bedroom, along the world's x axis, in
-    meters.
-    """
-
-    second_goal_y: float = 4.48839
-    """
-    Where the HSR drives to after the goal, in the bedroom, along the world's y axis, in
-    meters.
+    The type of the annotation the HSR drives to after the first goal.
     """
 
     obstacle_clearance: float = 0.1
@@ -147,14 +133,18 @@ class KitchenNavigationDemonstration(RobotDemonstration):
         whole HSR may touch the kitchen's floors.
         """
         world = super().acquire_world()
-        [robot] = world.get_semantic_annotations_by_type(semantic_annotation_type=self.used_robot)
+        [robot] = world.get_semantic_annotations_by_type(
+            semantic_annotation_type=self.used_robot
+        )
         with world.modify_world():
             world.collision_manager.add_ignore_collision_rule(
                 rule=AllowCollisionBetweenGroups(
                     body_group_a=robot.bodies_with_collision,
                     body_group_b=[
                         floor.root
-                        for floor in world.get_semantic_annotations_by_type(semantic_annotation_type=Floor)
+                        for floor in world.get_semantic_annotations_by_type(
+                            semantic_annotation_type=Floor
+                        )
                     ],
                 )
             )
@@ -163,17 +153,23 @@ class KitchenNavigationDemonstration(RobotDemonstration):
     def build_context_extensions(self, *, world: World) -> list[ContextExtension]:
         return [
             RobotAccess(
-                robot=world.get_semantic_annotations_by_type(semantic_annotation_type=self.used_robot)[0]
+                robot=world.get_semantic_annotations_by_type(
+                    semantic_annotation_type=self.used_robot
+                )[0]
             )
         ]
 
     def build_statechart(self, *, context: StatechartContext) -> Statechart:
         robot = context.require_extension(extension_type=RobotAccess).robot
-        goal = Pose2Dimensional.from_xy_yaw(
-            x=self.goal_x,
-            y=self.goal_y,
-            yaw=self.goal_yaw,
-            reference_frame=context.world.root,
+        [first_goal_annotation] = context.world.get_semantic_annotations_by_type(
+            semantic_annotation_type=self.first_goal_type
+        )
+        [second_goal_annotation] = context.world.get_semantic_annotations_by_type(
+            semantic_annotation_type=self.second_goal_type
+        )
+        first_goal = find_free_standing_pose(robot=robot, goal=first_goal_annotation)
+        second_goal = find_free_standing_pose(
+            robot=robot, goal=second_goal_annotation, start=first_goal.position
         )
         head_forward = JointState(
             connections=[context.world.get_connection_by_name(name=HSRBJoint.HEAD_PAN)],
@@ -190,18 +186,13 @@ class KitchenNavigationDemonstration(RobotDemonstration):
                         ]
                     ),
                     PathPlanningNavigateAction(
-                        planar_goal_pose=goal,
+                        planar_goal_pose=first_goal,
                         obstacle_clearance=self.obstacle_clearance,
                     ),
                     PathPlanningNavigateAction(
-                        start=goal,
+                        start=first_goal,
                         obstacle_clearance=self.obstacle_clearance,
-                        planar_goal_pose=Pose2Dimensional.from_xy_yaw(
-                            x=self.second_goal_x,
-                            y=self.second_goal_y,
-                            yaw=self.goal_yaw,
-                            reference_frame=context.world.root,
-                        ),
+                        planar_goal_pose=second_goal,
                     ),
                 ]
             )

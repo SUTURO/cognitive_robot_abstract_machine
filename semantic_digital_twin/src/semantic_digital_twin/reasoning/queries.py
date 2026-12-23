@@ -13,6 +13,7 @@ from krrood.inheritance_path_length import (
 
 from krrood.entity_query_language.factories import not_, set_of, type_
 import math
+import numpy as np
 from krrood.entity_query_language.factories import (
     variable_from,
     entity,
@@ -23,8 +24,11 @@ from krrood.entity_query_language.factories import (
 from krrood.entity_query_language.query.query import Entity
 from krrood.entity_query_language.predicate import symbolic_function, length
 from krrood.utils import recursive_subclasses
-from krrood_spatial_math.spatial_types import Vector3Dimensional
-from semantic_digital_twin.predefined_maps.kitchen_environment import KitchenEnvironment
+from krrood_spatial_math.spatial_types import Pose3Dimensional, Vector3Dimensional
+from krrood_spatial_math.spatial_types_2_dimensional import (
+    Point2Dimensional,
+    Pose2Dimensional,
+)
 
 from semantic_digital_twin.reasoning.predicates import (
     SupportedBy,
@@ -32,16 +36,19 @@ from semantic_digital_twin.reasoning.predicates import (
     compute_euclidean_planar_distance,
     OverFloorPlan,
 )
+from semantic_digital_twin.robots.robot_parts import AbstractRobot
 from semantic_digital_twin.semantic_annotations.mixins import (
     HasSupportingSurface,
     IsPerceivable,
     HasRootBody,
 )
-from semantic_digital_twin.semantic_annotations.semantic_annotations import Room, Sofa, Table, Shelf, CounterTop, Wall, \
-    Bedroom, LivingRoom
+from semantic_digital_twin.semantic_annotations.semantic_annotations import Room
 from semantic_digital_twin.world import World
 from krrood_image.color import Color
 
+from semantic_digital_twin.world_description.graph_of_convex_sets.adjoining import (
+    express_planar_point,
+)
 from semantic_digital_twin.world_description.world_entity import (
     Body,
     SemanticAnnotation,
@@ -273,10 +280,11 @@ def find_the_room_of_an_object(semantic_annotation: SemanticAnnotation) -> Room 
     )
     return next(query.evaluate(), None)
 
+
 def closest_object_in_a_room(
     main_body: Body,
-    object_type: HasRootBody,
-    ignore_dimension: Vector3Dimensional=Vector3Dimensional.Z(),
+    object_type: type[HasRootBody] | tuple[type[HasRootBody], ...],
+    ignore_dimension: Vector3Dimensional = Vector3Dimensional.Z(),
     *,
     room_type: type[Room] | None = None,
 ) -> Entity[SemanticAnnotation]:
@@ -284,7 +292,8 @@ def closest_object_in_a_room(
     Queries the annotations of a type, nearest to the main body first in a room.
 
     :param main_body: The body the distance is measured to.
-    :param object_type: The type of the annotations to order.
+    :param object_type: The type of the annotations to order; annotations of any of
+        several types are ordered together.
     :param ignore_dimension: The dimension left out of the distance.
     :param room_type: The type of the room whose floor plan the annotations have to
         stand over, or None to consider the whole world.
@@ -292,7 +301,13 @@ def closest_object_in_a_room(
         body.
     """
     world = main_body._world
-    objects = variable_from(world.get_semantic_annotations_by_type(semantic_annotation_type=object_type))
+    objects = variable_from(
+        [
+            annotation
+            for annotation in world.semantic_annotations
+            if isinstance(annotation, object_type)
+        ]
+    )
 
     query = entity(objects)
     if room_type is not None:
@@ -307,4 +322,75 @@ def closest_object_in_a_room(
             body2=main_body,
             ignore_dimension=ignore_dimension,
         )
+    )
+
+
+def find_free_standing_pose(
+    *,
+    robot: AbstractRobot,
+    goal: SemanticAnnotation,
+    start: Point2Dimensional | None = None,
+    margin: float = 0.2,
+    tolerance: float = 0.2,
+) -> Pose2Dimensional | None:
+    """
+    Finds where the robot's base can stand near the middle of a goal, facing it: of the
+    free spots at most ``tolerance`` farther from that middle than the nearest one, the
+    spot nearest ``start``.
+
+    .. note:: The pose is not guaranteed to be reachable from ``start``.
+
+    :param robot: A robot with a mobile base, whose size decides where it fits.
+    :param goal: The annotation to drive to, such as a room or a table.
+    :param start: Where the robot comes from; ``None`` for where its base stands now.
+    :param margin: How far, beyond its radius, the base is to keep from obstacles.
+    :param tolerance: How much farther from the goal's middle than the nearest free
+        spot the chosen spot may be, in meters.
+    :return: The pose on the floor of the room the goal's middle lies over, or None if
+        it lies over no room's floor.
+    :raises MissingMobileBaseError: If the robot has no mobile base.
+    :raises NoFreeSpaceError: If the robot fits nowhere in that room.
+    """
+    world = goal._world
+    middle = (
+        goal.bounding_box_collection_in_frame(reference_frame=world.root)
+        .bounding_box()
+        .center
+    )
+    room = variable(Room, world.semantic_annotations)
+    goal_room = next(
+        an(
+            entity(room).where(
+                OverFloorPlan(
+                    pose=Pose3Dimensional(position=middle, reference_frame=world.root),
+                    floor=room.floor.root,
+                )
+            )
+        ).evaluate(),
+        None,
+    )
+    if goal_room is None:
+        return None
+    if start is None:
+        base_position = robot.root.global_pose.position
+        start = Point2Dimensional(
+            base_position.x, base_position.y, reference_frame=world.root
+        )
+    start_coordinates = express_planar_point(
+        world=world, point=start, target_frame=world.root
+    ).to_np()[:2]
+    free_space = goal_room.floor.navigable_space(robot=robot, margin=margin)
+    position = min(
+        (
+            express_planar_point(world=world, point=candidate, target_frame=world.root)
+            for candidate in free_space.nearly_nearest_free_points(
+                point=Point2Dimensional(middle.x, middle.y, reference_frame=world.root),
+                tolerance=tolerance,
+            )
+        ),
+        key=lambda candidate: np.linalg.norm(candidate.to_np()[:2] - start_coordinates),
+    )
+    return Pose2Dimensional(
+        position,
+        yaw=math.atan2(float(middle.y - position.y), float(middle.x - position.x)),
     )

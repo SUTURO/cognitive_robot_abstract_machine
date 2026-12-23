@@ -6,6 +6,10 @@ from __future__ import annotations
 
 import os
 
+import numpy as np
+import pytest
+from krrood_spatial_math.spatial_types_2_dimensional import Point2Dimensional
+
 from semantic_digital_twin.adapters.urdf import URDFParser
 from semantic_digital_twin.predefined_maps.kitchen_environment import (
     KitchenEnvironment,
@@ -18,12 +22,20 @@ from semantic_digital_twin.reasoning.queries import (
     annotation_class_by_label,
     sort_annotations_by_volume,
     find_objects_in_room,
-    find_the_room_of_an_object, closest_object_in_a_room,
+    find_the_room_of_an_object,
+    closest_object_in_a_room,
+    find_free_standing_pose,
 )
 from semantic_digital_twin.reasoning.reasoner import CaseReasoner
 from semantic_digital_twin.reasoning.world_reasoner import WorldReasoner
+from semantic_digital_twin.robots.hsrb import HSRB
+from semantic_digital_twin.specifications.robots import RobotSpecification
+from semantic_digital_twin.specifications.worlds import WorldSpecification
 from semantic_digital_twin.semantic_annotations.semantic_annotations import *
 from semantic_digital_twin.world import World
+from semantic_digital_twin.world_description.graph_of_convex_sets.adjoining import (
+    express_planar_point,
+)
 from krrood_image.color import NamedColor
 
 
@@ -340,7 +352,9 @@ def test_find_the_room_of_an_object():
     """
     world = KitchenEnvironment().create_world()
     sofa = world.get_semantic_annotations_by_type(semantic_annotation_type=Sofa)[0]
-    living_room = world.get_semantic_annotations_by_type(semantic_annotation_type=LivingRoom)[0]
+    living_room = world.get_semantic_annotations_by_type(
+        semantic_annotation_type=LivingRoom
+    )[0]
 
     assert find_the_room_of_an_object(sofa) == living_room
 
@@ -358,7 +372,8 @@ def test_find_the_room_of_an_object():
 
 def test_closest_object_in_a_room():
     """
-    Tests the `closest_object_in_a_room` function by verifying that it correctly identifies.
+    Tests the `closest_object_in_a_room` function by verifying that it correctly
+    identifies.
     """
     world = KitchenEnvironment().create_world()
     toya = world.get_body_by_name(name="trash_can")
@@ -367,10 +382,137 @@ def test_closest_object_in_a_room():
     desk = world.get_semantic_annotation_by_name(name="desk")
     coffee_table = world.get_semantic_annotation_by_name(name="coffee_table")
 
+    expected_names = [
+        "desk",
+        "sideboard",
+        "counter_top",
+        "coffee_table",
+        "cooking_table",
+        "dining_table",
+    ]
+    ordered = closest_object_in_a_room(desk.root, (Table, CounterTop)).tolist()
+
+    # print(closest_object_in_a_room(toya, Table, room_type=LivingRoom).tolist())
     assert closest_object_in_a_room(toya, Table, room_type=LivingRoom).tolist() == [
         desk,
         coffee_table,
     ]
-    assert closest_object_in_a_room(
-        toya, Table
-    ).tolist() == [cooking_table, dining_table, desk, coffee_table]
+    assert closest_object_in_a_room(toya, Table).tolist() == [
+        cooking_table,
+        dining_table,
+        desk,
+        coffee_table,
+    ]
+    assert ordered == [
+        world.get_semantic_annotation_by_name(name=name) for name in expected_names
+    ]
+
+
+# %% driving to the free space next to a goal
+@pytest.fixture
+def hsr_in_the_living_room() -> HSRB:
+    """
+    The HSR in a kitchen environment of its own, standing in the living room.
+    """
+    world = WorldSpecification(
+        world_source=KitchenEnvironment(),
+        robots=[
+            RobotSpecification(
+                semantic_annotation_type=HSRB,
+                odometry_T_robot_start=HomogeneousTransformationMatrix3Dimensional.from_xyz_rpy(
+                    x=1.6, y=2.0
+                ),
+            )
+        ],
+    ).create_world()
+    [robot] = world.get_semantic_annotations_by_type(semantic_annotation_type=HSRB)
+    return robot
+
+
+def test_drive_to_free_space_stands_beside_a_table_facing_it(
+    hsr_in_the_living_room: HSRB,
+):
+    """
+    The middle of the coffee table is no place for the base; the free floor nearest it
+    is, and the robot faces the table from there.
+    """
+    robot = hsr_in_the_living_room
+    margin = 0.2
+    world = robot._world
+    table = world.get_semantic_annotation_by_name(name="coffee_table")
+    living_room = world.get_semantic_annotation_by_name(name="living_room")
+    middle = (
+        table.bounding_box_collection_in_frame(reference_frame=world.root)
+        .bounding_box()
+        .center
+    )
+    free_space = living_room.floor.navigable_space(robot=robot, margin=margin)
+    expected = express_planar_point(
+        world=world,
+        point=free_space.nearest_free_point(
+            point=Point2Dimensional(middle.x, middle.y, reference_frame=world.root)
+        ),
+        target_frame=world.root,
+    )
+
+    pose = find_free_standing_pose(
+        robot=robot, goal=table, margin=margin, tolerance=0.0
+    )
+
+    position = express_planar_point(
+        world=world, point=pose.position, target_frame=world.root
+    )
+    assert np.allclose(position.to_np()[:2], expected.to_np()[:2])
+    assert float(pose.yaw) == pytest.approx(
+        np.arctan2(float(middle.y - position.y), float(middle.x - position.x))
+    )
+
+
+def test_drive_to_free_space_stands_in_the_middle_of_a_free_room(
+    hsr_in_the_living_room: HSRB,
+):
+    """
+    Where the middle of a room is free floor, the robot stands right there.
+    """
+    robot = hsr_in_the_living_room
+    margin = 0.2
+    world = robot._world
+    [bathroom] = world.get_semantic_annotations_by_type(
+        semantic_annotation_type=Bathroom
+    )
+    middle = (
+        bathroom.bounding_box_collection_in_frame(reference_frame=world.root)
+        .bounding_box()
+        .center
+    )
+    free_space = bathroom.floor.navigable_space(robot=robot, margin=margin)
+    assert free_space.is_free(
+        point=Point2Dimensional(middle.x, middle.y, reference_frame=world.root)
+    )
+
+    pose = find_free_standing_pose(robot=robot, goal=bathroom, margin=margin)
+
+    position = express_planar_point(
+        world=world, point=pose.position, target_frame=world.root
+    )
+    assert np.allclose(position.to_np()[:2], middle.to_np()[:2])
+
+
+def test_drive_to_free_space_finds_no_place_for_a_goal_outside_every_room(
+    hsr_in_the_living_room: HSRB,
+):
+    """
+    A goal over no room's floor has no floor to stand on next to it.
+    """
+    world = hsr_in_the_living_room._world
+    with world.modify_world():
+        outside = Milk.create_with_new_body_in_world(
+            name="outside",
+            world=world,
+            scale=Scale(x=0.1, y=0.1, z=0.2),
+            world_root_T_self=HomogeneousTransformationMatrix3Dimensional.from_xyz_rpy(
+                x=-10.0, y=-10.0
+            ),
+        )
+
+    assert find_free_standing_pose(robot=hsr_in_the_living_room, goal=outside) is None
