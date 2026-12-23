@@ -4,6 +4,7 @@ Reading CRAM worlds into world graphs.
 
 from __future__ import annotations
 
+import numpy as np
 import pytest
 from cramspeech.inference.exceptions import NotExactlyOneRobot
 from cramspeech.inference.world_reader import (
@@ -15,7 +16,6 @@ from cramspeech.planning_core.world import (
     ObjectNode,
     PlaceCapability,
     RoomNode,
-    WorldGraph,
 )
 from krrood.entity_query_language.utils import camel_case_to_words
 from krrood_spatial_math.spatial_types import (
@@ -28,7 +28,6 @@ from semantic_digital_twin.predefined_maps.apartment_environment import (
     ApartmentEnvironment,
 )
 from semantic_digital_twin.robots.minimal_robot import MinimalRobot
-from semantic_digital_twin.robots.robot_parts import EndEffector
 from semantic_digital_twin.semantic_annotations.mixins import HasRootBody
 from semantic_digital_twin.semantic_annotations.semantic_annotations import (
     Apple,
@@ -54,6 +53,7 @@ from semantic_digital_twin.semantic_annotations.semantic_annotations import (
     Milk,
     Oven,
     Pot,
+    Rim,
     Room,
     RoomWithWallsAndDoors,
     Shelf,
@@ -74,7 +74,11 @@ from semantic_digital_twin.world_description.degree_of_freedom import (
     DegreeOfFreedomLimits,
 )
 from semantic_digital_twin.world_description.geometry import Scale
-from typing_extensions import TypeVar
+from typing_extensions import TYPE_CHECKING, TypeVar
+
+if TYPE_CHECKING:
+    from cramspeech.planning_core.world import WorldGraph
+    from semantic_digital_twin.world_description.world_entity import Body
 
 TItem = TypeVar("TItem", bound=HasRootBody)
 
@@ -365,6 +369,29 @@ def test_drawer_without_furniture_around_it_opens_and_hides_what_is_inside() -> 
     assert (apple.place_identifier, apple.is_enclosed) == ("drawer_1", True)
 
 
+def test_part_of_an_object_is_no_object_of_its_own() -> None:
+    """
+    The robot can grasp a cup by its rim, but there is only one cup.
+    """
+    world = create_furnished_world()
+    cup, rim = (
+        add_box(
+            world=world,
+            item_class=item_class,
+            name=item_class.__name__,
+            center=(2, 0, height),
+            size=(0.1, 0.1, 0.1),
+        )
+        for item_class, height in ((Cup, 0.77), (Rim, 0.82))
+    )
+    with world.modify_world():
+        cup.add(part=rim)
+
+    graph = read_graph(world=world)
+
+    assert [item.identifier for item in graph.objects] == ["cup_1"]
+
+
 def test_handle_that_is_no_part_of_anything_is_no_object() -> None:
     """
     A handle can be grasped, but the robot cannot fetch it.
@@ -401,6 +428,16 @@ def test_furniture_can_be_used_for_what_its_class_is_for(
     )
 
     assert item_type.capabilities == {capability}
+
+
+def test_furniture_has_the_words_for_its_more_general_types() -> None:
+    """
+    A person may ask for a cabinet and mean the shelf.
+    """
+    graph = read_graph(world=create_furnished_world())
+
+    [shelf] = [place for place in graph.places if place.identifier == "shelf_1"]
+    assert shelf.category_labels == ("cabinet", "furniture")
 
 
 def test_attached_object_is_at_the_furniture_it_is_attached_to() -> None:
@@ -670,6 +707,7 @@ def test_snapshot_says_in_which_room_the_robot_stands(
     [
         ((0.0, 0.4), 0.0, frozenset()),
         ((0.0, 0.4), 0.35, frozenset()),
+        ((0.0, 0.4), 0.37, frozenset({"cabinet_1"})),
         ((0.0, 0.4), 0.4, frozenset({"cabinet_1"})),
         ((0.0, 0.0), 0.0, frozenset()),
     ],
@@ -704,6 +742,60 @@ def test_furniture_is_open_only_once_its_drawer_is_almost_fully_out(
     snapshot = WorldGraphReader(world=world).read_snapshot()
 
     assert snapshot.open_containers == open_containers
+
+
+def test_drawer_without_limits_counts_as_closed() -> None:
+    """
+    Nothing says how far such a drawer has to come out to stand open.
+    """
+    world = create_furnished_world()
+    add_robot(world=world, x=-2.0)
+    [drawer] = world.get_semantic_annotations_by_type(semantic_annotation_type=Drawer)
+    drawer.mount_on_movable_joint(
+        connection_specification=ScrewAxisConnectionSpecification(
+            screw_axis=ScrewAxisConnection.create_prismatic_screw_axis(
+                axis=Vector3Dimensional.X()
+            )
+        )
+    )
+
+    snapshot = WorldGraphReader(world=world).read_snapshot()
+
+    assert snapshot.open_containers == frozenset()
+
+
+def test_furniture_is_open_once_one_of_its_doors_is() -> None:
+    """
+    The door of the cabinet stands open, while its drawer cannot move.
+    """
+    world = create_furnished_world()
+    add_robot(world=world, x=-2.0)
+    door, handle = (
+        add_box(world=world, item_class=item_class, name=name, center=center, size=size)
+        for item_class, name, center, size in (
+            (Door, "cabinet_door", (-2.69, -0.5, 0.4), (0.02, 0.8, 0.7)),
+            (Handle, "door_handle", (-2.67, -0.2, 0.4), (0.02, 0.02, 0.1)),
+        )
+    )
+    with world.modify_world():
+        door.add(part=handle)
+        world.get_semantic_annotation_by_name(name="cabinet").add(part=door)
+    fully_open = np.pi / 2
+    hinge = door.mount_on_movable_joint(
+        connection_specification=ScrewAxisConnectionSpecification(
+            screw_axis=ScrewAxisConnection.create_revolute_screw_axis(
+                axis=Vector3Dimensional.Z()
+            ),
+            dof_limits=DegreeOfFreedomLimits.from_position_range_and_speed(
+                lower_position=0.0, upper_position=fully_open, maximum_speed=1.0
+            ),
+        )
+    )
+    hinge.position = fully_open
+
+    snapshot = WorldGraphReader(world=world).read_snapshot()
+
+    assert snapshot.open_containers == {"cabinet_1"}
 
 
 def test_two_rooms_of_one_class_stay_apart() -> None:
@@ -747,35 +839,36 @@ def test_snapshot_needs_exactly_one_robot(robot_count: int) -> None:
 
 
 # %% held objects
-def put_apple_into_a_gripper(*, world: World) -> None:
+def add_gripper(*, world: World) -> Body:
     """
-    Hang a new apple below the tool frame of a gripper, as a pick-up attaches it.
+    :param world: The world to add to.
+    :return: The only body of a new gripper, which has no geometry.
+    """
+    gripper = BodySpecification(name="gripper").spawn(world=world)
+    with world.modify_world():
+        world.add_semantic_annotation(
+            semantic_annotation=SoftEndEffector(
+                name=PrefixedName(name="gripper"), root=gripper, tool_frame=gripper
+            )
+        )
+    return gripper
 
-    :param world: A world with a robot.
+
+def test_object_in_a_gripper_is_held_at_no_place() -> None:
     """
-    gripper = world.get_semantic_annotations_by_type(
-        semantic_annotation_type=EndEffector
-    )[0]
-    apple = Apple.create_with_new_body_in_world(
-        name="apple",
+    The apple is held instead of lying on the floor below the gripper.
+    """
+    world = create_world_with_room(room_class=Kitchen)
+    apple = add_box(
         world=world,
-        world_root_T_self=world.compute_forward_kinematics(
-            root=world.root, tip=gripper.tool_frame
-        ),
-        scale=Scale(x=0.07, y=0.07, z=0.07),
+        item_class=Apple,
+        name="apple",
+        center=(0, 0, 1),
+        size=(0.07, 0.07, 0.07),
     )
-    world.move_branch(branch_root=apple.root, new_parent=gripper.tool_frame)
+    world.move_branch(branch_root=apple.root, new_parent=add_gripper(world=world))
 
-
-def test_object_in_a_gripper_is_held_at_no_place(
-    pr2_world_copy: World,
-) -> None:
-    """
-    The apple is held instead of lying on the floor below the robot.
-    """
-    put_apple_into_a_gripper(world=pr2_world_copy)
-
-    graph = read_graph(world=pr2_world_copy)
+    graph = read_graph(world=world)
 
     apple_type = HouseholdItemType.from_annotation_class(annotation_class=Apple)
     assert graph.objects == ()
@@ -793,13 +886,6 @@ def test_what_rests_on_a_held_object_is_held_too() -> None:
     The gripper holds a flat bowl with an apple on it and a banana on the apple.
     """
     world = create_world_with_room(room_class=Kitchen)
-    gripper = BodySpecification(name="gripper").spawn(world=world)
-    with world.modify_world():
-        world.add_semantic_annotation(
-            semantic_annotation=SoftEndEffector(
-                name=PrefixedName(name="gripper"), root=gripper, tool_frame=gripper
-            )
-        )
     bowl = add_box(
         world=world,
         item_class=Bowl,
@@ -807,7 +893,7 @@ def test_what_rests_on_a_held_object_is_held_too() -> None:
         center=(0, 0, 0.945),
         size=(0.3, 0.3, 0.02),
     )
-    world.move_branch(branch_root=bowl.root, new_parent=gripper)
+    world.move_branch(branch_root=bowl.root, new_parent=add_gripper(world=world))
     for item_class, height, size in ((Apple, 0.985, 0.06), (Banana, 1.035, 0.04)):
         add_box(
             world=world,
