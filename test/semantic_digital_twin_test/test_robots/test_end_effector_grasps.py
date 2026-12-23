@@ -566,29 +566,6 @@ def test_what_a_gripper_encloses_does_not_block_the_floor_for_its_robot(
     )
 
 
-def test_a_robot_that_holds_something_can_stand_on_a_floor_without_a_shape(
-    pr2_gripper: HasTwoFingers,
-) -> None:
-    """
-    The supporting surface of the floor is all it takes to find the free space on it.
-    """
-    world, robot = pr2_gripper._world, pr2_gripper._robot
-    with world.modify_world():
-        floor = Floor.create_with_new_body_in_world(
-            name="floor", world=world, scale=Scale(x=10, y=10, z=0.01)
-        )
-    floor.navigable_space(robot=robot, margin=0.0)
-    floor.root.collision = ShapeCollection(shapes=[], reference_frame=floor.root)
-    position = add_box_at_the_gripper(pr2_gripper).global_pose.position
-    add_box_at_the_gripper(pr2_gripper, forward=2.0, connection_type=FixedConnection)
-
-    space = floor.navigable_space(robot=robot, margin=0.0)
-
-    assert space.is_free(
-        point=Point2Dimensional(position.x, position.y, reference_frame=world.root)
-    )
-
-
 def test_a_gripper_at_a_building_that_is_free_to_move_does_not_carry_its_floor(
     pr2_gripper: HasTwoFingers,
 ) -> None:
@@ -745,12 +722,11 @@ def test_a_gripper_does_not_enclose_what_the_object_it_holds_stands_on(
     assert closed_gripper.enclosed_bodies == [item]
 
 
-def test_loose_furniture_the_fingers_touch_blocks_the_floor_for_the_robot(
-    closed_gripper: HasTwoFingers,
-) -> None:
+@pytest.fixture
+def touched_table(closed_gripper: HasTwoFingers) -> Body:
     """
-    The fingers are around the edge of a table top, but the robot does not carry the
-    table, which stands on its leg.
+    A loose table that stands on its leg 0.8 m in front of the fingers, which are around
+    the edge of its top.
     """
     world = closed_gripper._world
     position = closed_gripper.tool_frame.global_pose.position
@@ -780,11 +756,77 @@ def test_loose_furniture_the_fingers_touch_blocks_the_floor_for_the_robot(
                 ),
             )
         )
+    return table
 
-    assert closed_gripper.enclosed_bodies == [table]
+
+def test_loose_furniture_the_fingers_touch_blocks_the_floor_for_the_robot(
+    closed_gripper: HasTwoFingers, touched_table: Body
+) -> None:
+    """
+    The robot does not carry the table.
+    """
+    position = closed_gripper.tool_frame.global_pose.position
+
+    assert closed_gripper.enclosed_bodies == [touched_table]
     assert not is_floor_free_below(
-        Point3Dimensional(position.x + 0.4, position.y, height),
+        Point3Dimensional(position.x + 0.4, position.y, position.z),
         robot=closed_gripper._robot,
+    )
+
+
+def test_loose_furniture_the_fingers_touch_blocks_a_floor_without_a_shape(
+    closed_gripper: HasTwoFingers, touched_table: Body
+) -> None:
+    """
+    Such a floor does not tell what stands on it. The box is there because no place
+    counts as free in a world without any obstacle.
+    """
+    world, robot = closed_gripper._world, closed_gripper._robot
+    add_box_at_the_gripper(closed_gripper, forward=3.0, connection_type=FixedConnection)
+    with world.modify_world():
+        floor = Floor.create_with_new_body_in_world(
+            name="floor", world=world, scale=Scale(x=10, y=10, z=0.01)
+        )
+    floor.navigable_space(robot=robot, margin=0.0)
+    floor.root.collision = ShapeCollection(shapes=[], reference_frame=floor.root)
+
+    space = floor.navigable_space(robot=robot, margin=0.0)
+
+    table = touched_table.global_pose.position
+    assert not space.is_free(
+        point=Point2Dimensional(table.x, table.y, reference_frame=world.root)
+    )
+
+
+def test_loose_furniture_the_fingers_touch_blocks_the_floor_beside_the_one_it_stands_on(
+    closed_gripper: HasTwoFingers, touched_table: Body
+) -> None:
+    """
+    The table stands on the floor of the next room, and its top reaches into this one.
+    """
+    world = closed_gripper._world
+    table = touched_table.global_pose.position
+    length, border = 10.0, float(table.x) - 0.3
+    with world.modify_world():
+        floor, _ = (
+            Floor.create_with_new_body_in_world(
+                name=name,
+                world=world,
+                scale=Scale(x=length, y=length, z=0.01),
+                world_root_T_self=HomogeneousTransformationMatrix3Dimensional.from_xyz_rpy(
+                    x=center
+                ),
+            )
+            for name, center in (
+                ("floor", border - length / 2),
+                ("floor_of_the_next_room", border + length / 2),
+            )
+        )
+
+    space = floor.navigable_space(robot=closed_gripper._robot, margin=0.0)
+
+    assert not space.is_free(
+        point=Point2Dimensional(table.x - 0.6, table.y, reference_frame=world.root)
     )
 
 

@@ -909,20 +909,26 @@ class Floor(HasSupportingSurface):
         """
         :param robot: A robot standing on this floor.
         :return: The bodies the robot's grippers enclose, except for a gripper that
-            closes around something standing on this floor, such as a table.
+            closes around something standing on a floor, such as a table; none if a
+            floor has no shape that tells what stands on it.
         """
+        floors = [
+            floor.root
+            for floor in self._world.get_semantic_annotations_by_type(
+                semantic_annotation_type=Floor
+            )
+        ]
+        if not all(floor.has_collision() for floor in floors):
+            return []
         carried_bodies = []
         for end_effector in robot.all_end_effectors:
             enclosed_bodies = end_effector.enclosed_bodies
-            if self.root in enclosed_bodies or (
-                self.root.has_collision()
-                and any(
-                    SupportedBy(supported=body, supporting=self.root)()
-                    for body in enclosed_bodies
-                )
+            if not any(
+                body is floor or SupportedBy(supported=body, supporting=floor)()
+                for floor in floors
+                for body in enclosed_bodies
             ):
-                continue
-            carried_bodies.extend(enclosed_bodies)
+                carried_bodies.extend(enclosed_bodies)
         return carried_bodies
 
     @classmethod

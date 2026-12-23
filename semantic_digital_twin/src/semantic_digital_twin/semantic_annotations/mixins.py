@@ -1338,7 +1338,7 @@ class HasSupportingSurface(IsStorageSpace, Mixin):
         to ``max_height`` and within the x,y extent of :attr:`supporting_surface`'s
         area.
 
-        ..warning:: Calling this method when :attr:`supporting_surface` is None will
+        .. warning:: Calling this method when :attr:`supporting_surface` is None will
             cause the method to calculate the surface and add it to the world, resulting
             in model updates being published if the synchronizer is running.
 

@@ -497,6 +497,7 @@ def test_a_cup_is_approached_from_evenly_spaced_sides(wide_cup: Cup) -> None:
     )
 
     angles = np.sort(np.arctan2(approaches[:, 1], approaches[:, 0]))
+    assert len(angles) == wide_cup.grasp_candidate_count
     np.testing.assert_allclose(
         np.diff(angles), 2 * np.pi / wide_cup.grasp_candidate_count, atol=1e-9
     )
