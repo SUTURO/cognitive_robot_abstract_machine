@@ -415,7 +415,8 @@ def test_lower_door_jamb_stands_at_its_measured_position(
     assert np.isclose(
         jamb[:, 1].mean(), kitchen.measurements.south_door_lower_jamb_center_y
     )
-    assert np.isclose(wall[1, 1], jamb[1, 1])
+    # The wall is slightly turned, so its outermost corner is not exactly at its end.
+    assert np.isclose(wall[1, 1], jamb[1, 1], atol=1e-3)
 
 
 def test_curved_corner_matches_its_measured_circle(
@@ -531,3 +532,71 @@ def test_upper_door_jamb_stands_at_its_measured_position(
         jamb[:, 1].mean(), kitchen.measurements.south_door_upper_jamb_center_y
     )
     assert np.isclose(wall[0, 1], jamb[0, 1])
+
+
+@pytest.mark.parametrize(
+    "wall_name",
+    ["south_wall3", "south_wall6", "south_wall6_upper", "south_wall7", "middle_wall"],
+)
+def test_partition_face_follows_its_measured_line(
+    kitchen: KitchenEnvironment, kitchen_world: World, wall_name: str
+) -> None:
+    """
+    Both ends of the partition face towards root +X lie on the measured line.
+    """
+    face = getattr(kitchen.measurements, f"{wall_name}_face")
+    body = kitchen_world.get_body_by_name(wall_name)
+    root_T_body = kitchen_world.compute_forward_kinematics_np(kitchen_world.root, body)
+    [[_, start_y, _], [front_x, end_y, _]] = body.collision.combined_mesh.bounds
+
+    for along_wall in (start_y, end_y):
+        x, y = (root_T_body @ [front_x, along_wall, 0.0, 1.0])[:2]
+        assert np.isclose(x, face.coordinate_at(y))
+
+
+def test_west_wall_floor_strip_spans_its_measured_heights(
+    kitchen: KitchenEnvironment, kitchen_world: World
+) -> None:
+    """
+    The strip along the floor stands out from the west wall at its measured plane and
+    heights, within reach of the robot's laser.
+    """
+    strip = collision_world_bounds(kitchen_world, "west_wall_floor_strip")
+    measurements = kitchen.measurements
+
+    assert np.isclose(strip[0, 1], measurements.west_wall_floor_strip_interior_y)
+    assert np.allclose(
+        strip[:, 2],
+        [
+            measurements.west_wall_floor_strip_bottom_height,
+            measurements.west_wall_floor_strip_top_height,
+        ],
+    )
+
+
+# %% coffee table and desk legs
+
+
+def test_coffee_table_surface_lies_at_its_measured_height(
+    kitchen: KitchenEnvironment, kitchen_world: World
+) -> None:
+    """
+    The top face of the coffee table plate lies at its measured height.
+    """
+    bounds = collision_world_bounds(kitchen_world, "coffee_table")
+
+    assert np.isclose(bounds[1, 2], kitchen.measurements.coffee_table_surface_height)
+
+
+def test_desk_stands_on_two_legs_that_reach_the_plate(kitchen_world: World) -> None:
+    """
+    The desk has two legs, each from the floor to the underside of the plate.
+    """
+    desk = kitchen_world.get_semantic_annotation_by_name("desk")
+    plate = collision_world_bounds(kitchen_world, "desk")
+    leg_names = {leg.name.name for leg in desk.legs}
+
+    assert leg_names == {"desk_leg_0", "desk_leg_1"}
+    for leg_name in leg_names:
+        leg = collision_world_bounds(kitchen_world, leg_name)
+        assert np.allclose(leg[:, 2], [0.0, plate[0, 2]])

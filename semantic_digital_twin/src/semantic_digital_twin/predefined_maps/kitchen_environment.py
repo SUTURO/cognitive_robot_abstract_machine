@@ -767,7 +767,7 @@ class KitchenMeasurements:
     """
     Nominal return endpoint toward the adjacent wall along root X in metres.
     """
-    refrigerator_left_x: float = 0.545
+    refrigerator_left_x: float = 0.585
     """
     Root X coordinate of the refrigerator side facing the refrigerator wall in metres.
     """
@@ -871,6 +871,10 @@ class KitchenMeasurements:
     """
     Coffee table centre along root Y in metres.
     """
+    coffee_table_surface_height: float = 0.433
+    """
+    Height of the top face of the coffee table plate in metres.
+    """
     cupboard_center_x: float = 4.773
     """
     Cupboard carcass centre along root X in metres; its open front faces root -X.
@@ -904,11 +908,11 @@ class KitchenMeasurements:
     """
     Observed room-facing plane of the section that projects from the west wall in metres.
     """
-    west_wall_projection_start_x: float = 1.40
+    west_wall_projection_start_x: float = 1.305
     """
     Root X coordinate where the projecting section of the west wall starts in metres.
     """
-    west_wall_projection_end_x: float = 3.80
+    west_wall_projection_end_x: float = 3.765
     """
     Root X coordinate where the projecting section of the west wall ends in metres.
     """
@@ -931,6 +935,60 @@ class KitchenMeasurements:
     west_wall_panel_top_height: float = 0.94
     """
     Height of the upper edge of the panel below the projecting section in metres.
+    """
+    west_wall_floor_strip_interior_y: float = 6.384
+    """
+    Observed room-facing plane of the strip along the floor between the panel and the
+    curved corner in metres.
+    """
+    west_wall_floor_strip_end_x: float = 4.28
+    """
+    Root X coordinate where the strip along the floor meets the curved corner in metres.
+    """
+    west_wall_floor_strip_bottom_height: float = 0.07
+    """
+    Height of the lower edge of the strip along the floor in metres.
+    """
+    west_wall_floor_strip_top_height: float = 0.255
+    """
+    Height of the upper edge of the strip along the floor in metres.
+    """
+    south_wall3_face: WallProfile = field(
+        default_factory=lambda: WallProfile(-0.2049, -0.0297, reference_y=-1.60)
+    )
+    """
+    Observed room-facing plane of the partition between the refrigerator wall return and
+    the door.
+    """
+    south_wall6_face: WallProfile = field(default_factory=lambda: WallProfile(-0.2223))
+    """
+    Observed room-facing plane of the straight part of the partition behind the desk.
+    """
+    south_wall6_bend_y: float = 1.80
+    """
+    Root Y coordinate where the partition behind the desk bends in metres.
+    """
+    south_wall6_upper_face: WallProfile = field(
+        default_factory=lambda: WallProfile(-0.2222, -0.0392, reference_y=1.80)
+    )
+    """
+    Observed room-facing plane of the partition behind the desk past its bend.
+    """
+    south_wall7_face: WallProfile = field(
+        default_factory=lambda: WallProfile(-0.3143, 0.0335, reference_y=4.15)
+    )
+    """
+    Observed room-facing plane of the partition beside the cooking table.
+    """
+    middle_wall_face: WallProfile = field(
+        default_factory=lambda: WallProfile(2.2674, -0.0268, reference_y=3.75)
+    )
+    """
+    Observed plane of the middle partition that faces the dining table.
+    """
+    middle_wall_thickness: float = 0.03
+    """
+    Thickness of the middle partition, observed at its upper edge, in metres.
     """
     south_door_lower_jamb_center_y: float = -0.665
     """
@@ -1037,6 +1095,42 @@ class KitchenEnvironment(WorldSource):
             ),
         )
 
+    @staticmethod
+    def _create_partition(
+        *,
+        world: World,
+        name: str,
+        face: WallProfile,
+        start_y: float,
+        end_y: float,
+        thickness: float = 0.05,
+        height: float = 1.00,
+    ) -> Wall:
+        """
+        Add a partition wall whose face towards root +X follows a measured line.
+
+        :param world: The world to add the wall to.
+        :param name: Name of the wall.
+        :param face: Measured line of the face towards root +X.
+        :param start_y: Root Y coordinate where the wall starts, in metres.
+        :param end_y: Root Y coordinate where the wall ends, in metres.
+        :param thickness: Wall thickness in metres.
+        :param height: Wall height in metres.
+        :return: The created wall.
+        """
+        center_y = (start_y + end_y) / 2
+        yaw = -np.arctan(face.along_wall_slope)
+        world_T_face = HomogeneousTransformationMatrix.from_xyz_rpy(
+            x=face.coordinate_at(center_y), y=center_y, yaw=yaw
+        )
+        return Wall.create_with_new_body_in_world(
+            world=world,
+            name=name,
+            world_root_T_self=world_T_face
+            @ HomogeneousTransformationMatrix.from_xyz_rpy(x=-thickness / 2),
+            scale=Scale(thickness, (end_y - start_y) / np.cos(yaw), height),
+        )
+
     def _build_environment_walls(self, world: World) -> None:
         """
         Builds and configures the environment walls for a given world.
@@ -1111,13 +1205,12 @@ class KitchenEnvironment(WorldSource):
                 self.measurements.south_door_lower_jamb_center_y
                 + door_jamb_thickness / 2
             )
-            south_wall3 = Wall.create_with_new_body_in_world(
+            self._create_partition(
                 world=world,
                 name="south_wall3",
-                world_root_T_self=HomogeneousTransformationMatrix.from_xyz_rpy(
-                    x=-0.29, y=(south_wall3_start_y + south_wall3_end_y) / 2
-                ),
-                scale=Scale(x=0.05, y=south_wall3_end_y - south_wall3_start_y, z=1.00),
+                face=self.measurements.south_wall3_face,
+                start_y=south_wall3_start_y,
+                end_y=south_wall3_end_y,
             )
 
             south_wall4 = Wall.create_with_new_body_in_world(
@@ -1147,24 +1240,29 @@ class KitchenEnvironment(WorldSource):
                 - door_jamb_thickness / 2
             )
             south_wall6_end_y = 3.175
-            south_wall6 = Wall.create_with_new_body_in_world(
+            self._create_partition(
                 world=world,
                 name="south_wall6",
-                world_root_T_self=HomogeneousTransformationMatrix.from_xyz_rpy(
-                    x=-0.29025, y=(south_wall6_start_y + south_wall6_end_y) / 2
-                ),
-                scale=Scale(0.05, south_wall6_end_y - south_wall6_start_y, 1.00),
+                face=self.measurements.south_wall6_face,
+                start_y=south_wall6_start_y,
+                end_y=self.measurements.south_wall6_bend_y,
+            )
+            self._create_partition(
+                world=world,
+                name="south_wall6_upper",
+                face=self.measurements.south_wall6_upper_face,
+                start_y=self.measurements.south_wall6_bend_y,
+                end_y=south_wall6_end_y,
             )
 
             south_wall7_start_y = 4.025
             west_wall_interior_y = self.measurements.west_wall_interior_y
-            south_wall7 = Wall.create_with_new_body_in_world(
+            self._create_partition(
                 world=world,
                 name="south_wall7",
-                world_root_T_self=HomogeneousTransformationMatrix.from_xyz_rpy(
-                    x=-0.29025, y=(south_wall7_start_y + west_wall_interior_y) / 2
-                ),
-                scale=Scale(0.05, west_wall_interior_y - south_wall7_start_y, 1.00),
+                face=self.measurements.south_wall7_face,
+                start_y=south_wall7_start_y,
+                end_y=west_wall_interior_y,
             )
 
             east_wall = Wall.create_with_new_body_in_world(
@@ -1178,13 +1276,13 @@ class KitchenEnvironment(WorldSource):
                 scale=Scale(0.05, self.measurements.window_wall.interior_x, 3.00),
             )
 
-            middle_wall = Wall.create_with_new_body_in_world(
+            self._create_partition(
                 world=world,
                 name="middle_wall",
-                world_root_T_self=HomogeneousTransformationMatrix.from_xyz_rpy(
-                    x=2.20975, y=5.00
-                ),
-                scale=Scale(0.05, 2.67, 1.00),
+                face=self.measurements.middle_wall_face,
+                start_y=3.665,
+                end_y=6.335,
+                thickness=self.measurements.middle_wall_thickness,
             )
 
             west_wall_start_x = -0.29
@@ -1216,6 +1314,14 @@ class KitchenEnvironment(WorldSource):
                     self.measurements.west_wall_panel_interior_y,
                     0.0,
                     self.measurements.west_wall_panel_top_height,
+                ),
+                (
+                    "west_wall_floor_strip",
+                    self.measurements.west_wall_panel_end_x,
+                    self.measurements.west_wall_floor_strip_end_x,
+                    self.measurements.west_wall_floor_strip_interior_y,
+                    self.measurements.west_wall_floor_strip_bottom_height,
+                    self.measurements.west_wall_floor_strip_top_height,
                 ),
             ]:
                 Wall.create_with_new_body_in_world(
@@ -2470,24 +2576,45 @@ class KitchenEnvironment(WorldSource):
             for shape in desk.root.visual.shapes:
                 shape.color = desk_color
 
-            leg_scale = Scale(0.04, 0.04, desk_height - desk_plate_thickness)
-            x_offset, y_offset, z_position = (
-                (desk_length / 2) - 0.02,
-                (desk_width / 2) - 0.02,
-                -(desk_plate_thickness / 2) - (leg_scale.z / 2),
+            foot_scale = Scale(0.54, 0.072, 0.025)
+            column_scale = Scale(
+                0.07,
+                0.043,
+                desk_height - desk_plate_thickness / 2 - foot_scale.z,
             )
-            for i, (sx, sy) in enumerate([(1, 1), (1, -1), (-1, 1), (-1, -1)]):
-                leg = Leg.create_with_new_body_in_world(
-                    world=world,
-                    name=f"desk_leg_{i}",
-                    world_root_T_self=desk_pose
-                    @ HomogeneousTransformationMatrix.from_xyz_rpy(
-                        x=sx * x_offset, y=sy * y_offset, z=z_position
-                    ),
-                    scale=leg_scale,
+            desk_leg_x_offset, desk_leg_y_offset = -0.015, 0.512
+            for i, side in enumerate([1, -1]):
+                leg_body = Body(name=PrefixedName(f"desk_leg_{i}"))
+                leg_geometry = ShapeCollection(
+                    [
+                        Box(
+                            scale=scale,
+                            color=desk_color,
+                            origin=HomogeneousTransformationMatrix.from_xyz_rpy(
+                                z=center_z, reference_frame=leg_body
+                            ),
+                        )
+                        for scale, center_z in [
+                            (foot_scale, foot_scale.z / 2),
+                            (column_scale, foot_scale.z + column_scale.z / 2),
+                        ]
+                    ],
+                    reference_frame=leg_body,
                 )
-                for shape in leg.root.visual.shapes:
-                    shape.color = desk_color
+                leg_body.collision, leg_body.visual = leg_geometry, leg_geometry
+                world.add_connection(
+                    FixedConnection(
+                        parent=desk.root,
+                        child=leg_body,
+                        parent_T_connection_expression=HomogeneousTransformationMatrix.from_xyz_rpy(
+                            x=desk_leg_x_offset,
+                            y=side * desk_leg_y_offset,
+                            z=-desk_height,
+                        ),
+                    )
+                )
+                leg = Leg(root=leg_body, name=PrefixedName(f"desk_leg_{i}"))
+                world.add_semantic_annotation(leg)
                 desk.add(leg)
 
             # %% Modular cooking table
@@ -2655,8 +2782,9 @@ class KitchenEnvironment(WorldSource):
         Add a white coffee table with a middle shelf, a floor plate and side walls that
         close its short ends and part of its long sides.
         """
-        length, width, height = 0.37, 0.91, 0.44
-        thick, color = 0.02, Color.WHITE()
+        length, width, thick = 0.37, 0.91, 0.02
+        color = Color.WHITE()
+        height = self.measurements.coffee_table_surface_height - thick / 2
         pose = HomogeneousTransformationMatrix.from_xyz_rpy(
             x=self.measurements.coffee_table_center_x,
             y=self.measurements.coffee_table_center_y,
