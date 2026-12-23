@@ -73,7 +73,10 @@ from coraplex.robot_plans.actions.core.pick_up import (
     PickUpAction,
     ReachAction,
 )
-from coraplex.robot_plans.actions.core.placing import PlaceAction
+from coraplex.robot_plans.actions.core.placing import (
+    ForwardReachingPlaceAction,
+    PlaceAction,
+)
 from coraplex.robot_plans.actions.core.screwing import (
     InsertScrewAction,
     ScrewByHandAction,
@@ -624,6 +627,15 @@ def _manipulation_cases() -> list[ActionRoundTripCase]:
                 GraspingAction(
                     grasp_candidate=_milk(world).grasp_candidates()[0], arm=_arm(world)
                 )
+            ],
+        ),
+        ActionRoundTripCase(
+            node_type=ForwardReachingPlaceAction,
+            build_nodes=lambda world: [
+                _pick_up(world),
+                ForwardReachingPlaceAction(
+                    arm=_arm(world), graspable=_milk(world), goal_pose=_pose(world)
+                ),
             ],
         ),
         ActionRoundTripCase(
