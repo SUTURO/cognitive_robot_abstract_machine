@@ -84,6 +84,7 @@ from semantic_digital_twin.robots.robot_part_mixins import (
     HasInputSource,
     HasLeftRightArm,
     HasSensors,
+    HasTwoFingers,
     RobotPartMixin,
     TGenericEndEffector,
     TGenericInputSource,
@@ -108,6 +109,7 @@ from semantic_digital_twin.world_description.connection_properties import JointS
 from semantic_digital_twin.world_description.connections import (
     ActiveConnection,
     ActiveConnection1DOF,
+    Connection6DoF,
     FixedConnection,
     ScrewAxisConnection,
     WheeledDrive,
@@ -1022,6 +1024,69 @@ class EndEffector(AbstractRobotPart, ABC):
             and isinstance(entity, Body)
             and entity.has_collision()
         ]
+
+    @property
+    def enclosed_bodies(self) -> list[Body]:
+        """
+        :return: The bodies with collision of every freely movable object this gripper
+            encloses a part of, such as an object held by friction alone, which unlike
+            :attr:`held_bodies` hangs below no tool frame.
+        """
+        if not self.bodies_with_collision:
+            return []
+        gripper_box = self.bounding_box_collection_in_frame(
+            reference_frame=self.tool_frame
+        ).bounding_box()
+        enclosed_bodies = []
+        for connection in self._world.get_connections_by_type(
+            connection_type=Connection6DoF
+        ):
+            bodies = self._loose_object_bodies(connection=connection)
+            if any(
+                self._encloses(body=body, gripper_box=gripper_box) for body in bodies
+            ):
+                enclosed_bodies.extend(bodies)
+        return enclosed_bodies
+
+    def _loose_object_bodies(self, *, connection: Connection6DoF) -> list[Body]:
+        """
+        :param connection: The connection that makes an object freely movable.
+        :return: The bodies with collision of that object, where what lies loose on it
+            is an object of its own; none if the object is the robot of this gripper.
+        """
+        branch = self._world.get_kinematic_structure_entities_of_branch(
+            root=connection.child
+        )
+        if self.root in branch:
+            return []
+        return [
+            entity
+            for entity in branch
+            if isinstance(entity, Body)
+            and entity.has_collision()
+            and entity.get_first_parent_connection_of_type(
+                connection_type=Connection6DoF
+            )
+            is connection
+        ]
+
+    def _encloses(self, *, body: Body, gripper_box: VolumetricBoundingBox) -> bool:
+        """
+        :param body: A body that is no part of this gripper.
+        :param gripper_box: The bounding box of this gripper, in :attr:`tool_frame`.
+        :return: Whether the centre of the body lies within the box or a part of the body
+            is between the two fingertips of this gripper.
+        """
+        body_box = body.collision.bounding_box_collection_in_frame(
+            reference_frame=self.tool_frame
+        ).bounding_box()
+        if gripper_box.intersection_with(other=body_box) is None:
+            return False
+        if gripper_box.contains(point=body_box.center):
+            return True
+        return isinstance(self, HasTwoFingers) and self.fingertips.is_body_between_tips(
+            body=body
+        )
 
 
 @dataclass(eq=False, kw_only=True)

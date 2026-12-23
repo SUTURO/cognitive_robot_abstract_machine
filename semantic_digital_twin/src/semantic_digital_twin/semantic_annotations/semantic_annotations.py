@@ -34,9 +34,12 @@ from semantic_digital_twin.exceptions import (
     MissingSemanticAnnotationError,
     MissingMovableJointError,
 )
-from semantic_digital_twin.reasoning.predicates import InsideOf
+from semantic_digital_twin.reasoning.predicates import InsideOf, SupportedBy
 from semantic_digital_twin.robots.exceptions import MissingMobileBaseError
-from semantic_digital_twin.robots.robot_part_mixins import HasMobileBase
+from semantic_digital_twin.robots.robot_part_mixins import (
+    HasMobileBase,
+    HasTwoFingers,
+)
 from semantic_digital_twin.semantic_annotations.part_whole.relationship_marker import (
     IsPartWholeRelationship,
 )
@@ -887,7 +890,7 @@ class Floor(HasSupportingSurface):
         :param margin: How far, beyond its radius, the base is to keep from obstacles.
         :return: The free space above this floor that the robot's base can stand in,
             kept clear of every obstacle up to the robot's height by the base's radius
-            and ``margin``.
+            and ``margin``. What the robot carries in its grippers is no obstacle.
         :raises MissingMobileBaseError: If the robot has no mobile base.
         """
         if not isinstance(robot, HasMobileBase):
@@ -899,7 +902,34 @@ class Floor(HasSupportingSurface):
             .bounding_box()
             .scale.z,
             bloat_obstacles=robot.mobile_base.base_radius + margin,
+            excluded_bodies=self._carried_bodies(robot=robot),
         )
+
+    def _carried_bodies(self, *, robot: AbstractRobot) -> list[Body]:
+        """
+        :param robot: A robot standing on this floor.
+        :return: The bodies the robot's grippers enclose, except for a gripper that
+            closes around something standing on a floor, such as a table; none if a
+            floor has no shape that tells what stands on it.
+        """
+        floors = [
+            floor.root
+            for floor in self._world.get_semantic_annotations_by_type(
+                semantic_annotation_type=Floor
+            )
+        ]
+        if not all(floor.has_collision() for floor in floors):
+            return []
+        carried_bodies = []
+        for end_effector in robot.all_end_effectors:
+            enclosed_bodies = end_effector.enclosed_bodies
+            if not any(
+                body is floor or SupportedBy(supported=body, supporting=floor)()
+                for floor in floors
+                for body in enclosed_bodies
+            ):
+                carried_bodies.extend(enclosed_bodies)
+        return carried_bodies
 
     @classmethod
     def create_with_new_body_from_polytope_in_world(
@@ -1255,6 +1285,50 @@ class Cup(HasHandle, HasRim, DrinkingContainer, IsPerceivable):
     """
     A cup.
     """
+
+    def default_grasp_candidates(self) -> list[GraspCandidate]:
+        """
+        Unlike :meth:`~semantic_digital_twin.semantic_annotations.mixins.HasDrawnGraspsByDefault.default_grasp_candidates`,
+        grasps around the middle of the cup from evenly spaced sides, if it is graspable
+        from the side.
+
+        :raises NoGraspGeometry: If the cup has no shape, or is not graspable from the
+            side and has no wall to pinch.
+        """
+        if not self.is_graspable_from_the_side():
+            return super().default_grasp_candidates()
+        middle = Point3Dimensional.from_iterable(
+            data=self.grasp_surface().bounds.mean(axis=0)
+        )
+        return [
+            GraspCandidate(
+                graspable=self,
+                grasp_pose=Pose3Dimensional(
+                    position=middle,
+                    orientation=grasp.grasp_pose.orientation,
+                    reference_frame=self.root,
+                ),
+            )
+            for grasp in IsGraspable.default_grasp_candidates(self)
+        ]
+
+    def is_graspable_from_the_side(self) -> bool:
+        """
+        :return: Whether every two-finger gripper in the world opens wide enough for the
+            cup and the cup lies in no drawer.
+        """
+        width = max(self.grasp_surface().extents[:2])
+        return all(
+            width <= gripper.separation_when_open
+            for gripper in self._world.get_semantic_annotations_by_type(
+                semantic_annotation_type=HasTwoFingers
+            )
+        ) and not any(
+            InsideOf(body=self.root, other=drawer.root)()
+            for drawer in self._world.get_semantic_annotations_by_type(
+                semantic_annotation_type=Drawer
+            )
+        )
 
 
 @dataclass(eq=False, kw_only=True)

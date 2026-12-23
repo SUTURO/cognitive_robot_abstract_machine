@@ -56,6 +56,9 @@ from semantic_digital_twin.robots.exceptions import (
     UndeclaredTopicError,
 )
 from semantic_digital_twin.robots.input_source import InputSource
+from semantic_digital_twin.world_description.shape_collection import (
+    BoundingBoxCollection,
+)
 
 if TYPE_CHECKING:
     from rclpy.node import Node
@@ -208,6 +211,25 @@ class Fingertips:
         """
         thumb, finger = (self._bounding_box(tip=tip).center for tip in self.both)
         return thumb.midpoint(other=finger)
+
+    # %% what is between them
+
+    def is_body_between_tips(self, *, body: Body) -> bool:
+        """
+        :param body: A body that is no part of the gripper.
+        :return: Whether any part of the body's collision surface lies between the tips
+            or at them.
+        """
+        box_around_tips = BoundingBoxCollection(
+            shapes=[self._bounding_box(tip=tip) for tip in self.both],
+            reference_frame=self.tool_frame,
+        ).bounding_box()
+        return any(
+            box_around_tips.intersects_surface(
+                mesh=shape.mesh_in_frame(target_frame=self.tool_frame)
+            )
+            for shape in body.collision
+        )
 
     # %% how wide they stand
 

@@ -3,6 +3,7 @@ Tests of the grasp candidates semantic annotations offer by default.
 """
 
 from dataclasses import dataclass
+from enum import Enum
 
 import numpy as np
 from numpy.typing import NDArray
@@ -47,7 +48,9 @@ from semantic_digital_twin.semantic_annotations.natural_language import (
 from semantic_digital_twin.semantic_annotations.semantic_annotations import (
     Bowl,
     Cabinet,
+    Cup,
     Dishwasher,
+    Drawer,
     Floor,
     Handle,
     Milk,
@@ -78,6 +81,7 @@ from semantic_digital_twin.world_description.shape_collection import ShapeCollec
 from semantic_digital_twin.world_description.world_entity import Body
 
 from ._statements import allowed_intervals
+from .test_grasp_trials import in_world
 
 # %% fixtures
 
@@ -421,6 +425,246 @@ def test_a_container_without_a_rim_is_pinched_as_far_into_its_rim_depth_as_asked
     assert allowed["height"].simple_sets[-1].upper == pytest.approx(
         1 - rim_fraction.lower * rim_depth_fraction
     )
+
+
+# %% cup grasp poses
+
+
+class CupMeasure(float, Enum):
+    """
+    The measures all synthetic cups share, in meters.
+    """
+
+    HEIGHT = 0.07
+    """
+    How tall a cup is.
+    """
+
+    WALL_THICKNESS = 0.004
+    """
+    How thick the wall of a cup is.
+    """
+
+
+def _cup(*, diameter: float, stretch: float = 1.0) -> Cup:
+    """
+    :param diameter: How wide the cup is along its y-axis, in meters.
+    :param stretch: How many times as wide the cup is along its x-axis.
+    :return: A cup without a rim or handle of its own, standing on the origin of its
+        body, whose wall is a tube with vertices all along its height.
+    """
+    wall = trimesh.creation.annulus(
+        r_min=diameter / 2 - CupMeasure.WALL_THICKNESS,
+        r_max=diameter / 2,
+        height=CupMeasure.HEIGHT,
+    ).subdivide()
+    wall.apply_scale([stretch, 1.0, 1.0])
+    wall.apply_translation([0.0, 0.0, CupMeasure.HEIGHT / 2])
+    return in_world(Cup, wall, "cup")
+
+
+@pytest.fixture
+def wide_cup() -> Cup:
+    """
+    A cup that is wider than it is tall, but still fits between the fingers.
+    """
+    return _cup(diameter=0.08)
+
+
+def test_a_cup_is_grasped_from_the_side_around_its_middle(wide_cup: Cup) -> None:
+    """
+    Every grasp holds the middle of the cup, half its height above the origin of its
+    body, and both the approach and the closing run level.
+    """
+    grasps = wide_cup.grasp_candidates()
+
+    assert grasps
+    for grasp in grasps:
+        np.testing.assert_allclose(
+            grasp.grasp_pose.to_np()[:3, 3], [0, 0, CupMeasure.HEIGHT / 2], atol=1e-9
+        )
+        np.testing.assert_allclose(
+            np.abs(axes_of(grasp.grasp_pose)[:, 2]), [0, 0, 1], atol=1e-9
+        )
+
+
+def test_a_cup_is_approached_from_evenly_spaced_sides(wide_cup: Cup) -> None:
+    """
+    Neighbouring grasps are equally far apart, all the way around the cup.
+    """
+    approaches = np.array(
+        [axes_of(grasp.grasp_pose)[:, 0][:2] for grasp in wide_cup.grasp_candidates()]
+    )
+
+    angles = np.sort(np.arctan2(approaches[:, 1], approaches[:, 0]))
+    assert len(angles) == wide_cup.grasp_candidate_count
+    np.testing.assert_allclose(
+        np.diff(angles), 2 * np.pi / wide_cup.grasp_candidate_count, atol=1e-9
+    )
+
+
+# %% cups that cannot be grasped from the side
+
+
+def assert_pinched_at_the_top_of_the_wall(
+    cup: Cup, *, grasps: list[GraspCandidate]
+) -> None:
+    """
+    Assert that every grasp comes from above and holds the wall of the cup where an open
+    container without a rim of its own is pinched.
+
+    :param cup: The cup grasped.
+    :param grasps: The grasps the cup offers.
+    """
+    allowed = allowed_intervals(PinchTheTopOfAWall().statement(graspable=cup))
+    lowest, highest = cup.grasp_surface().bounds
+    assert len(grasps) == cup.grasp_candidate_count
+    for grasp in grasps:
+        height = grasp.grasp_pose.to_np()[2, 3] - lowest[2]
+        assert allowed["height"].contains(item=height / (highest[2] - lowest[2]))
+        approach = axes_of(grasp.grasp_pose)[:, 0]
+        assert -approach[2] >= np.cos(allowed["pitch"].simple_sets[-1].upper)
+
+
+def assert_grasped_from_the_side(cup: Cup) -> None:
+    """
+    Assert that the cup offers all its grasps and that each approaches it level.
+
+    :param cup: The cup grasped.
+    """
+    grasps = cup.grasp_candidates()
+    assert len(grasps) == cup.grasp_candidate_count
+    for grasp in grasps:
+        assert axes_of(grasp.grasp_pose)[2, 0] == pytest.approx(0.0, abs=1e-9)
+
+
+def put_into_world(cup: Cup, *, world: World) -> Cup:
+    """
+    :param cup: A cup in a world of its own.
+    :param world: The world with the robots that are to grasp the cup.
+    :return: The cup, now in ``world``.
+    """
+    world.merge_world(other=cup._world)
+    [cup] = world.get_semantic_annotations_by_type(semantic_annotation_type=Cup)
+    return cup
+
+
+def test_a_cup_only_the_wider_gripper_fits_around_is_grasped_from_the_side_by_it(
+    pr2_world_copy: World, hsr_world_copy: World
+) -> None:
+    """
+    The HSR opens its gripper wider than the cup, the PR2 does not.
+    """
+    diameter = 0.1
+
+    assert_grasped_from_the_side(
+        put_into_world(_cup(diameter=diameter), world=hsr_world_copy)
+    )
+    cup = put_into_world(_cup(diameter=diameter), world=pr2_world_copy)
+    assert_pinched_at_the_top_of_the_wall(cup, grasps=cup.grasp_candidates())
+
+
+def test_a_cup_has_to_fit_every_gripper_in_its_world(
+    pr2_world_copy: World, hsr_world_copy: World
+) -> None:
+    """
+    The cup does not know which of the two robots is going to grasp it.
+    """
+    hsr_world_copy.merge_world(other=pr2_world_copy)
+
+    cup = put_into_world(_cup(diameter=0.1), world=hsr_world_copy)
+
+    assert_pinched_at_the_top_of_the_wall(cup, grasps=cup.grasp_candidates())
+
+
+def test_a_cup_too_wide_in_one_direction_is_pinched_at_the_top_of_its_wall(
+    pr2_world_copy: World,
+) -> None:
+    """
+    The PR2 could close its fingers across the cup, but not along it.
+    """
+    cup = put_into_world(_cup(diameter=0.08, stretch=1.5), world=pr2_world_copy)
+
+    assert_pinched_at_the_top_of_the_wall(cup, grasps=cup.grasp_candidates())
+
+
+def create_cup_at_a_drawer(*, height_above_the_bottom: float) -> Cup:
+    """
+    :param height_above_the_bottom: How far the cup stands above the bottom of the
+        drawer, in meters.
+    :return: A cup narrow enough to be grasped from the side, in a world with an open
+        drawer whose walls are 10 cm high.
+    """
+    drawer_scale = Scale(x=0.4, y=0.4, z=0.1)
+    world = World.create_with_root_body()
+    with world.modify_world():
+        Drawer.create_with_new_body_in_world(
+            name="drawer", world=world, scale=drawer_scale
+        )
+    world.merge_world_at_pose(
+        other=_cup(diameter=0.08)._world,
+        pose=HomogeneousTransformationMatrix3Dimensional.from_xyz_rpy(
+            z=height_above_the_bottom - drawer_scale.z / 2
+        ),
+    )
+    [cup] = world.get_semantic_annotations_by_type(semantic_annotation_type=Cup)
+    return cup
+
+
+@pytest.mark.parametrize(
+    "height_above_the_bottom", [0.01, 0.04], ids=["at the bottom", "raised"]
+)
+def test_a_cup_mostly_in_a_drawer_is_pinched_at_the_top_of_its_wall(
+    height_above_the_bottom: float,
+) -> None:
+    """
+    The walls of the drawer are where a level gripper would have to be.
+    """
+    cup = create_cup_at_a_drawer(height_above_the_bottom=height_above_the_bottom)
+
+    assert_pinched_at_the_top_of_the_wall(cup, grasps=cup.grasp_candidates())
+
+
+@pytest.mark.parametrize(
+    "height_above_the_bottom", [0.08, 0.2], ids=["at the walls", "far above"]
+)
+def test_a_cup_mostly_above_a_drawer_is_grasped_from_the_side(
+    height_above_the_bottom: float,
+) -> None:
+    """
+    The middle of the cup, where it is grasped, is above the walls of the drawer.
+    """
+    assert_grasped_from_the_side(
+        create_cup_at_a_drawer(height_above_the_bottom=height_above_the_bottom)
+    )
+
+
+# %% cups with a part they are grasped at
+
+
+def test_a_cup_with_a_handle_is_grasped_at_its_handle() -> None:
+    """
+    The handle takes precedence over grasping the cup from the side.
+    """
+    mug = _mug(with_handle=True)
+    cup = Cup(root=mug.root, handle=mug.handle)
+
+    grasps = cup.grasp_candidates()
+
+    assert grasps
+    assert all(grasp.graspable is cup.handle for grasp in grasps)
+
+
+def test_a_cup_with_a_rim_is_grasped_at_its_rim(bowl: Bowl) -> None:
+    """
+    The rim takes precedence over grasping the cup from the side.
+    """
+    cup = Cup(root=bowl.root, rim=bowl.rim)
+
+    grasps = cup.grasp_candidates()
+
+    assert grasps
+    assert all(grasp.graspable is cup.rim for grasp in grasps)
 
 
 # %% cutlery grasp poses
