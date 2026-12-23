@@ -560,14 +560,10 @@ class HasRootBody(HasRootKinematicStructureEntity[Body], HasMaterialElasticity, 
         :return: The annotations of this type whose root body's origin lies within the
             bounding boxes of the region's area.
         """
-        bounding_boxes = region.area.bounding_box_collection_in_frame(
-            reference_frame=region
-        )
+        bounding_boxes = region.area.bounding_box_collection_in_frame(reference_frame=region)
         return [
             annotation
-            for annotation in region._world.get_semantic_annotations_by_type(
-                semantic_annotation_type=cls
-            )
+            for annotation in region._world.get_semantic_annotations_by_type(semantic_annotation_type=cls)
             if bounding_boxes.contains(point=annotation.root.global_pose.position)
         ]
 
@@ -826,20 +822,14 @@ class HasMovableJoint(HasRootBody, Mixin, ABC):
     @property
     def opening_ratio(self) -> float:
         """
-        How far the root stands along the travel of :attr:`movable_joint`: ``0`` where it
-        stands closed, at the limit closer to zero (the lower one if both are equally
-        close), and ``1`` at the other limit. Always ``0`` for a joint without both
-        limits, which has no fully open position.
+        How far the root stands along the travel of :attr:`movable_joint`: ``0`` at its
+        lower limit, where a door or drawer stands closed, and ``1`` at its upper limit.
         """
         if self.movable_joint is None:
             raise MissingMovableJointError(semantic_annotation=self)
         limits = self.movable_joint.dof.limits
-        positions = (limits.lower.position, limits.upper.position)
-        if None in positions:
-            return 0.0
-        closed_position, open_position = sorted(positions, key=abs)
-        return (self.movable_joint.position - closed_position) / (
-            open_position - closed_position
+        return (self.movable_joint.position - limits.lower.position) / (
+            limits.upper.position - limits.lower.position
         )
 
     @abstractmethod

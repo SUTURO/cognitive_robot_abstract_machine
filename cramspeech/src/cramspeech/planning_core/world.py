@@ -181,7 +181,7 @@ class WorldGraph:
 @dataclass(frozen=True, kw_only=True)
 class WorldSnapshot:
     """
-    The world at the moment an instruction is given, as far as a planner may know it.
+    The world at the moment an instruction is given.
     """
 
     world_graph: WorldGraph
@@ -191,7 +191,7 @@ class WorldSnapshot:
 
     robot_location: str
     """
-    The room or place the robot stands at.
+    The identifier of the room the robot stands in.
     """
 
     open_containers: frozenset[str] = frozenset()

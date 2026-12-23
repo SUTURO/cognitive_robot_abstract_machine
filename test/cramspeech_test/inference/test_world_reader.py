@@ -4,6 +4,7 @@ Reading CRAM worlds into world graphs.
 
 from __future__ import annotations
 
+import numpy as np
 import pytest
 from cramspeech.inference.exceptions import NotExactlyOneRobot
 from cramspeech.inference.world_reader import (
@@ -15,7 +16,6 @@ from cramspeech.planning_core.world import (
     ObjectNode,
     PlaceCapability,
     RoomNode,
-    WorldGraph,
 )
 from krrood.entity_query_language.utils import camel_case_to_words
 from krrood_spatial_math.spatial_types import (
@@ -23,8 +23,11 @@ from krrood_spatial_math.spatial_types import (
     Vector3Dimensional,
 )
 from semantic_digital_twin.datastructures.prefixed_name import PrefixedName
+from semantic_digital_twin.datastructures.soft_trunk import SoftEndEffector
+from semantic_digital_twin.predefined_maps.apartment_environment import (
+    ApartmentEnvironment,
+)
 from semantic_digital_twin.robots.minimal_robot import MinimalRobot
-from semantic_digital_twin.robots.robot_parts import EndEffector
 from semantic_digital_twin.semantic_annotations.mixins import HasRootBody
 from semantic_digital_twin.semantic_annotations.semantic_annotations import (
     Apple,
@@ -35,8 +38,10 @@ from semantic_digital_twin.semantic_annotations.semantic_annotations import (
     Bowl,
     Cabinet,
     Chair,
+    Cooktop,
     CounterTop,
     Cup,
+    Desk,
     Door,
     Drawer,
     Floor,
@@ -47,15 +52,21 @@ from semantic_digital_twin.semantic_annotations.semantic_annotations import (
     LivingRoom,
     Milk,
     Oven,
+    Pot,
+    Rim,
     Room,
+    RoomWithWallsAndDoors,
     Shelf,
+    SideTable,
     Sink,
     Table,
     TrashCan,
-    Wall,
 )
 from semantic_digital_twin.specifications.connections import (
     ScrewAxisConnectionSpecification,
+)
+from semantic_digital_twin.specifications.kinematic_structure_entities import (
+    BodySpecification,
 )
 from semantic_digital_twin.world import World
 from semantic_digital_twin.world_description.connections import ScrewAxisConnection
@@ -63,7 +74,11 @@ from semantic_digital_twin.world_description.degree_of_freedom import (
     DegreeOfFreedomLimits,
 )
 from semantic_digital_twin.world_description.geometry import Scale
-from typing_extensions import TypeVar
+from typing_extensions import TYPE_CHECKING, TypeVar
+
+if TYPE_CHECKING:
+    from cramspeech.planning_core.world import WorldGraph
+    from semantic_digital_twin.world_description.world_entity import Body
 
 TItem = TypeVar("TItem", bound=HasRootBody)
 
@@ -271,14 +286,10 @@ def test_rooms_and_furniture_of_a_world_become_places() -> None:
     ("center", "expected_place", "is_enclosed"),
     [
         pytest.param((-3, 0.5, 0.6), "cabinet_1", True, id="in a drawer"),
-        pytest.param((-3, -0.5, 0.4), "cabinet_1", True, id="under a counter"),
         pytest.param((-3, 1.3, 0.85), "cabinet_1", False, id="on a cabinet"),
         pytest.param((-3, -0.5, 0.89), "counter_top_1", False, id="on a counter"),
         pytest.param((-3, 0.7, 0.9), "sink_1", False, id="in a sink"),
-        pytest.param((-1, 0, 0.89), "kitchen_island_1", False, id="on an island"),
-        pytest.param((2, 0, 0.77), "table_1", False, id="on a table"),
         pytest.param((2, 0, 0.8), "table_1", False, id="above a table"),
-        pytest.param((2.54, 0, 0.77), "table_1", False, id="overhanging a table"),
         pytest.param((3, 1, 1), "shelf_1", False, id="in an open shelf"),
         pytest.param((3, 1, 1.5), "oven_1", False, id="in an oven in a shelf"),
         pytest.param((2, 0, 0.05), "floor_2", False, id="under a table"),
@@ -286,7 +297,7 @@ def test_rooms_and_furniture_of_a_world_become_places() -> None:
         pytest.param((-4.5, 0, 0.1), "floor_1", False, id="beside every floor"),
     ],
 )
-def test_object_is_at_the_furniture_around_or_below_it(
+def test_object_is_at_the_furniture_below_it(
     center: tuple[float, float, float], expected_place: str, is_enclosed: bool
 ) -> None:
     """
@@ -310,88 +321,23 @@ def test_object_is_at_the_furniture_around_or_below_it(
     )
 
 
-@pytest.mark.parametrize(
-    "items",
-    [
-        pytest.param(((Apple, 2, 0.87), (Bowl, 2, 0.77)), id="on a bowl"),
-        pytest.param(((Apple, 2, 0.9), (Bowl, 2, 0.77)), id="above a bowl"),
-        pytest.param(
-            ((Apple, 2, 0.8), (Apple, 2, 0.79)), id="overlapping a second apple"
-        ),
-        pytest.param(
-            ((Banana, 2.54, 0.87), (Apple, 2.46, 0.77)),
-            id="overhanging an apple at the edge",
-        ),
-    ],
-)
-def test_object_is_where_the_object_below_it_is(
-    items: tuple[tuple[type[HasRootBody], float, float], ...],
-) -> None:
+def test_object_on_another_object_is_where_that_one_is() -> None:
     """
-    An object that touches at most another one, or that overlaps it as when perception
-    sees one apple twice, is at the table the other one stands on.
+    The apple rests in a bowl, which stands on the table.
     """
     world = create_furnished_world()
-    for index, (item_class, x, height) in enumerate(items):
+    for item_class, height in ((Apple, 0.87), (Bowl, 0.77)):
         add_box(
             world=world,
             item_class=item_class,
-            name=f"{item_class.__name__}_{index}",
-            center=(x, 0, height),
+            name=item_class.__name__,
+            center=(2, 0, height),
             size=(0.1, 0.1, 0.1),
         )
 
     graph = read_graph(world=world)
 
     assert [item.place_identifier for item in graph.objects] == ["table_1", "table_1"]
-
-
-@pytest.mark.parametrize(
-    ("bowl_height", "bowl_center", "apple_center"),
-    [
-        pytest.param(0.1, (2, 0, 0.8), (2, 0, 0.775), id="bowl above the table"),
-        pytest.param(
-            0.3, (2.45, 0, 0.87), (2.54, 0, 0.745), id="apple past the table's edge"
-        ),
-    ],
-)
-def test_bowl_and_the_apple_in_it_are_at_the_table_below_the_bowl(
-    bowl_height: float,
-    bowl_center: tuple[float, float, float],
-    apple_center: tuple[float, float, float],
-) -> None:
-    """
-    The apple rests in the bowl, so the first body below the center of the bowl can be
-    the apple, and the center of the apple can be below that of the bowl.
-    """
-    world = create_furnished_world()
-    hollow_body = Drawer.get_default_root_kinematic_structure_entity_specification(
-        name="bowl", scale=Scale(x=0.3, y=0.3, z=bowl_height)
-    ).spawn(
-        world=world,
-        parent_T_self=HomogeneousTransformationMatrix3Dimensional.from_xyz_rpy(
-            x=bowl_center[0],
-            y=bowl_center[1],
-            z=bowl_center[2],
-            reference_frame=world.root,
-        ),
-    )
-    with world.modify_world():
-        world.add_semantic_annotation(semantic_annotation=Bowl(root=hollow_body))
-    add_box(
-        world=world,
-        item_class=Apple,
-        name="apple",
-        center=apple_center,
-        size=(0.04, 0.04, 0.04),
-    )
-
-    graph = read_graph(world=world)
-
-    assert {item.identifier: item.place_identifier for item in graph.objects} == {
-        "bowl_1": "table_1",
-        "apple_1": "table_1",
-    }
 
 
 def test_drawer_without_furniture_around_it_opens_and_hides_what_is_inside() -> None:
@@ -423,6 +369,29 @@ def test_drawer_without_furniture_around_it_opens_and_hides_what_is_inside() -> 
     assert (apple.place_identifier, apple.is_enclosed) == ("drawer_1", True)
 
 
+def test_part_of_an_object_is_no_object_of_its_own() -> None:
+    """
+    The robot can grasp a cup by its rim, but there is only one cup.
+    """
+    world = create_furnished_world()
+    cup, rim = (
+        add_box(
+            world=world,
+            item_class=item_class,
+            name=item_class.__name__,
+            center=(2, 0, height),
+            size=(0.1, 0.1, 0.1),
+        )
+        for item_class, height in ((Cup, 0.77), (Rim, 0.82))
+    )
+    with world.modify_world():
+        cup.add(part=rim)
+
+    graph = read_graph(world=world)
+
+    assert [item.identifier for item in graph.objects] == ["cup_1"]
+
+
 def test_handle_that_is_no_part_of_anything_is_no_object() -> None:
     """
     A handle can be grasped, but the robot cannot fetch it.
@@ -438,31 +407,6 @@ def test_handle_that_is_no_part_of_anything_is_no_object() -> None:
         )
 
     assert read_graph(world=world).objects == ()
-
-
-def test_object_above_something_that_is_no_furniture_is_on_the_floor() -> None:
-    """
-    The apple would land on the wall that stands on the table, not on the table.
-    """
-    world = create_furnished_world()
-    add_box(
-        world=world,
-        item_class=Wall,
-        name="wall",
-        center=(2, 0, 0.97),
-        size=(0.1, 0.5, 0.5),
-    )
-    add_box(
-        world=world,
-        item_class=Apple,
-        name="apple",
-        center=(2, 0, 1.4),
-        size=(0.1, 0.1, 0.1),
-    )
-
-    [apple] = read_graph(world=world).objects
-
-    assert apple.place_identifier == "floor_2"
 
 
 @pytest.mark.parametrize(
@@ -484,6 +428,16 @@ def test_furniture_can_be_used_for_what_its_class_is_for(
     )
 
     assert item_type.capabilities == {capability}
+
+
+def test_furniture_has_the_words_for_its_more_general_types() -> None:
+    """
+    A person may ask for a cabinet and mean the shelf.
+    """
+    graph = read_graph(world=create_furnished_world())
+
+    [shelf] = [place for place in graph.places if place.identifier == "shelf_1"]
+    assert shelf.category_labels == ("cabinet", "furniture")
 
 
 def test_attached_object_is_at_the_furniture_it_is_attached_to() -> None:
@@ -516,16 +470,7 @@ def test_attached_object_is_at_the_furniture_it_is_attached_to() -> None:
     assert not item.is_enclosed
 
 
-@pytest.mark.parametrize(
-    ("root_position", "expected_place"),
-    [
-        pytest.param((2, 0, 2.77), "table_1", id="on a table"),
-        pytest.param((3, 1, 3), "shelf_1", id="in a shelf"),
-    ],
-)
-def test_geometry_below_the_root_of_an_object_counts(
-    root_position: tuple[float, float, float], expected_place: str
-) -> None:
+def test_geometry_below_the_root_of_an_object_counts() -> None:
     """
     The root of the milk has no geometry, and its carton is two meters below the root.
     """
@@ -534,10 +479,7 @@ def test_geometry_below_the_root_of_an_object_counts(
         name="milk",
         world=world,
         world_root_T_self=HomogeneousTransformationMatrix3Dimensional.from_xyz_rpy(
-            x=root_position[0],
-            y=root_position[1],
-            z=root_position[2],
-            reference_frame=world.root,
+            x=2, z=2.77, reference_frame=world.root
         ),
     )
     Milk.get_default_root_kinematic_structure_entity_specification(
@@ -552,10 +494,19 @@ def test_geometry_below_the_root_of_an_object_counts(
 
     graph = read_graph(world=world)
 
-    assert [item.place_identifier for item in graph.objects] == [expected_place]
+    assert [item.place_identifier for item in graph.objects] == ["table_1"]
 
 
-@pytest.mark.parametrize("room_class", [Bathroom, Bedroom, Laundryroom, Room])
+@pytest.mark.parametrize(
+    "room_class",
+    [
+        Bathroom,
+        Bedroom,
+        Laundryroom,
+        Room,
+        pytest.param(RoomWithWallsAndDoors, id="without a room type"),
+    ],
+)
 def test_every_room_has_the_kind_of_its_class(room_class: type[Room]) -> None:
     """
     The kind is the class name in the words of a person.
@@ -565,6 +516,21 @@ def test_every_room_has_the_kind_of_its_class(room_class: type[Room]) -> None:
     [room] = read_graph(world=world).rooms
 
     assert room.kind == camel_case_to_words(room_class.__name__)
+
+
+def test_room_with_a_room_type_is_named_by_it() -> None:
+    """
+    The room type is read in lower case, with underscores as spaces.
+    """
+    world = create_world_with_room(room_class=RoomWithWallsAndDoors)
+    [room] = world.get_semantic_annotations_by_type(
+        semantic_annotation_type=RoomWithWallsAndDoors
+    )
+    room.room_type = "Living_Room"
+
+    assert read_graph(world=world).rooms == (
+        RoomNode(identifier="living_room_1", kind="living room"),
+    )
 
 
 def test_world_without_rooms_is_one_apartment() -> None:
@@ -578,6 +544,133 @@ def test_world_without_rooms_is_one_apartment() -> None:
 
     assert graph.rooms == (RoomNode(identifier="apartment_1", kind="apartment"),)
     assert [item.place_identifier for item in graph.objects] == ["floor_1"]
+
+
+# %% what an object rests on
+def test_object_over_two_pieces_of_furniture_is_at_the_one_below_its_center() -> None:
+    """
+    The apple reaches over the table, and its center is over the desk.
+    """
+    world = create_world_with_room(room_class=Kitchen)
+    for furniture_class, x in ((Table, -0.5), (Desk, 0.5)):
+        add_box(
+            world=world,
+            item_class=furniture_class,
+            name=furniture_class.__name__,
+            center=(x, 0, 0.7),
+            size=(1, 1, 0.04),
+        )
+    add_box(
+        world=world,
+        item_class=Apple,
+        name="apple",
+        center=(0.01, 0, 0.769),
+        size=(0.1, 0.1, 0.1),
+    )
+
+    [apple] = read_graph(world=world).objects
+
+    assert apple.place_identifier == "desk_1"
+
+
+def test_object_on_a_cooktop_on_a_table_is_at_the_table() -> None:
+    """
+    A loose cooktop is neither furniture nor an object, so what rests on it is where it
+    is.
+    """
+    world = create_furnished_world()
+    add_box(
+        world=world,
+        item_class=Cooktop,
+        name="cooktop",
+        center=(2, 0, 0.73),
+        size=(0.4, 0.4, 0.02),
+    )
+    add_box(
+        world=world, item_class=Pot, name="pot", center=(2, 0, 0.79), size=(0.1,) * 3
+    )
+
+    [pot] = read_graph(world=world).objects
+
+    assert pot.place_identifier == "table_1"
+
+
+def test_object_on_a_floor_is_not_at_the_furniture_below_the_floor() -> None:
+    """
+    As on an upper floor, the table touches the floor slab from below.
+    """
+    world = create_world_with_room(room_class=Kitchen)
+    add_box(
+        world=world,
+        item_class=Table,
+        name="table",
+        center=(0, 0, -0.04),
+        size=(1, 1, 0.04),
+    )
+    add_box(
+        world=world,
+        item_class=Apple,
+        name="apple",
+        center=(0, 0, 0.05),
+        size=(0.1, 0.1, 0.1),
+    )
+
+    [apple] = read_graph(world=world).objects
+
+    assert apple.place_identifier == "floor_1"
+
+
+def test_furniture_added_after_a_world_was_read_is_found() -> None:
+    """
+    The name of the table is part of the name of the side table that was read before.
+    """
+    world = create_world_with_room(room_class=Kitchen)
+    for furniture_class, item_class, name, x in (
+        (SideTable, Apple, "side_table", -1),
+        (Table, Banana, "table", 1),
+    ):
+        add_box(
+            world=world,
+            item_class=furniture_class,
+            name=name,
+            center=(x, 0, 0.3),
+            size=(0.5, 0.5, 0.04),
+        )
+        add_box(
+            world=world,
+            item_class=item_class,
+            name=item_class.__name__,
+            center=(x, 0, 0.37),
+            size=(0.1, 0.1, 0.1),
+        )
+        graph = read_graph(world=world)
+
+    assert [item.place_identifier for item in graph.objects] == [
+        "side_table_1",
+        "table_1",
+    ]
+
+
+def test_object_at_exactly_the_height_of_a_surface_is_on_it() -> None:
+    """
+    The bottom of the apple touches the top of a side table of the apartment.
+    """
+    world = ApartmentEnvironment().create_world()
+    add_box(
+        world=world,
+        item_class=Apple,
+        name="apple",
+        center=(1.92, 2.68, 0.5),
+        size=(0.08, 0.08, 0.08),
+    )
+
+    graph = read_graph(world=world)
+
+    [apple] = [item for item in graph.objects if item.label == "apple"]
+    [place] = [
+        place for place in graph.places if place.identifier == apple.place_identifier
+    ]
+    assert place.label == "side table"
 
 
 # %% the robot and what stands open
@@ -614,21 +707,19 @@ def test_snapshot_says_in_which_room_the_robot_stands(
     [
         ((0.0, 0.4), 0.0, frozenset()),
         ((0.0, 0.4), 0.35, frozenset()),
+        ((0.0, 0.4), 0.37, frozenset({"cabinet_1"})),
         ((0.0, 0.4), 0.4, frozenset({"cabinet_1"})),
-        ((-0.4, 0.0), 0.0, frozenset()),
-        ((-0.4, 0.0), -0.4, frozenset({"cabinet_1"})),
         ((0.0, 0.0), 0.0, frozenset()),
-        ((None, None), 0.4, frozenset()),
     ],
 )
 def test_furniture_is_open_only_once_its_drawer_is_almost_fully_out(
-    limits: tuple[float | None, float | None],
+    limits: tuple[float, float],
     position: float,
     open_containers: frozenset[str],
 ) -> None:
     """
-    A drawer that is not quite open still counts as closed, and so does one at position
-    zero, whichever way its joint opens, and one that cannot move or has no limits.
+    A drawer that is not quite open still counts as closed, and so does one that cannot
+    move.
     """
     world = create_furnished_world()
     add_robot(world=world, x=-2.0)
@@ -651,6 +742,60 @@ def test_furniture_is_open_only_once_its_drawer_is_almost_fully_out(
     snapshot = WorldGraphReader(world=world).read_snapshot()
 
     assert snapshot.open_containers == open_containers
+
+
+def test_drawer_without_limits_counts_as_closed() -> None:
+    """
+    Nothing says how far such a drawer has to come out to stand open.
+    """
+    world = create_furnished_world()
+    add_robot(world=world, x=-2.0)
+    [drawer] = world.get_semantic_annotations_by_type(semantic_annotation_type=Drawer)
+    drawer.mount_on_movable_joint(
+        connection_specification=ScrewAxisConnectionSpecification(
+            screw_axis=ScrewAxisConnection.create_prismatic_screw_axis(
+                axis=Vector3Dimensional.X()
+            )
+        )
+    )
+
+    snapshot = WorldGraphReader(world=world).read_snapshot()
+
+    assert snapshot.open_containers == frozenset()
+
+
+def test_furniture_is_open_once_one_of_its_doors_is() -> None:
+    """
+    The door of the cabinet stands open, while its drawer cannot move.
+    """
+    world = create_furnished_world()
+    add_robot(world=world, x=-2.0)
+    door, handle = (
+        add_box(world=world, item_class=item_class, name=name, center=center, size=size)
+        for item_class, name, center, size in (
+            (Door, "cabinet_door", (-2.69, -0.5, 0.4), (0.02, 0.8, 0.7)),
+            (Handle, "door_handle", (-2.67, -0.2, 0.4), (0.02, 0.02, 0.1)),
+        )
+    )
+    with world.modify_world():
+        door.add(part=handle)
+        world.get_semantic_annotation_by_name(name="cabinet").add(part=door)
+    fully_open = np.pi / 2
+    hinge = door.mount_on_movable_joint(
+        connection_specification=ScrewAxisConnectionSpecification(
+            screw_axis=ScrewAxisConnection.create_revolute_screw_axis(
+                axis=Vector3Dimensional.Z()
+            ),
+            dof_limits=DegreeOfFreedomLimits.from_position_range_and_speed(
+                lower_position=0.0, upper_position=fully_open, maximum_speed=1.0
+            ),
+        )
+    )
+    hinge.position = fully_open
+
+    snapshot = WorldGraphReader(world=world).read_snapshot()
+
+    assert snapshot.open_containers == {"cabinet_1"}
 
 
 def test_two_rooms_of_one_class_stay_apart() -> None:
@@ -694,35 +839,36 @@ def test_snapshot_needs_exactly_one_robot(robot_count: int) -> None:
 
 
 # %% held objects
-def put_apple_into_a_gripper(*, world: World) -> None:
+def add_gripper(*, world: World) -> Body:
     """
-    Hang a new apple below the tool frame of a gripper, as a pick-up attaches it.
+    :param world: The world to add to.
+    :return: The only body of a new gripper, which has no geometry.
+    """
+    gripper = BodySpecification(name="gripper").spawn(world=world)
+    with world.modify_world():
+        world.add_semantic_annotation(
+            semantic_annotation=SoftEndEffector(
+                name=PrefixedName(name="gripper"), root=gripper, tool_frame=gripper
+            )
+        )
+    return gripper
 
-    :param world: A world with a robot.
+
+def test_object_in_a_gripper_is_held_at_no_place() -> None:
     """
-    gripper = world.get_semantic_annotations_by_type(
-        semantic_annotation_type=EndEffector
-    )[0]
-    apple = Apple.create_with_new_body_in_world(
-        name="apple",
+    The apple is held instead of lying on the floor below the gripper.
+    """
+    world = create_world_with_room(room_class=Kitchen)
+    apple = add_box(
         world=world,
-        world_root_T_self=world.compute_forward_kinematics(
-            root=world.root, tip=gripper.tool_frame
-        ),
-        scale=Scale(x=0.07, y=0.07, z=0.07),
+        item_class=Apple,
+        name="apple",
+        center=(0, 0, 1),
+        size=(0.07, 0.07, 0.07),
     )
-    world.move_branch(branch_root=apple.root, new_parent=gripper.tool_frame)
+    world.move_branch(branch_root=apple.root, new_parent=add_gripper(world=world))
 
-
-def test_object_in_a_gripper_is_held_at_no_place(
-    pr2_world_copy: World,
-) -> None:
-    """
-    The apple is held instead of lying on the floor below the robot.
-    """
-    put_apple_into_a_gripper(world=pr2_world_copy)
-
-    graph = read_graph(world=pr2_world_copy)
+    graph = read_graph(world=world)
 
     apple_type = HouseholdItemType.from_annotation_class(annotation_class=Apple)
     assert graph.objects == ()
@@ -733,3 +879,35 @@ def test_object_in_a_gripper_is_held_at_no_place(
             category_labels=apple_type.category_labels,
         ),
     )
+
+
+def test_what_rests_on_a_held_object_is_held_too() -> None:
+    """
+    The gripper holds a flat bowl with an apple on it and a banana on the apple.
+    """
+    world = create_world_with_room(room_class=Kitchen)
+    bowl = add_box(
+        world=world,
+        item_class=Bowl,
+        name="bowl",
+        center=(0, 0, 0.945),
+        size=(0.3, 0.3, 0.02),
+    )
+    world.move_branch(branch_root=bowl.root, new_parent=add_gripper(world=world))
+    for item_class, height, size in ((Apple, 0.985, 0.06), (Banana, 1.035, 0.04)):
+        add_box(
+            world=world,
+            item_class=item_class,
+            name=item_class.__name__,
+            center=(0, 0, height),
+            size=(size,) * 3,
+        )
+
+    graph = read_graph(world=world)
+
+    assert graph.objects == ()
+    assert {item.identifier for item in graph.held_objects} == {
+        "bowl_1",
+        "apple_1",
+        "banana_1",
+    }

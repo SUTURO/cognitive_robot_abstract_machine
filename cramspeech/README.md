@@ -311,8 +311,9 @@ is not downloaded again. Each voice has its own license, in its `MODEL_CARD` in
 and asks to be credited as "Jenny (Dioco)" wherever it speaks. Ryan is CC BY-NC-SA 4.0, for non-commercial use only.
 
 The tests replace the microphone, the models and Piper with stand-ins, so they need no audio
-hardware or download. One test of the world reader needs the PR2 description, and those of carrying
-out a plan need coraplex, ROS 2 and the HSR description. From the repository root:
+hardware or download. One test of the world reader needs the meshes of the `iai_apartment` package,
+and those of carrying out a plan need coraplex, ROS 2 and the HSR description. From the repository
+root:
 
 ```bash
 CRAM_ORM_BUILD=never python -m pytest test/cramspeech_test
