@@ -231,13 +231,6 @@ class NamedWorld(WorldGraphReader):
             key=lambda closure: isinstance(closure, Drawer),
         )
 
-    def is_open(self, *, closure: Door | Drawer) -> bool:
-        """
-        :param closure: A door or a drawer that moves.
-        :return: Whether it stands almost fully open.
-        """
-        return closure.opening_ratio >= self.minimum_opening_ratio
-
     def is_closed(self, *, identifier: str) -> bool:
         """
         :param identifier: The identifier of a room or a place.
@@ -246,5 +239,5 @@ class NamedWorld(WorldGraphReader):
         """
         closures = self.find_closures(identifier=identifier)
         return bool(closures) and not any(
-            self.is_open(closure=closure) for closure in closures
+            self.stands_open(closure=closure) for closure in closures
         )

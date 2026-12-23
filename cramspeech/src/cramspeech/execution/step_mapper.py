@@ -6,7 +6,6 @@ from __future__ import annotations
 
 from dataclasses import dataclass, field
 from datetime import datetime
-from enum import StrEnum
 
 from coraplex.datastructures.enums import DetectionTechnique
 from coraplex.locations.locations import NavigableLocation, ReachabilityLocation
@@ -66,29 +65,13 @@ from cramspeech.planning_core.plan_language import (
     NavigateToLocationStep,
     NavigateToPersonStep,
     OpenStep,
+    PersonReference,
     PickUpStep,
     PlaceStep,
     PlanStep,
     SayStep,
     SayToken,
 )
-
-
-# %% people
-class PersonReference(StrEnum):
-    """
-    What a plan calls people other than by their names.
-    """
-
-    OPERATOR = "operator"
-    """
-    The person who gives the instructions.
-    """
-
-    ANYBODY = "person"
-    """
-    A person nothing is known about.
-    """
 
 
 # %% turning plan steps into actions
@@ -103,7 +86,9 @@ class StepMapper:
 
     context: StatechartContext
     """
-    The world and the robot that carries out the plan. The world has rooms with floors.
+    The world and the robot that carries out the plan.
+
+    The world has rooms with floors.
     """
 
     operator: Human
@@ -720,7 +705,7 @@ class StepMapper:
             # The way around obstacles would begin where the robot stands now.
             actions = [NavigateAction(planar_goal_pose=actions[-1].planar_goal_pose)]
         for closure in closures:
-            if self.named_world.is_open(closure=closure):
+            if self.named_world.stands_open(closure=closure):
                 actions += [
                     CloseAction.from_handle(handle=closure.handle, arm=self.arm),
                     self.create_parking(),

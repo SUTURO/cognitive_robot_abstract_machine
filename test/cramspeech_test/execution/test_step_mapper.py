@@ -107,7 +107,9 @@ def map_call(
     """
     if location is not None:
         mapper.location_identifier = location
-    return mapper.create_actions(step=PlanStep.read_call(line=call))
+    step = PlanStep.read_call(line=call)
+    assert isinstance(step, PlanStep)
+    return mapper.create_actions(step=step)
 
 
 def describe_actions(actions: list[StatechartNode]) -> list[type[StatechartNode]]:

@@ -249,10 +249,13 @@ ROS 2 installation, which coraplex uses:
 from cramspeech.execution.introduction import RobotIntroduction
 from cramspeech.execution.named_world import NamedWorld
 from cramspeech.execution.step_mapper import StepMapper
+from cramspeech.planning_core.exceptions import PlanLanguageError
 from cramspeech.planning_core.plan_language import InstructionPlan, SayStep, SayToken
 
 snapshot = NamedWorld(world=world).read_snapshot()     # what the plan has to be written for
 plan = InstructionPlan.read_python_text(text=text_of_the_plan)
+if isinstance(plan, PlanLanguageError):                # the text is no plan
+    raise plan
 
 for command in plan.commands:
     mapper = StepMapper(
