@@ -1,9 +1,9 @@
 """
-The plan language: one Python call per line, with double-quoted keyword
-arguments, and a blank line between the commands of one instruction.
+The plan language: one Python call per line, with double-quoted keyword arguments, and a
+blank line between the commands of one instruction.
 
-Keywords stand in the order of the step's fields, with one space after each comma and
-none elsewhere outside the quotes. A value is a JSON string without an escaped slash.
+Keywords stand in the order of the step's fields, with a space only after each comma.
+A value is a JSON string that is not empty and has no escaped slash.
 """
 
 from __future__ import annotations
@@ -15,7 +15,7 @@ from dataclasses import MISSING, Field, asdict, dataclass, fields
 from enum import StrEnum
 
 from krrood.patterns.classproperty import classproperty
-from krrood.utils import recursive_subclasses
+from krrood.patterns.specificity_ranking import concrete_subclasses
 from typing_extensions import Any
 
 from cramspeech.planning_core.exceptions import (
@@ -199,6 +199,22 @@ class PersonFeature(StrEnum):
     """
 
 
+class PersonReference(StrEnum):
+    """
+    What a plan calls people other than by their names or a description.
+    """
+
+    OPERATOR = "operator"
+    """
+    The person who gives the instructions.
+    """
+
+    ANYBODY = "person"
+    """
+    A person nothing is known about.
+    """
+
+
 class SayToken(StrEnum):
     """
     The placeholders the robot fills in when it speaks.
@@ -331,7 +347,7 @@ class PlanStep(ABC):
                 step_class.action_name,
                 next(iter(step_class.keyword_fields())),
             ): step_class
-            for step_class in recursive_subclasses(PlanStep)
+            for step_class in concrete_subclasses(PlanStep)
         }
 
     def render_call(self) -> str:
@@ -349,10 +365,10 @@ class PlanStep(ABC):
     @classproperty
     def quoted_value_pattern(cls) -> str:
         """
-        A regular expression for an argument value: a double-quoted JSON string without
-        an escaped slash.
+        A regular expression for an argument value: a double-quoted JSON string that is
+        not empty and has no escaped slash.
         """
-        return r'"(?:[^"\\\x00-\x1f]|\\["\\bfnrt]|\\u[0-9a-fA-F]{4})*"'
+        return r'"(?:[^"\\\x00-\x1f]|\\["\\bfnrt]|\\u[0-9a-fA-F]{4})+"'
 
     @classproperty
     def argument_pattern(cls) -> re.Pattern[str]:
@@ -366,7 +382,7 @@ class PlanStep(ABC):
         """
         One line of plan text: a call with at least one keyword argument.
         """
-        argument = rf"\w+={cls.quoted_value_pattern}"
+        argument = cls.argument_pattern.pattern
         return re.compile(rf"(\w+)\(({argument}(?:, {argument})*)\)")
 
     @classmethod
@@ -379,16 +395,18 @@ class PlanStep(ABC):
         call = cls.call_pattern.fullmatch(line)
         if call is None:
             return malformed
-        action_name, argument_text = call.groups()
+        action_name, argument_text = call.group(1, 2)
         arguments = cls.argument_pattern.findall(argument_text)
         step_class = PlanStep.parse_table.get((action_name, arguments[0][0]))
         if step_class is None:
             return malformed
         values = {keyword: json.loads(value) for keyword, value in arguments}
         step_fields = step_class.keyword_fields()
+        written_keywords = [keyword for keyword, _ in arguments]
         if (
-            len(values) != len(arguments)
-            or not step_class.required_keywords() <= values.keys() <= step_fields.keys()
+            written_keywords
+            != [keyword for keyword in step_fields if keyword in values]
+            or not step_class.required_keywords() <= values.keys()
         ):
             return malformed
         vocabularies = cls.closed_keyword_enums

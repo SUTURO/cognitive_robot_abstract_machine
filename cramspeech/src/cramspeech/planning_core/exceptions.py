@@ -37,8 +37,8 @@ class MalformedPlanStatement(PlanLanguageError):
         return (
             'Write one call per line as action(keyword="value"), with an action of the '
             "plan language. Give every required keyword of the action, no keyword it does "
-            "not take, and none twice, in the order of the step's fields and with one "
-            "space after each comma. Take superlatives, features and placeholders from "
-            "the plan language, and use angle brackets only for a placeholder that is the "
-            "whole text."
+            "not take, none twice and none without a value, in the order of the step's "
+            "fields and with one space after each comma. Take superlatives, features and "
+            "placeholders from the plan language, and use angle brackets only for a "
+            "placeholder that is the whole text."
         )
