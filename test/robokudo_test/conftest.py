@@ -220,6 +220,17 @@ def isolate_blackboard() -> Iterator[None]:
     clear_blackboard()
 
 
+# %% the world perception records into
+
+
+@pytest.fixture
+def perception_world() -> World:
+    """
+    :return: A world holding nothing but the frame the camera is posed in.
+    """
+    return World.create_with_root_body(root_body_name=FrameName.WORLD)
+
+
 # %% annotator visualization output
 
 

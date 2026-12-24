@@ -6,6 +6,9 @@ from __future__ import annotations
 
 from dataclasses import dataclass, field
 
+import numpy as np
+from numpy.typing import NDArray
+
 from cramph.node import StatechartNode
 from coraplex.robot_plans.actions.base import SequentialAction
 from cramph.composites import Parallel
@@ -31,8 +34,16 @@ from semantic_digital_twin.collision_checking.collision_rules import (
 )
 from semantic_digital_twin.datastructures.definitions import GripperState
 from semantic_digital_twin.grasping.grasp_candidates import GraspCandidate
+from semantic_digital_twin.robots.exceptions import MissingMobileBaseError
+from semantic_digital_twin.robots.robot_part_mixins import HasMobileBase
 from krrood.patterns.field_metadata import JSONMetadata
-from krrood_spatial_math.spatial_types import Pose3Dimensional
+from krrood_spatial_math.spatial_types import (
+    AxisAngle,
+    HomogeneousTransformationMatrix3Dimensional,
+    Pose3Dimensional,
+    RotationMatrix,
+    Vector3Dimensional,
+)
 
 # %% placing a held object
 
@@ -155,6 +166,12 @@ class PlaceAction(
             .union_with(other=WorldAccess(read_frames=frozenset({self.graspable.root})))
         )
 
+    def placed_object_pose(self) -> Pose3Dimensional:
+        """
+        :return: Where :attr:`graspable` is put down, which is :attr:`goal_pose`.
+        """
+        return self.goal_pose
+
     def on_start(self) -> None:
         """
         Differs from :meth:`~coraplex.robot_plans.actions.base.Action.on_start` in also
@@ -171,9 +188,105 @@ class PlaceAction(
             ),
         )
         place_sequence = self.grasp_pose_sequence(
-            reference_T_grasp=grasp.moved_to(reference_T_object=self.goal_pose),
+            reference_T_grasp=grasp.moved_to(
+                reference_T_object=self.placed_object_pose()
+            ),
             end_effector=end_effector,
             grasp_candidate=grasp,
         )
         for variable_pose, pose in zip(self._tool_goals.poses, place_sequence.poses):
             self.set_variable_pose(variable_pose=variable_pose, value=pose)
+
+
+# %% placing with the gripper pointing forward
+
+
+@dataclass(eq=False, repr=False, kw_only=True)
+class ForwardReachingPlaceAction(PlaceAction):
+    """
+    Puts down :attr:`graspable` at the position of :attr:`goal_pose`, leaning as the
+    goal pose says, but turned so that the gripper points the way the robot's base faces
+    when the place starts, unless the gripper would point up or down.
+    """
+
+    steepest_slope: float = np.pi / 4
+    """
+    How far the gripper may point above or below the surface the object is put down on,
+    in radians, to still be turned.
+
+    Beyond that, the object is put down turned as it is held.
+    """
+
+    def placed_object_pose(self) -> Pose3Dimensional:
+        """
+        Differs from :meth:`PlaceAction.placed_object_pose` in how far the object is
+        turned about its upright axis.
+
+        :raises MissingMobileBaseError: If the robot has no mobile base.
+        """
+        if not isinstance(self.robot, HasMobileBase):
+            raise MissingMobileBaseError(robot_part=self.robot)
+        root_T_goal = self.world.transform(
+            spatial_object=self.goal_pose, target_frame=self.world.root
+        ).to_coordinate_change()
+        goal_V_upright = self._upright_axis(root_T_goal=root_T_goal)
+        angle = self._angle_to_turn(
+            root_T_goal=root_T_goal, goal_V_upright=goal_V_upright
+        )
+        goal_R_object = RotationMatrix.from_axis_angle(
+            axis_angle=AxisAngle(
+                axis=Vector3Dimensional.from_iterable(data=goal_V_upright), angle=angle
+            )
+        )
+        return Pose3Dimensional(
+            position=root_T_goal.position,
+            orientation=(root_T_goal @ goal_R_object).quaternion,
+            reference_frame=self.world.root,
+        )
+
+    @staticmethod
+    def _upright_axis(
+        *, root_T_goal: HomogeneousTransformationMatrix3Dimensional
+    ) -> NDArray[np.float64]:
+        """
+        :param root_T_goal: The goal pose in the root of the world.
+        :return: The axis of the goal pose that is closest to vertical, which is not its
+            z-axis if it lays the object on its side.
+        """
+        return np.eye(3)[np.argmax(np.abs(root_T_goal.to_np()[2, :3]))]
+
+    def _angle_to_turn(
+        self,
+        *,
+        root_T_goal: HomogeneousTransformationMatrix3Dimensional,
+        goal_V_upright: NDArray[np.float64],
+    ) -> float:
+        """
+        :param root_T_goal: The goal pose in the root of the world.
+        :param goal_V_upright: The axis of the goal pose the object is turned about.
+        :return: How far to turn the object, in radians, for the gripper to point the
+            way the base faces, or, if the gripper points too steeply for that, for the
+            object to be turned as it is held.
+        """
+        goal_T_root = root_T_goal.inverse()
+        object_V_approach = self.world.transform(
+            spatial_object=self.arm.end_effector.approach_axis,
+            target_frame=self.graspable.root,
+        ).to_np()[:3]
+        if abs(goal_V_upright @ object_V_approach) > np.sin(self.steepest_slope):
+            goal_T_held = goal_T_root @ self.graspable.root.global_transform
+            turned, wanted = np.eye(3), goal_T_held.to_np()[:3, :3]
+        else:
+            mobile_base = self.robot.mobile_base
+            goal_V_front = (
+                goal_T_root
+                @ mobile_base.root.global_transform
+                @ mobile_base.forward_axis
+            )
+            turned, wanted = object_V_approach[:, None], goal_V_front.to_np()[:3, None]
+        # The turn that brings the columns of both closest together.
+        sine = goal_V_upright @ np.cross(turned, wanted, axis=0).sum(axis=1)
+        cosine = np.sum(turned * wanted) - (goal_V_upright @ turned) @ (
+            goal_V_upright @ wanted
+        )
+        return float(np.arctan2(sine, cosine))
