@@ -33,6 +33,7 @@ requires-python = ">=3.12"
 execution = [
     "coraplex>=26.11.0",
     "cramph>=26.11.0",
+    "krrood_spatial_math>=26.11.0",
 ]
 
 [tool.setuptools.packages.find]

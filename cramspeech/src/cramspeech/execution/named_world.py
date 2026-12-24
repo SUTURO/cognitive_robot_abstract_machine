@@ -101,13 +101,6 @@ class NamedWorld(WorldGraphReader):
         )
 
     # %% what a name stands for
-    def is_held(self, *, item: IsGraspable) -> bool:
-        """
-        :param item: An object.
-        :return: Whether the robot has the object in its hand.
-        """
-        return not self.held_bodies.isdisjoint(item.bodies)
-
     def get_room(self, *, identifier: str) -> Room:
         """
         :param identifier: The identifier of a room or a place.
@@ -180,24 +173,20 @@ class NamedWorld(WorldGraphReader):
             for surface in self.find_furniture_surfaces(furniture=furniture)
         ]
 
-    def find_surface_under(
-        self, *, item: IsGraspable, identifier: str
-    ) -> HasSupportingSurface | None:
+    def find_surface_under(self, *, item: IsGraspable) -> HasSupportingSurface | None:
         """
-        :param item: An object on the furniture or in it.
-        :param identifier: The identifier of the furniture.
-        :return: The highest surface of the furniture below the middle of the object, or
-            nothing if there is none.
+        :param item: An object.
+        :return: The surface the object stands on, or nothing if it stands on none.
         """
-        height = float(self.object_boxes[item].center.z)
-        return max(
+        return next(
             (
                 surface
-                for surface in self.find_surfaces(identifier=identifier)
-                if float(surface.root.global_pose.z) < height
+                for surface in self.world.get_semantic_annotations_by_type(
+                    semantic_annotation_type=HasSupportingSurface
+                )
+                if surface.root is self.supports.get(item)
             ),
-            key=lambda surface: float(surface.root.global_pose.z),
-            default=None,
+            None,
         )
 
     @staticmethod

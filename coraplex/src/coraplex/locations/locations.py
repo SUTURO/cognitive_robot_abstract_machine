@@ -26,6 +26,7 @@ from semantic_digital_twin.robots.robot_parts import AbstractRobot, Arm, Camera
 from semantic_digital_twin.semantic_annotations.semantic_annotations import Floor
 from semantic_digital_twin.spatial_computations.raytracer import RayTracer
 from semantic_digital_twin.world_description.geometry import VolumetricBoundingBox
+from semantic_digital_twin.world_description.world_entity import Body
 from krrood_spatial_math.spatial_types import Point3Dimensional, Pose3Dimensional
 from krrood_spatial_math.spatial_types_2_dimensional import Pose2Dimensional
 
@@ -323,7 +324,12 @@ class ClearViewLocation(RobotLocationFilter):
             world.get_kinematic_structure_entities_of_branch(root=self.robot.root)
         )
         targets = np.array(
-            [world.transform(spatial_object=target, target_frame=world.root).to_np()[:3] for target in self.targets]
+            [
+                world.transform(spatial_object=target, target_frame=world.root).to_np()[
+                    :3
+                ]
+                for target in self.targets
+            ]
         )
         ray_tracer = RayTracer(world=world)
 
@@ -333,7 +339,10 @@ class ClearViewLocation(RobotLocationFilter):
             :return: Whether nothing hides a target from the camera at that pose.
             """
             camera_position = (
-                world.transform(spatial_object=candidate.pose, target_frame=world.root).to_np() @ base_T_camera
+                world.transform(
+                    spatial_object=candidate.pose, target_frame=world.root
+                ).to_np()
+                @ base_T_camera
             )[:3, 3]
             hits = ray_tracer.ray_test(
                 origin_points=np.tile(camera_position, (len(targets), 1)),
@@ -384,3 +393,35 @@ class NavigableLocation(RobotLocationFilter):
         return lambda candidate: any(
             free_space.is_free(point=candidate.position) for free_space in free_spaces
         )
+
+
+# %% standing in front of a target
+
+
+@dataclass(kw_only=True)
+class FrontLocation(Location):
+    """
+    The poses straight in front of a target, facing it.
+    """
+
+    target: Body
+    """
+    The body to stand in front of, whose x-axis points to its front.
+    """
+
+    distances: list[float]
+    """
+    How far from the target the poses are, in meters, in the order to try them.
+    """
+
+    def candidates(self) -> Iterator[Pose2Dimensional]:
+        world = self.target._world
+        for distance in self.distances[: self.number_of_samples]:
+            target_P_standing = Pose3Dimensional.from_xyz_rpy(
+                x=distance, yaw=np.pi, reference_frame=self.target
+            )
+            yield Pose2Dimensional.from_pose(
+                pose=world.transform(
+                    spatial_object=target_P_standing, target_frame=world.root
+                )
+            )

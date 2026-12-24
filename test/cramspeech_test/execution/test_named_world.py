@@ -149,11 +149,33 @@ def test_object_stands_on_the_board_below_it(home_copy: World, board_name: str) 
         )
     )
 
-    surface = NamedWorld(world=home_copy).find_surface_under(
-        item=milk, identifier="cupboard_1"
-    )
+    surface = NamedWorld(world=home_copy).find_surface_under(item=milk)
 
     assert surface is board
+
+
+def test_object_on_top_of_a_cupboard_stands_on_the_cupboard(home_copy: World) -> None:
+    """
+    The boards of the cupboard are below the milk too, but inside.
+    """
+    [milk] = home_copy.get_semantic_annotations_by_type(semantic_annotation_type=Milk)
+    named_world = NamedWorld(world=home_copy)
+    cupboard = named_world.locations["cupboard_1"]
+    box = cupboard.bounding_box_collection_in_frame(
+        reference_frame=home_copy.root
+    ).bounding_box()
+    milk.root.parent_connection.origin = (
+        HomogeneousTransformationMatrix3Dimensional.from_xyz_rpy(
+            x=box.center.x,
+            y=box.center.y,
+            z=box.max_z + 0.1,
+            reference_frame=home_copy.root,
+        )
+    )
+
+    surface = NamedWorld(world=home_copy).find_surface_under(item=milk)
+
+    assert surface is cupboard
 
 
 # %% doors and drawers

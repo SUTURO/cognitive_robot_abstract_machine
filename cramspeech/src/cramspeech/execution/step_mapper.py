@@ -4,11 +4,16 @@ Turning the steps of a plan into actions of a robot.
 
 from __future__ import annotations
 
+import math
 from dataclasses import dataclass, field
 from datetime import datetime
 
 from coraplex.datastructures.enums import DetectionTechnique
-from coraplex.locations.locations import NavigableLocation, ReachabilityLocation
+from coraplex.locations.locations import (
+    FrontLocation,
+    NavigableLocation,
+    ReachabilityLocation,
+)
 from coraplex.perception import RoboKudoQuery, RoboKudoQueryTask
 from coraplex.plans.context_extensions import RobotAccess
 from coraplex.robot_plans.actions.composite.carrying import CarryAction
@@ -31,18 +36,18 @@ from coraplex.robot_plans.actions.core.navigation import (
     NavigateAction,
     PathPlanningNavigateAction,
 )
-from coraplex.robot_plans.actions.core.placing import PlaceAction
+from coraplex.robot_plans.actions.core.placing import ForwardReachingPlaceAction
 from coraplex.robot_plans.actions.core.robot_body import ParkArmsAction
 from coraplex.robot_plans.actions.core.speech import TalkAction
-from cramph.context import StatechartContext
-from cramph.node import StatechartNode
 from krrood.entity_query_language.factories import a, variable
-from krrood.entity_query_language.query.match import Match
 from krrood.entity_query_language.verbalization.morphology import singular
 from krrood_spatial_math.spatial_types import Pose3Dimensional
-from krrood_spatial_math.spatial_types_2_dimensional import Pose2Dimensional
+from krrood_spatial_math.spatial_types_2_dimensional import (
+    Point2Dimensional,
+    Pose2Dimensional,
+)
+from semantic_digital_twin.reasoning.placing_poses import PlacingPoseFinder
 from semantic_digital_twin.reasoning.queries import closest_object_in_a_room
-from semantic_digital_twin.robots.robot_parts import AbstractRobot, Arm, RobotCamera
 from semantic_digital_twin.semantic_annotations.mixins import (
     HasCaseAsRootBody,
     IsGraspable,
@@ -52,9 +57,8 @@ from semantic_digital_twin.semantic_annotations.semantic_annotations import (
     Human,
     TrashCan,
 )
+from typing_extensions import TYPE_CHECKING
 
-from cramspeech.execution.free_poses import PlacingPoseFinder, StandingPoseFinder
-from cramspeech.execution.introduction import RobotIntroduction
 from cramspeech.execution.named_world import NamedWorld
 from cramspeech.planning_core.plan_language import (
     CloseStep,
@@ -72,6 +76,15 @@ from cramspeech.planning_core.plan_language import (
     SayStep,
     SayToken,
 )
+
+if TYPE_CHECKING:
+    from cramph.context import StatechartContext
+    from cramph.node import StatechartNode
+    from coraplex.locations.base import Location
+    from krrood.entity_query_language.query.match import Match
+    from semantic_digital_twin.robots.robot_parts import AbstractRobot, Arm, RobotCamera
+
+    from cramspeech.execution.introduction import RobotIntroduction
 
 
 # %% turning plan steps into actions
@@ -133,7 +146,13 @@ class StepMapper:
     reaches for something, in meters.
     """
 
-    placing_poses: PlacingPoseFinder = field(default_factory=PlacingPoseFinder)
+    standing_clearance: float = 0.15
+    """
+    How far the base keeps from obstacles where a drive around them ends, in meters,
+    which is more than :attr:`clearance` so that a way leads there.
+    """
+
+    placing_pose_finder: PlacingPoseFinder = field(default_factory=PlacingPoseFinder)
     """
     Finds where to put things down.
     """
@@ -226,22 +245,15 @@ class StepMapper:
         return self.robot.all_arms[0]
 
     @property
-    def standing_poses(self) -> StandingPoseFinder:
-        """
-        Finds where the robot can stand.
-        """
-        return StandingPoseFinder(robot=self.robot, clearance=self.clearance)
-
-    @property
     def held_object(self) -> IsGraspable | None:
         """
-        The object in the hand of the robot.
+        The object in the hand of the robot, without what rests on it.
         """
         return next(
             (
                 item
                 for item in self.named_world.objects
-                if self.named_world.is_held(item=item)
+                if not self.named_world.held_bodies.isdisjoint(item.bodies)
             ),
             None,
         )
@@ -262,11 +274,24 @@ class StepMapper:
         :param identifier: The identifier of a room or a place.
         :return: The drive to a free spot near its middle, facing it.
         """
+        root = self.context.world.root
+        location = self.named_world.locations[identifier]
+        floor = self.named_world.get_room(identifier=identifier).floor
+        free_space = floor.navigable_space(
+            robot=self.robot, margin=self.standing_clearance
+        )
+        middle = Point2Dimensional.from_point_3_dimensional(
+            point=location.bounding_box_collection_in_frame(reference_frame=root)
+            .bounding_box()
+            .center,
+            plane_frame=free_space.search_space.reference_frame,
+        )
+        spot = free_space.nearest_free_point(point=middle)
+        goal = Pose2Dimensional(
+            spot, yaw=math.atan2(float(middle.y - spot.y), float(middle.x - spot.x))
+        )
         return self.create_drive(
-            goal=self.standing_poses.find_facing_pose(
-                location=self.named_world.locations[identifier],
-                floor=self.named_world.get_room(identifier=identifier).floor,
-            )
+            goal=Pose2Dimensional.from_pose(pose=goal.pose, plane_frame=root)
         )
 
     def create_drive(self, *, goal: Pose2Dimensional) -> list[StatechartNode | Match]:
@@ -282,6 +307,23 @@ class StepMapper:
                 obstacle_clearance=self.clearance,
             ),
         ]
+
+    def create_navigable_location(
+        self, *, location: Location, clearance: float
+    ) -> NavigableLocation:
+        """
+        :param location: Poses for the base.
+        :param clearance: How far the base has to keep from obstacles, in meters.
+        :return: Those of the poses at which the base has that space on some floor.
+        """
+        return NavigableLocation(
+            location=location,
+            context=self.context,
+            floors=self.context.world.get_semantic_annotations_by_type(
+                semantic_annotation_type=Floor
+            ),
+            obstacle_clearance=clearance,
+        )
 
     def create_parking(self) -> ParkArmsAction:
         """
@@ -323,9 +365,11 @@ class StepMapper:
         :param distances: How far in front of them the robot may stand, in meters.
         :return: The drive to the front of the person and the turn towards them.
         """
-        goal = self.standing_poses.find_pose_in_front(
-            person=person, distances=distances
+        goals = self.create_navigable_location(
+            location=FrontLocation(target=person.root, distances=list(distances)),
+            clearance=self.standing_clearance,
         )
+        goal = next(iter(goals), None)
         if goal is None:
             return SayToken.CANNOT_DO
         self.location_identifier = self.find_room_identifier(item=person)
@@ -457,9 +501,7 @@ class StepMapper:
                 obstacle_clearance=self.clearance,
             )
         else:
-            surface = self.named_world.find_surface_under(
-                item=item, identifier=place_identifier
-            )
+            surface = self.named_world.find_surface_under(item=item)
             if surface is None:
                 return SayToken.CANNOT_DO
             search = SearchSurfaceAction(
@@ -593,10 +635,10 @@ class StepMapper:
             return None
         location = self.named_world.locations[identifier]
         if isinstance(location, TrashCan):
-            return self.placing_poses.find_pose_above_trash_can(
+            return self.placing_pose_finder.find_pose_above_trash_can(
                 item=self.held_object, trash_can=location
             )
-        return self.placing_poses.find_pose_on_surfaces(
+        return self.placing_pose_finder.find_pose_on_surfaces(
             item=self.held_object,
             surfaces=self.named_world.find_surfaces(identifier=identifier),
             near=self.robot.root.global_pose,
@@ -627,15 +669,11 @@ class StepMapper:
         """
         standing_position = variable(
             Pose2Dimensional,
-            domain=NavigableLocation(
+            domain=self.create_navigable_location(
                 location=ReachabilityLocation(
                     target_pose=goal_pose, arm=self.arm, context=self.context
                 ),
-                context=self.context,
-                floors=self.context.world.get_semantic_annotations_by_type(
-                    semantic_annotation_type=Floor
-                ),
-                obstacle_clearance=self.clearance,
+                clearance=self.clearance,
             ),
         )
         return [
@@ -648,7 +686,7 @@ class StepMapper:
                     face_at=a(FaceAtAction)(look_target=goal_pose),
                     look_at=a(LookAtAction)(look_target=goal_pose),
                 ),
-                place=a(PlaceAction)(
+                place=a(ForwardReachingPlaceAction)(
                     arm=self.arm, graspable=self.held_object, goal_pose=goal_pose
                 ),
             ),

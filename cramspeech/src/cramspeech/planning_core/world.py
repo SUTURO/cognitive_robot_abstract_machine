@@ -60,13 +60,6 @@ class RoomNode:
     The words for its type, such as ``living room``.
     """
 
-    @property
-    def names(self) -> frozenset[str]:
-        """
-        The words that name the room, in lower case.
-        """
-        return frozenset({self.identifier.casefold(), self.kind.casefold()})
-
 
 @dataclass(frozen=True, kw_only=True)
 class HouseholdItemNode:

@@ -4,6 +4,7 @@ Turning the steps of a plan into what an HSR does.
 
 from __future__ import annotations
 
+import math
 from datetime import datetime
 
 import pytest
@@ -25,6 +26,7 @@ from coraplex.robot_plans.actions.core.navigation import (
     NavigateAction,
     PathPlanningNavigateAction,
 )
+from coraplex.robot_plans.actions.core.placing import ForwardReachingPlaceAction
 from coraplex.robot_plans.actions.core.robot_body import ParkArmsAction
 from coraplex.robot_plans.actions.core.speech import TalkAction
 from cramph.composites import Sequence
@@ -132,10 +134,20 @@ def test_robot_drives_to_the_furniture_a_plan_names(mapper: StepMapper) -> None:
 
     table = mapper.named_world.locations["coffee_table_1"]
     room = mapper.named_world.get_room(identifier="coffee_table_1")
-    expected_goal = mapper.standing_poses.find_facing_pose(
-        location=table, floor=room.floor
+    goal = drive.planar_goal_pose
+    middle = (
+        table.bounding_box_collection_in_frame(
+            reference_frame=mapper.context.world.root
+        )
+        .bounding_box()
+        .center
     )
-    assert drive.planar_goal_pose.to_np() == pytest.approx(expected_goal.to_np())
+    free_space = room.floor.navigable_space(robot=mapper.robot, margin=mapper.clearance)
+    assert free_space.is_free(point=goal.position)
+    assert float(goal.yaw) == pytest.approx(
+        math.atan2(float(middle.y - goal.y), float(middle.x - goal.x))
+    )
+    assert drive.obstacle_clearance == mapper.clearance
     assert mapper.location_identifier == "coffee_table_1"
 
 
@@ -175,6 +187,22 @@ def test_robot_drives_to_the_front_of_a_person(
     )
     assert turn.look_target.reference_frame is person.root
     assert mapper.location_identifier == expected_room
+
+
+def test_first_distance_with_space_in_front_of_a_person_is_taken(
+    mapper: StepMapper,
+) -> None:
+    """
+    At 20 m the robot would stand outside the house.
+    """
+    mapper.viewing_distances = (20.0, 1.5)
+
+    *_, drive, _ = map_call(mapper, 'navigate(person="Guest")')
+
+    guest = mapper.context.world.get_semantic_annotation_by_name(name="guest")
+    assert locate_from(guest, pose=drive.planar_goal_pose) == pytest.approx(
+        [mapper.viewing_distances[1], 0, -1]
+    )
 
 
 @pytest.mark.parametrize(
@@ -272,31 +300,6 @@ def test_only_what_is_seen_in_the_room_counts(mapper: StepMapper) -> None:
 
     assert search_of_room.detects_only_in_room
     assert search_of_surface.detection_room is kitchen
-
-
-def test_top_of_a_case_is_searched_on_its_own(mapper: StepMapper) -> None:
-    """
-    A search of the whole room leaves out cabinets and refrigerators.
-    """
-    world = mapper.context.world
-    [milk] = world.get_semantic_annotations_by_type(semantic_annotation_type=Milk)
-    refrigerator = mapper.named_world.locations["refrigerator_1"]
-    box = refrigerator.bounding_box_collection_in_frame(
-        reference_frame=world.root
-    ).bounding_box()
-    milk.root.parent_connection.origin = (
-        HomogeneousTransformationMatrix3Dimensional.from_xyz_rpy(
-            x=box.center.x,
-            y=box.center.y,
-            z=box.max_z + 0.1,
-            reference_frame=world.root,
-        )
-    )
-
-    *_, search, _ = map_call(mapper, 'find(object="milk")', location="kitchen_1")
-
-    assert isinstance(search, SearchSurfaceAction)
-    assert search.surface is refrigerator
 
 
 def test_object_is_not_found_where_it_is_not(mapper: StepMapper) -> None:
@@ -460,6 +463,7 @@ def test_robot_offers_the_object_within_reach_of_the_person(
     [
         ("coffee_table_1", [MoveAndPlaceAction]),
         ("trash_can_1", [MoveAndPlaceAction]),
+        ("kitchen_island_1", [MoveAndPlaceAction]),
         (
             "refrigerator_1",
             [
@@ -478,12 +482,28 @@ def test_closed_furniture_is_opened_before_something_goes_inside(
 ) -> None:
     """
     The hand that opens is the one that holds the milk, so it puts the milk aside.
+
+    The top of the kitchen island is free although its drawers are closed.
     """
     actions = map_call(holding_mapper, f'place(object="milk", location="{location}")')
 
     types = describe_actions(actions)
     assert types[::2] == expected_types
     assert types[1::2] == [ParkArmsAction] * len(expected_types)
+    assert holding_mapper.location_identifier == location
+
+
+def test_object_is_placed_with_the_hand_pointing_ahead(
+    holding_mapper: StepMapper,
+) -> None:
+    """
+    The robot cannot reach around furniture to place something from another side.
+    """
+    placing, _ = map_call(
+        holding_mapper, 'place(object="milk", location="coffee_table_1")'
+    )
+
+    assert placing._kwargs_["place"]._type_ is ForwardReachingPlaceAction
 
 
 def test_only_what_stands_open_is_closed(mapper: StepMapper) -> None:
