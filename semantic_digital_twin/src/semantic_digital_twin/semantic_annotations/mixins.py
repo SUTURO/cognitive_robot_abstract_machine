@@ -134,7 +134,6 @@ if TYPE_CHECKING:
     from semantic_digital_twin.semantic_annotations.semantic_annotations import (
         Wall,
     )
-    from semantic_digital_twin.world import World
     from semantic_digital_twin.world_description.graph_of_convex_sets.boxes import (
         PlanarGraphOfBoundingBoxes,
     )

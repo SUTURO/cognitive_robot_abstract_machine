@@ -15,6 +15,7 @@ import numpy as np
 from coraplex.exceptions import NoFloorBelowRobot, NotOnASingleLevelException
 from coraplex.robot_plans.actions.core.exceptions import (
     NavigationGoalOutsideFreeSpace,
+    NoPathToNavigationGoal,
     SweepCountNotPositive,
     TurningAngleOutOfRange,
 )
@@ -289,17 +290,6 @@ class PathPlanningNavigateAction(
     still stand on it, and how far apart the tops of two floors of one storey may lie.
     """
 
-    obstacle_clearance: float = 0.0
-    """
-    How much further than its radius the base keeps away from obstacles, in m.
-    """
-
-    floor_top_tolerance: float = 0.01
-    """
-    How far below the top of a floor the robot's base may lie, in m, and still stand on
-    it, as a simulated base that has settled into its floor does.
-    """
-
     def create_steps(self) -> list[StatechartNode]:
         return [
             self.base_goal_type.moving_base_of(
@@ -438,6 +428,7 @@ class PathPlanningNavigateAction(
             :attr:`start` itself where it is free, and ending at the target's position,
             each waypoint in the frame of the free space above the floor it lies on.
         :raises NavigationGoalOutsideFreeSpace: If the base cannot stand at the target.
+        :raises NoPathToNavigationGoal: If no path leads to the target.
         """
         start_floor = self._floor
         target_position = express_planar_point(
@@ -470,7 +461,7 @@ class PathPlanningNavigateAction(
         )
         if not goal_free_space.is_free(point=target_in_free_space):
             raise NavigationGoalOutsideFreeSpace(goal=self.planar_goal_pose)
-        return AdjoiningFreeSpaces(
+        path = AdjoiningFreeSpaces(
             world=self.world, free_spaces=free_spaces
         ).path_from_to(
             start=PlaceInFreeSpace(
@@ -481,6 +472,9 @@ class PathPlanningNavigateAction(
             ),
             goal=PlaceInFreeSpace(free_space=goal_free_space, position=target_position),
         )
+        if path is None:
+            raise NoPathToNavigationGoal(goal=self.planar_goal_pose)
+        return path
 
 
 @dataclass(eq=False, repr=False, kw_only=True)

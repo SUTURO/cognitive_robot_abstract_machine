@@ -12,7 +12,6 @@ from __future__ import annotations
 
 from dataclasses import dataclass, field
 from enum import StrEnum
-from pathlib import Path
 
 import numpy as np
 from coraplex.datastructures.enums import DetectionTechnique
@@ -48,7 +47,6 @@ from cramph.statechart import Statechart
 from krrood.entity_query_language.core.variable import Variable
 from krrood.entity_query_language.factories import a, variable
 from krrood.entity_query_language.query.match import Match
-from krrood.patterns.path_enumeration import PathEnumeration
 from krrood_spatial_math.spatial_types import (
     HomogeneousTransformationMatrix3Dimensional,
     Pose3Dimensional,
@@ -84,13 +82,12 @@ from semantic_digital_twin.world_description.world_entity import Body
 # %% the scene
 
 
-class SceneFile(PathEnumeration):
+class SceneFile(StrEnum):
     """
-    The files the scene is built from, found relative to this file in the coraplex
-    resources, so the demo runs wherever the repository is checked out.
+    The files the scene is built from, in the ``iai_objects`` ROS package.
     """
 
-    MILK = Path(__file__).resolve().parents[2] / "resources" / "objects" / "milk.stl"
+    MILK = "package://iai_objects/objects/milk.stl"
     """
     The mesh of the milk carton.
     """
@@ -245,7 +242,7 @@ class FloorToTrashCanDemonstration(RobotDemonstration):
             milk = Milk.get_annotation_specification(
                 name=SceneBody.MILK,
                 root_specification=BodySpecification.mesh(
-                    name=SceneBody.MILK, filename=str(SceneFile.MILK)
+                    name=SceneBody.MILK, filename=SceneFile.MILK
                 ),
                 parent_connection_specification=Connection6DoFSpecification(),
             ).spawn(world=world)
