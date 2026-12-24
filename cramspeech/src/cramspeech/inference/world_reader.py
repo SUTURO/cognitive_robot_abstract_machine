@@ -35,14 +35,7 @@ from semantic_digital_twin.semantic_annotations.semantic_annotations import (
     TrashCan,
 )
 from semantic_digital_twin.spatial_computations.raytracer import RayTracer
-from semantic_digital_twin.world import World
-from semantic_digital_twin.world_description.geometry import VolumetricBoundingBox
-from semantic_digital_twin.world_description.world_entity import (
-    Body,
-    KinematicStructureEntity,
-    SemanticAnnotation,
-)
-from typing_extensions import Self
+from typing_extensions import TYPE_CHECKING, Self
 
 from cramspeech.inference.exceptions import NotExactlyOneRobot
 from cramspeech.planning_core.world import (
@@ -54,6 +47,15 @@ from cramspeech.planning_core.world import (
     WorldGraph,
     WorldSnapshot,
 )
+
+if TYPE_CHECKING:
+    from semantic_digital_twin.world import World
+    from semantic_digital_twin.world_description.geometry import VolumetricBoundingBox
+    from semantic_digital_twin.world_description.world_entity import (
+        Body,
+        KinematicStructureEntity,
+        SemanticAnnotation,
+    )
 
 
 # %% types of household items
@@ -264,8 +266,8 @@ class WorldGraphReader:
     Reads the rooms, the furniture and the objects of a CRAM world that have a semantic
     annotation.
 
-    .. warning:: Create a new reader after the world changed. Only the room of the robot
-        and whether furniture stands open are read anew every time.
+    .. warning:: Create a new reader after furniture or objects were added, removed or
+        moved, or the robot took or let go of something. These are read only once.
     """
 
     world: World
@@ -289,7 +291,7 @@ class WorldGraphReader:
         """
         The doors, drawers and other parts of furniture and objects.
 
-        A sink is not one of them, since people name it apart from its counter top.
+        A sink is not one of them, but furniture of its own.
         """
         return frozenset(
             part
@@ -306,7 +308,7 @@ class WorldGraphReader:
 
         Furniture without a root, such as a
         :class:`~semantic_digital_twin.semantic_annotations.semantic_annotations.Bed`, is
-        left out, since it has no position.
+        left out.
         """
         return {
             annotation.root: annotation
@@ -431,10 +433,10 @@ class WorldGraphReader:
         items = list(self.object_boxes)
         if not items or not ray_tracer.scene.geometry:
             return {}
-        origins = np.array([self.object_boxes[item].center[:3] for item in items])
+        root_P_items = np.array([self.object_boxes[item].center[:3] for item in items])
         hits = ray_tracer.ray_test(
-            origin_points=origins,
-            target_points=origins - np.array([0.0, 0.0, 1.0]),
+            origin_points=root_P_items,
+            target_points=root_P_items - np.array([0.0, 0.0, 1.0]),
         )
         return {
             items[ray_index]: body
@@ -461,13 +463,24 @@ class WorldGraphReader:
             open_containers=frozenset(
                 read_world.furniture_places[furniture].identifier
                 for furniture, closures in self.furniture_closures.items()
-                if any(
-                    closure.movable_joint is not None
-                    and closure.opening_ratio >= self.minimum_opening_ratio
-                    for closure in closures
-                )
+                if any(self.stands_open(closure=closure) for closure in closures)
             ),
         )
+
+    def stands_open(self, *, closure: Door | Drawer) -> bool:
+        """
+        :param closure: A door or drawer.
+        :return: Whether it stands open by at least :attr:`minimum_opening_ratio`. One
+            that cannot move or lacks a limit never does.
+        """
+        joint = closure.movable_joint
+        if joint is None:
+            return False
+        limits = joint.dof.limits
+        limit_positions = {limits.lower.position, limits.upper.position}
+        if None in limit_positions or len(limit_positions) == 1:
+            return False
+        return closure.opening_ratio >= self.minimum_opening_ratio
 
     def read_world(self) -> ReadWorld:
         """
@@ -557,11 +570,11 @@ class WorldGraphReader:
             reference_frame=room.floor.root
         )
         bounds = floor_boxes.bounding_box().to_array_bounds()
-        position = self.world.transform(
+        floor_P_item = self.world.transform(
             spatial_object=item.root.global_pose.position, target_frame=room.floor.root
         )[:3]
-        closest_point = np.clip(position, bounds.lower, bounds.upper)
-        return float(np.linalg.norm(position - closest_point))
+        floor_P_closest = np.clip(floor_P_item, bounds.lower, bounds.upper)
+        return float(np.linalg.norm(floor_P_item - floor_P_closest))
 
     def is_held(self, *, item: IsGraspable) -> bool:
         """
@@ -612,9 +625,9 @@ class WorldGraphReader:
         """
         if item not in self.object_boxes:
             return False
-        center = self.object_boxes[item].center
+        root_P_item = self.object_boxes[item].center
         return any(
-            box.contains(point=center)
+            box.contains(point=root_P_item)
             for body, box in self.furniture_boxes.items()
             if self.furniture_by_body[body] is furniture
         )

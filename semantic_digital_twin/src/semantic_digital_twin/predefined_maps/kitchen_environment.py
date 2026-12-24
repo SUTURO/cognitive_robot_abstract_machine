@@ -895,18 +895,22 @@ class KitchenEnvironment(WorldSource):
         *,
         axis: Vector3Dimensional,
         hinge_T_door: HomogeneousTransformationMatrix3Dimensional,
+        lower_angle: float = 0.0,
+        upper_angle: float = np.pi / 2,
     ) -> ScrewAxisConnectionSpecification:
         """
-        Specify a hinge that swings a door open by a right angle about the axis.
+        Specify a hinge that swings a door about the axis between the two angles.
 
         :param axis: The axis the door swings about, in the hinge frame.
         :param hinge_T_door: The pose of the door's centre relative to its hinge.
+        :param lower_angle: The angle the door can close to, in rad.
+        :param upper_angle: The angle the door can open to, in rad.
         """
         return ScrewAxisConnectionSpecification(
             screw_axis=ScrewAxisConnection.create_revolute_screw_axis(axis=axis),
             dof_limits=DegreeOfFreedomLimits.from_position_range_and_speed(
-                lower_position=0.0,
-                upper_position=np.pi / 2,
+                lower_position=lower_angle,
+                upper_position=upper_angle,
                 maximum_speed=MaximumSpeed.HINGED_DOOR.value,
             ),
             connection_T_child=hinge_T_door,
@@ -2346,10 +2350,9 @@ class KitchenEnvironment(WorldSource):
                 x=0.02, y=cupboard_door_width, z=cupboard_door_height
             )
 
-            for side, axis, y_off in [
-                ("left", Vector3Dimensional.Z(), -0.40),
-                ("right", Vector3Dimensional.NEGATIVE_Z(), 0.40),
-            ]:
+            for i, (side, limits, y_off) in enumerate(
+                [("left", [0.0, np.pi / 2], -0.40), ("right", [-np.pi / 2, 0.0], 0.40)]
+            ):
                 hinge_pose = (
                     cupboard_pose
                     @ HomogeneousTransformationMatrix3Dimensional.from_xyz_rpy(
@@ -2364,7 +2367,10 @@ class KitchenEnvironment(WorldSource):
                     name=f"cupboard_door_{side}",
                     world_root_T_self=hinge_pose @ hinge_T_door,
                     parent_connection_specification=self._door_hinge_specification(
-                        axis=axis, hinge_T_door=hinge_T_door
+                        axis=Vector3Dimensional.Z(),
+                        hinge_T_door=hinge_T_door,
+                        lower_angle=limits[0],
+                        upper_angle=limits[1],
                     ),
                     scale=cupboard_door_scale,
                 )
@@ -2634,9 +2640,7 @@ class KitchenEnvironment(WorldSource):
                 ),
             )
             for annotation in (washing_machine, door, drawer):
-                world.add_semantic_annotation_recursively(
-                    semantic_annotation=annotation
-                )
+                world.add_semantic_annotation_recursively(semantic_annotation=annotation)
             washing_machine.add(part=door)
             washing_machine.add(part=drawer)
 
@@ -2826,9 +2830,7 @@ class KitchenEnvironment(WorldSource):
                     x=3.5625, y=4.96
                 ),
             )
-            bathroom = Bathroom(
-                floor=bathroom_floor, name=PrefixedName(name="bathroom")
-            )
+            bathroom = Bathroom(floor=bathroom_floor, name=PrefixedName(name="bathroom"))
             room_annotations.append(bathroom)
 
             world.add_semantic_annotations(semantic_annotations=room_annotations)
