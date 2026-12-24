@@ -223,9 +223,13 @@ else:
 
 - The model asks in several turns, such as `an(entity(item).where(contains(item.names, 'milk')))`.
   It gets the matching rooms, furniture and objects as the answer.
+- The plan calls rooms and furniture by their names in the snapshot, so whatever carries it out
+  has to read the world the same way.
 - [`planning_prompt.md`](src/cramspeech/inference/resources/planning_prompt.md) has to stay word
   for word what the model was trained with.
-- The model is loaded on the first instruction and then kept.
+- The model is loaded on the first instruction and then kept. It is a modified Qwen2.5-3B-Instruct
+  under the [Qwen Research License](https://huggingface.co/wijan/better-plan-v2/blob/main/LICENSE),
+  for research and evaluation only.
 - A turn that is cut off because the model ran out of tokens gives a `PlanLanguageError`.
 - A conversation longer than `context_token_count` raises a `ValueError`.
 - llama-cpp-python, which the CRAM workspace already installs for robokudo, runs on the CPU as
