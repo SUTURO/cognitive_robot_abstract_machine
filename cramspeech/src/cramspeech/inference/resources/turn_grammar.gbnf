@@ -1,5 +1,5 @@
 # The fixed rules of a turn. TurnGrammar adds root, step, location, capability, placeholder.
-# At most 4 queries of 4 conditions, or 3 commands of 16 steps, so that a turn ends.
+# At most 4 queries of 4 conditions, or 3 commands of 16 steps.
 tool-calls ::= tool-call ("\n" tool-call){0,3}
 tool-call ::= "<tool_call>\n{\"name\": \"query_world\", \"arguments\": {\"eql\": \"" query "\"}}\n</tool_call>"
 query ::= "an(entity(" (room-query | place-query | item-query) ")"
@@ -22,5 +22,5 @@ word ::= "'" [ !#-&(-Z_a-z\u00a0-\ud7ff]{1,48} "'"
 
 plan ::= command ("\n\n" command){0,2}
 command ::= step ("\n" step){0,15}
-string ::= "\"" ([^"\\\x00-\x1f] | "\\" (["\\bfnrt] | "u" [0-9a-fA-F] [0-9a-fA-F] [0-9a-fA-F] [0-9a-fA-F]))* "\""
-text ::= placeholder | "\"" ([^"\\<>\x00-\x1f] | "\\" ["\\bfnrt])* "\""
+string ::= "\"" ([^"\\\x00-\x1f] | "\\" ["\\bfnrt])+ "\""
+text ::= placeholder | "\"" ([^"\\<>\x00-\x1f] | "\\" ["\\bfnrt])+ "\""

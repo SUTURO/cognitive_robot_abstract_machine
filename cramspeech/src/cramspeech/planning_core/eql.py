@@ -20,10 +20,13 @@ from krrood.entity_query_language.factories import (
     or_,
     variable_from,
 )
-from krrood.entity_query_language.query.query import Entity
-from typing_extensions import Any
+from typing_extensions import TYPE_CHECKING, Any
 
+from cramspeech.planning_core.exceptions import UnsupportedQuerySyntax
 from cramspeech.planning_core.world import PlaceCapability, RoomNode, WorldSnapshot
+
+if TYPE_CHECKING:
+    from krrood.entity_query_language.query.query import Entity
 
 
 # %% queries
@@ -54,9 +57,9 @@ class EqlQuery:
     A query of the entity query language for the rooms, places or items of a world.
     """
 
-    eql: str
+    query_text: str
     """
-    The query text, such as ``an(entity(item).where(contains(item.names, 'apple')))``.
+    The query, such as ``an(entity(item).where(contains(item.names, 'apple')))``.
     """
 
     @property
@@ -67,7 +70,7 @@ class EqlQuery:
         return next(
             variable
             for variable in QueryVariable
-            if self.eql.startswith(f"an(entity({variable})")
+            if self.query_text.startswith(f"an(entity({variable})")
         )
 
 
@@ -134,6 +137,37 @@ class ItemView:
 
 
 # %% answers
+class AnswerText(StrEnum):
+    """
+    The words of an answer that are no names, as the plan model has learned them.
+    """
+
+    NO_MATCHES = "No matches."
+    """
+    Nothing in the world matches the query.
+    """
+
+    MORE_MATCHES = "More matches"
+    """
+    Stands in front of the number of matches the answer leaves out.
+    """
+
+    HOLDING = "holding"
+    """
+    Stands in front of the objects in the hand of the robot.
+    """
+
+    OPEN = "[open]"
+    """
+    Marks a place that opens and stands open.
+    """
+
+    CLOSED = "[closed]"
+    """
+    Marks a place that opens and is closed.
+    """
+
+
 @dataclass(kw_only=True)
 class WorldQueryEngine:
     """
@@ -211,15 +245,16 @@ class WorldQueryEngine:
             place.identifier for places in rooms.values() for place in places
         )
         lines = [
-            self.describe_room(room=room, places=places)
-            for room, places in rooms.items()
-        ] or ["No matches."]
+            self.describe_room(room_identifier=identifier, places=places)
+            for identifier, places in rooms.items()
+        ] or [AnswerText.NO_MATCHES]
         if len(matches) > len(shown):
-            lines.append(f"More matches: {len(matches) - len(shown)}")
+            lines.append(f"{AnswerText.MORE_MATCHES}: {len(matches) - len(shown)}")
         held_objects = self.snapshot.world_graph.held_objects
         if held_objects and query.variable is QueryVariable.ITEM:
             lines.append(
-                f"holding: {', '.join(item.identifier for item in held_objects)}"
+                f"{AnswerText.HOLDING}: "
+                f"{', '.join(item.identifier for item in held_objects)}"
             )
         return "\n".join(lines)
 
@@ -251,15 +286,17 @@ class WorldQueryEngine:
                     )
         return rooms
 
-    def describe_room(self, *, room: str, places: dict[PlaceView, list[str]]) -> str:
+    def describe_room(
+        self, *, room_identifier: str, places: dict[PlaceView, list[str]]
+    ) -> str:
         """
-        :param room: The identifier of the room to name.
+        :param room_identifier: The room to name.
         :param places: The places to name in it, with the items to name at them.
         :return: The room and its places, or the room alone if it has none.
         """
         if not places:
-            return room
-        return f"{room}: " + ", ".join(
+            return room_identifier
+        return f"{room_identifier}: " + ", ".join(
             self.describe_place(place=place, item_identifiers=items)
             for place, items in places.items()
         )
@@ -273,7 +310,7 @@ class WorldQueryEngine:
         """
         text = place.identifier
         if PlaceCapability.OPENABLE in place.capabilities:
-            text += " [open]" if place.is_open else " [closed]"
+            text += f" {AnswerText.OPEN if place.is_open else AnswerText.CLOSED}"
         if item_identifiers:
             text += f" ({', '.join(item_identifiers)})"
         return text
@@ -295,7 +332,7 @@ class WorldQueryEngine:
             },
         }
         return self.compile_node(
-            node=ast.parse(query.eql, mode="eval").body, names=names
+            node=ast.parse(query.query_text, mode="eval").body, names=names
         )
 
     def compile_node(self, *, node: ast.expr, names: dict[str, Any]) -> Any:
@@ -303,10 +340,11 @@ class WorldQueryEngine:
         :param node: A part of a query.
         :param names: The variables and the functions of the query, by name.
         :return: The part as an expression of the entity query language.
+        :raises UnsupportedQuerySyntax: If the part has no meaning in a query.
         """
         compile_part = partial(self.compile_node, names=names)
         match node:
-            case ast.Name(id=name):
+            case ast.Name(id=name) if name in names:
                 return names[name]
             case ast.Constant(value=str() as word):
                 return word.casefold()
@@ -332,3 +370,5 @@ class WorldQueryEngine:
                 return compile_part(node=owner).capabilities
             case ast.Attribute(value=owner, attr="is_open"):
                 return compile_part(node=owner).is_open
+            case _:
+                raise UnsupportedQuerySyntax(query_part=ast.unparse(node))

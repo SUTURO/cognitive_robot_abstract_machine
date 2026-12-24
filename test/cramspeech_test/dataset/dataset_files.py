@@ -23,6 +23,19 @@ class ModelPromptFile(PathEnumeration):
     """
 
 
+# %% Language models
+class LanguageModelFile(PathEnumeration):
+    """
+    Models in GGUF format that are small enough to be kept next to the tests.
+    """
+
+    BYTE_VOCABULARY = Path(__file__).parent / "byte_vocabulary.gguf"
+    """
+    A vocabulary without weights: token 0 to 255 write the byte of that number, and three
+    more tokens stand for an unknown text and for the start and the end of a text.
+    """
+
+
 # %% Piper voices
 class DownloadedVoiceFile(PathEnumeration):
     """

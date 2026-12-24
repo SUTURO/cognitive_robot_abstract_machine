@@ -4,6 +4,7 @@ Planning an instruction with a language model that looks up the world.
 
 from __future__ import annotations
 
+from dataclasses import replace
 from pathlib import Path
 
 import pytest
@@ -67,7 +68,11 @@ def query_turn() -> QueryTurn:
     :return: A turn that looks for the apple.
     """
     return QueryTurn(
-        queries=(EqlQuery(eql="an(entity(item).where(contains(item.names, 'apple')))"),)
+        queries=(
+            EqlQuery(
+                query_text="an(entity(item).where(contains(item.names, 'apple')))"
+            ),
+        )
     )
 
 
@@ -116,12 +121,11 @@ def test_model_queries_the_world_and_then_plans(
     first_prompt = PlanningConversation(
         instruction="Take the apple.", robot_location="bedroom_1"
     )
-    second_prompt = first_prompt.append(
-        exchange=QueryExchange(
-            turn=query_turn,
-            answers=(WorldQueryEngine(snapshot=snapshot).answer_query(query=query),),
-        )
+    exchange = QueryExchange(
+        turn=query_turn,
+        answers=(WorldQueryEngine(snapshot=snapshot).answer_query(query=query),),
     )
+    second_prompt = replace(first_prompt, exchanges=(exchange,))
     assert written_plan == plan
     assert plan_model.language_model.prompts == [
         first_prompt.to_prompt(),
@@ -129,32 +133,76 @@ def test_model_queries_the_world_and_then_plans(
     ]
 
 
-def test_plan_may_only_name_what_the_answers_have_shown(
-    snapshot: WorldSnapshot,
-    query_turn: QueryTurn,
-    plan: InstructionPlan,
-    monkeypatch: pytest.MonkeyPatch,
-) -> None:
+@pytest.fixture
+def grammar_texts(monkeypatch: pytest.MonkeyPatch) -> None:
     """
-    In the first turn the model knows only where the robot is, and in the last one that
-    it may take, it has to give the plan.
+    Hand the language model the text of each grammar, which two grammars are compared
+    by.
     """
     monkeypatch.setattr(
         "cramspeech.inference.plan_model.LlamaGrammar.from_string",
         lambda text, verbose: text,
     )
+
+
+@pytest.mark.usefixtures("grammar_texts")
+def test_plan_may_only_name_what_the_answers_have_shown(
+    snapshot: WorldSnapshot, query_turn: QueryTurn, plan: InstructionPlan
+) -> None:
+    """
+    In the first turn the model knows only where the robot is.
+    """
     plan_model = create_plan_model(texts=[query_turn.to_text(), plan.to_python_text()])
-    plan_model.maximum_query_turn_count = 1
 
     plan_model.plan_instruction(instruction="Take the apple.", snapshot=snapshot)
 
     assert plan_model.language_model.grammars == [
         TurnGrammar(location_identifiers=frozenset({"bedroom_1"})).to_gbnf_text(),
         TurnGrammar(
-            location_identifiers=frozenset({"bedroom_1", "kitchen_1", "table_1"}),
-            allows_queries=False,
+            location_identifiers=frozenset({"bedroom_1", "kitchen_1", "table_1"})
         ).to_gbnf_text(),
     ]
+
+
+@pytest.mark.usefixtures("grammar_texts")
+def test_model_has_to_plan_after_its_last_turn_of_queries(
+    snapshot: WorldSnapshot, query_turn: QueryTurn, plan: InstructionPlan
+) -> None:
+    """
+    The robot does not wait forever for a model that only asks.
+    """
+    locations = frozenset({"bedroom_1", "kitchen_1", "table_1"})
+    plan_model = create_plan_model(
+        texts=[query_turn.to_text(), query_turn.to_text(), plan.to_python_text()]
+    )
+    plan_model.maximum_query_turn_count = 2
+
+    written_plan = plan_model.plan_instruction(
+        instruction="Take the apple.", snapshot=snapshot
+    )
+
+    [_, second_grammar, last_grammar] = plan_model.language_model.grammars
+    assert written_plan == plan
+    assert second_grammar == TurnGrammar(location_identifiers=locations).to_gbnf_text()
+    assert last_grammar == (
+        TurnGrammar(location_identifiers=locations, allows_queries=False).to_gbnf_text()
+    )
+
+
+def test_each_instruction_starts_a_new_conversation(
+    snapshot: WorldSnapshot, query_turn: QueryTurn, plan: InstructionPlan
+) -> None:
+    """
+    What the model has asked for one instruction is not in the prompt of the next.
+    """
+    texts = [query_turn.to_text(), plan.to_python_text()]
+    plan_model = create_plan_model(texts=[*texts, *texts])
+
+    for _ in range(2):
+        plan_model.plan_instruction(instruction="Take the apple.", snapshot=snapshot)
+
+    prompts = plan_model.language_model.prompts
+    assert prompts[:2] == prompts[2:]
 
 
 # %% turns that are cut off

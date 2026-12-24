@@ -19,7 +19,7 @@ from cramspeech.planning_core.world import PlaceCapability
 # %% vocabulary
 class GrammarRule(StrEnum):
     """
-    The names of the rules of a turn grammar that are written in Python.
+    The names of the grammar rules that a turn grammar writes or refers to.
     """
 
     ROOT = "root"
@@ -59,12 +59,13 @@ class GrammarRule(StrEnum):
 
     STRING = "string"
     """
-    Any quoted JSON string.
+    Any quoted string that is not empty.
     """
 
     TEXT = "text"
     """
-    What the robot says: a placeholder, or a quoted string without angle brackets.
+    What the robot says: a placeholder, or a quoted string that is not empty and has no
+    angle brackets.
     """
 
 
@@ -94,7 +95,7 @@ class TurnGrammar:
         """
         return json.dumps(text, ensure_ascii=False)
 
-    def alternatives_rule(self, *, texts: Iterable[str]) -> str:
+    def render_alternatives(self, *, texts: Iterable[str]) -> str:
         """
         :param texts: The texts to choose from.
         :return: Any one of the texts.
@@ -112,19 +113,19 @@ class TurnGrammar:
                 else GrammarRule.PLAN
             ),
             GrammarRule.STEP: " | ".join(
-                self.step_rule(step_class=step_class)
+                self.render_step_rule(step_class=step_class)
                 for step_class in PlanStep.parse_table.values()
             ),
-            GrammarRule.LOCATION: self.alternatives_rule(
+            GrammarRule.LOCATION: self.render_alternatives(
                 texts=(
                     json.dumps(identifier, ensure_ascii=False)
                     for identifier in sorted(self.location_identifiers)
                 )
             ),
-            GrammarRule.CAPABILITY: self.alternatives_rule(
+            GrammarRule.CAPABILITY: self.render_alternatives(
                 texts=(f"'{capability}'" for capability in PlaceCapability)
             ),
-            GrammarRule.PLACEHOLDER: self.alternatives_rule(
+            GrammarRule.PLACEHOLDER: self.render_alternatives(
                 texts=map(json.dumps, SayToken)
             ),
         }
@@ -134,7 +135,7 @@ class TurnGrammar:
 
     # %% plans
 
-    def step_rule(self, *, step_class: type[PlanStep]) -> str:
+    def render_step_rule(self, *, step_class: type[PlanStep]) -> str:
         """
         :param step_class: A step of the plan language.
         :return: Its call, the first keyword required, the others as the step declares
@@ -142,16 +143,18 @@ class TurnGrammar:
         """
         required = step_class.required_keywords()
         first_keyword, *other_keywords = step_class.keyword_fields()
-        arguments = self.argument_rule(keyword=first_keyword)
+        arguments = self.render_argument_rule(keyword=first_keyword)
         for keyword in other_keywords:
-            argument = f"{self.quote(text=', ')} {self.argument_rule(keyword=keyword)}"
+            argument = (
+                f"{self.quote(text=', ')} {self.render_argument_rule(keyword=keyword)}"
+            )
             arguments += f" {argument}" if keyword in required else f" ({argument})?"
         return (
             f"({self.quote(text=f'{step_class.action_name}(')} {arguments} "
             f"{self.quote(text=')')})"
         )
 
-    def argument_rule(self, *, keyword: PlanKeyword) -> str:
+    def render_argument_rule(self, *, keyword: PlanKeyword) -> str:
         """
         :param keyword: A keyword of a step.
         :return: The keyword with its value: a known location, a member of a closed
@@ -163,7 +166,7 @@ class TurnGrammar:
         if keyword is PlanKeyword.TEXT:
             return f"{name} {GrammarRule.TEXT}"
         if keyword in PlanStep.closed_keyword_enums:
-            members = self.alternatives_rule(
+            members = self.render_alternatives(
                 texts=map(json.dumps, PlanStep.closed_keyword_enums[keyword])
             )
             return f"{name} ({members})"

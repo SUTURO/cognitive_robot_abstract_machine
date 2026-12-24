@@ -24,8 +24,8 @@ def query_turn() -> QueryTurn:
     """
     return QueryTurn(
         queries=(
-            EqlQuery(eql="an(entity(item).where(contains(item.names, 'milk')))"),
-            EqlQuery(eql="an(entity(room))"),
+            EqlQuery(query_text="an(entity(item).where(contains(item.names, 'milk')))"),
+            EqlQuery(query_text="an(entity(room))"),
         )
     )
 
@@ -37,12 +37,14 @@ def test_prompt_holds_the_instruction_the_queries_and_their_answers(
     The model understands only the chat format it was trained on, tag for tag.
     """
     conversation = PlanningConversation(
-        instruction="Bring me the milk.", robot_location="living_room_1"
-    ).append(
-        exchange=QueryExchange(
-            turn=query_turn,
-            answers=("kitchen_1: table_1 (milk_1)", "kitchen_1: table_1"),
-        )
+        instruction="Bring me the milk.",
+        robot_location="living_room_1",
+        exchanges=(
+            QueryExchange(
+                turn=query_turn,
+                answers=("kitchen_1: table_1 (milk_1)", "kitchen_1: table_1"),
+            ),
+        ),
     )
 
     prompt = conversation.to_prompt()

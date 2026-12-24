@@ -7,7 +7,8 @@ from __future__ import annotations
 from dataclasses import replace
 
 import pytest
-from cramspeech.planning_core.eql import EqlQuery, WorldQueryEngine
+from cramspeech.planning_core.eql import AnswerText, EqlQuery, WorldQueryEngine
+from cramspeech.planning_core.exceptions import UnsupportedQuerySyntax
 from cramspeech.planning_core.world import (
     HouseholdItemNode,
     ObjectNode,
@@ -23,14 +24,15 @@ from cramspeech.planning_core.world import (
 @pytest.fixture
 def world_graph() -> WorldGraph:
     """
-    :return: A kitchen and a bedroom that both have a table with fruit, and a fridge
-        with an object on top and an object inside.
+    :return: A kitchen and a bedroom that both have a table with fruit, an empty
+        hallway, and a fridge with an object on top and an object inside.
     """
     surface = frozenset({PlaceCapability.SUPPORTING_SURFACE})
     return WorldGraph(
         rooms=(
             RoomNode(identifier="kitchen_1", kind="kitchen"),
             RoomNode(identifier="bedroom_1", kind="bedroom"),
+            RoomNode(identifier="hallway_1", kind="hallway"),
         ),
         places=(
             PlaceNode(
@@ -93,11 +95,11 @@ def snapshot(world_graph: WorldGraph) -> WorldSnapshot:
 
 # %% answers
 @pytest.mark.parametrize(
-    ("eql", "expected_text"),
+    ("query_text", "expected_text"),
     [
         (
             "an(entity(room))",
-            "kitchen_1: side_table_1, fridge_1 [closed]\nbedroom_1: desk_1",
+            "kitchen_1: side_table_1, fridge_1 [closed]\nbedroom_1: desk_1\nhallway_1",
         ),
         (
             "an(entity(room).where(contains(room.names, 'Kitchen_1')))",
@@ -115,7 +117,7 @@ def snapshot(world_graph: WorldGraph) -> WorldSnapshot:
         (
             "an(entity(place).where(contains(place.names, 'fridge'), "
             "place.is_open != False))",
-            "No matches.",
+            AnswerText.NO_MATCHES,
         ),
         (
             "an(entity(place).where(or_(contains(place.names, 'desk'), "
@@ -144,7 +146,7 @@ def snapshot(world_graph: WorldGraph) -> WorldSnapshot:
     ],
 )
 def test_query_answers_with_the_matching_rooms_places_and_items(
-    snapshot: WorldSnapshot, eql: str, expected_text: str
+    snapshot: WorldSnapshot, query_text: str, expected_text: str
 ) -> None:
     """
     Rooms, places and items are found by their identifier, their type and their more
@@ -152,7 +154,9 @@ def test_query_answers_with_the_matching_rooms_places_and_items(
 
     An item inside the closed fridge is in no answer.
     """
-    answer = WorldQueryEngine(snapshot=snapshot).answer_query(query=EqlQuery(eql=eql))
+    answer = WorldQueryEngine(snapshot=snapshot).answer_query(
+        query=EqlQuery(query_text=query_text)
+    )
 
     assert answer == expected_text
 
@@ -164,14 +168,16 @@ def test_open_container_shows_what_is_inside(snapshot: WorldSnapshot) -> None:
     opened = replace(snapshot, open_containers=frozenset({"fridge_1"}))
 
     answer = WorldQueryEngine(snapshot=opened).answer_query(
-        query=EqlQuery(eql="an(entity(place).where(contains(place.names, 'fridge')))")
+        query=EqlQuery(
+            query_text="an(entity(place).where(contains(place.names, 'fridge')))"
+        )
     )
 
     assert answer == "kitchen_1: fridge_1 [open] (bowl_1, tomato_1)"
 
 
 @pytest.mark.parametrize(
-    ("eql", "expected_text"),
+    ("query_text", "expected_text"),
     [
         (
             "an(entity(item).where(contains(item.names, 'apple')))",
@@ -179,16 +185,20 @@ def test_open_container_shows_what_is_inside(snapshot: WorldSnapshot) -> None:
         ),
         (
             "an(entity(item).where(contains(item.names, 'cup')))",
-            "No matches.\nholding: cup_1",
+            f"{AnswerText.NO_MATCHES}\nholding: cup_1",
         ),
         (
             "an(entity(place).where(contains(place.names, 'desk')))",
             "bedroom_1: desk_1 (orange_1)",
         ),
+        (
+            "an(entity(room).where(contains(room.names, 'hallway')))",
+            "hallway_1",
+        ),
     ],
 )
 def test_only_an_answer_about_items_says_what_the_robot_holds(
-    snapshot: WorldSnapshot, eql: str, expected_text: str
+    snapshot: WorldSnapshot, query_text: str, expected_text: str
 ) -> None:
     """
     The held cup is at no place, so it never is a match.
@@ -198,9 +208,73 @@ def test_only_an_answer_about_items_says_what_the_robot_holds(
         snapshot, world_graph=replace(snapshot.world_graph, held_objects=(cup,))
     )
 
-    answer = WorldQueryEngine(snapshot=holding).answer_query(query=EqlQuery(eql=eql))
+    answer = WorldQueryEngine(snapshot=holding).answer_query(
+        query=EqlQuery(query_text=query_text)
+    )
 
     assert answer == expected_text
+
+
+def test_a_word_finds_a_name_whatever_the_case(world_graph: WorldGraph) -> None:
+    """
+    The names of a world may be written with capitals, as may the words of the model.
+    """
+    capitals = replace(
+        world_graph,
+        rooms=(RoomNode(identifier="Kitchen_1", kind="Kitchen"),),
+        places=(
+            PlaceNode(
+                identifier="Side_Table_1",
+                label="Side Table",
+                room_identifier="Kitchen_1",
+            ),
+        ),
+        objects=(
+            ObjectNode(
+                identifier="Apple_1", label="Apple", place_identifier="Side_Table_1"
+            ),
+        ),
+    )
+    engine = WorldQueryEngine(
+        snapshot=WorldSnapshot(world_graph=capitals, robot_location="Kitchen_1")
+    )
+
+    answers = [
+        engine.answer_query(query=EqlQuery(query_text=query_text))
+        for query_text in (
+            "an(entity(room).where(contains(room.names, 'kitchen')))",
+            "an(entity(place).where(contains(place.names, 'SIDE TABLE')))",
+            "an(entity(item).where(contains(item.names, 'apple')))",
+        )
+    ]
+
+    assert answers == [
+        "Kitchen_1: Side_Table_1",
+        "Kitchen_1: Side_Table_1 (Apple_1)",
+        "Kitchen_1: Side_Table_1 (Apple_1)",
+    ]
+
+
+# %% queries that are none
+@pytest.mark.parametrize(
+    "query_text",
+    [
+        "an(entity(person))",
+        "an(entity(place).where(place.open == True))",
+        "an(entity(place).where(contains(place.names, 'a') and place.is_open == True))",
+        "an(entity(place).where(place.is_open == True == True))",
+    ],
+)
+def test_a_query_with_unknown_syntax_is_an_error(
+    snapshot: WorldSnapshot, query_text: str
+) -> None:
+    """
+    No part of a query is skipped silently, which would change what the query asks.
+    """
+    with pytest.raises(UnsupportedQuerySyntax):
+        WorldQueryEngine(snapshot=snapshot).answer_query(
+            query=EqlQuery(query_text=query_text)
+        )
 
 
 # %% what an answer reveals
@@ -216,7 +290,9 @@ def test_answer_stops_at_the_maximum_and_reveals_only_what_it_names(
     )
 
     answer = engine.answer_query(
-        query=EqlQuery(eql="an(entity(place).where(contains(place.names, 'table')))")
+        query=EqlQuery(
+            query_text="an(entity(place).where(contains(place.names, 'table')))"
+        )
     )
 
     assert answer == "kitchen_1: side_table_1 (apple_1, knife_1)\nMore matches: 1"

@@ -6,7 +6,7 @@ queries the model asks about the world and their answers.
 from __future__ import annotations
 
 import re
-from dataclasses import dataclass, replace
+from dataclasses import dataclass
 from enum import StrEnum
 
 from krrood.patterns.classproperty import classproperty
@@ -140,7 +140,8 @@ class QueryTurn:
         :return: The turn as the model writes it, one call per query.
         """
         return "\n".join(
-            f"{self.call_start}{query.eql}{self.call_end}" for query in self.queries
+            f"{self.call_start}{query.query_text}{self.call_end}"
+            for query in self.queries
         )
 
     @classmethod
@@ -150,7 +151,11 @@ class QueryTurn:
         :return: The turn.
         """
         call = rf'{re.escape(cls.call_start)}([^"]*){re.escape(cls.call_end)}'
-        return cls(queries=tuple(EqlQuery(eql=eql) for eql in re.findall(call, text)))
+        return cls(
+            queries=tuple(
+                EqlQuery(query_text=query_text) for query_text in re.findall(call, text)
+            )
+        )
 
 
 @dataclass(frozen=True, kw_only=True)
@@ -184,20 +189,13 @@ class PlanningConversation:
 
     robot_location: str
     """
-    The room or place the robot stands at when the instruction is given.
+    The identifier of the room the robot stands in when the instruction is given.
     """
 
     exchanges: tuple[QueryExchange, ...] = ()
     """
     The queries so far and their answers, in order.
     """
-
-    def append(self, *, exchange: QueryExchange) -> Self:
-        """
-        :param exchange: The next turn of queries and its answers.
-        :return: This conversation, continued by the exchange.
-        """
-        return replace(self, exchanges=(*self.exchanges, exchange))
 
     def to_prompt(self) -> str:
         """

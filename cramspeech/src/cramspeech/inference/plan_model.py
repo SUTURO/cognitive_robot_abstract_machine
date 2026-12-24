@@ -5,9 +5,10 @@ over several turns.
 
 from __future__ import annotations
 
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 
 from llama_cpp import LlamaGrammar
+from typing_extensions import TYPE_CHECKING
 
 from cramspeech.inference.conversation import (
     ChatMarkup,
@@ -19,9 +20,11 @@ from cramspeech.inference.exceptions import UnfinishedTurn
 from cramspeech.inference.language_model import GrammarConstrainedModel
 from cramspeech.inference.turn_grammar import TurnGrammar
 from cramspeech.planning_core.eql import WorldQueryEngine
-from cramspeech.planning_core.exceptions import PlanLanguageError
 from cramspeech.planning_core.plan_language import InstructionPlan
-from cramspeech.planning_core.world import WorldSnapshot
+
+if TYPE_CHECKING:
+    from cramspeech.planning_core.exceptions import PlanLanguageError
+    from cramspeech.planning_core.world import WorldSnapshot
 
 
 # %% plan model
@@ -57,17 +60,18 @@ class PlanModel(GrammarConstrainedModel):
         conversation = PlanningConversation(
             instruction=instruction, robot_location=snapshot.robot_location
         )
-        turn = self.write_turn(conversation=conversation, engine=engine)
-        while isinstance(turn, QueryTurn):
-            conversation = conversation.append(
-                exchange=QueryExchange(
-                    turn=turn,
-                    answers=tuple(
-                        engine.answer_query(query=query) for query in turn.queries
-                    ),
-                )
+        while isinstance(
+            turn := self.write_turn(conversation=conversation, engine=engine), QueryTurn
+        ):
+            exchange = QueryExchange(
+                turn=turn,
+                answers=tuple(
+                    engine.answer_query(query=query) for query in turn.queries
+                ),
             )
-            turn = self.write_turn(conversation=conversation, engine=engine)
+            conversation = replace(
+                conversation, exchanges=(*conversation.exchanges, exchange)
+            )
         return turn
 
     def write_turn(

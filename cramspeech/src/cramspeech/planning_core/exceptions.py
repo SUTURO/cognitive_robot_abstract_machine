@@ -1,5 +1,5 @@
 """
-The errors of reading plan text.
+The errors of reading plan text and query text.
 """
 
 from __future__ import annotations
@@ -41,4 +41,28 @@ class MalformedPlanStatement(PlanLanguageError):
             "fields and with one space after each comma. Take superlatives, features and "
             "placeholders from the plan language, and use angle brackets only for a "
             "placeholder that is the whole text."
+        )
+
+
+# %% query text
+@dataclass(kw_only=True)
+class UnsupportedQuerySyntax(DataclassException):
+    """
+    Raised when a query about the world uses a name or an operation that means nothing
+    in one.
+    """
+
+    query_part: str
+    """
+    The part of the query that has no meaning.
+    """
+
+    def error_message(self) -> str:
+        return f"A query about the world cannot use {self.query_part!r}."
+
+    def suggest_correction(self) -> str:
+        return (
+            "Ask for room, place or item with an, entity, where, contains, and_, or_ and "
+            "not_, compare with == or !=, and use only the fields the planning prompt "
+            "names."
         )
