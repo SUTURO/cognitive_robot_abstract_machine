@@ -1,0 +1,20 @@
+<|im_start|>system
+{planning_prompt}<|im_end|>
+<|im_start|>user
+Robot location: living_room_1
+Bring me the milk.<|im_end|>
+<|im_start|>assistant
+<tool_call>
+{{"name": "query_world", "arguments": {{"eql": "an(entity(item).where(contains(item.names, 'milk')))"}}}}
+</tool_call>
+<tool_call>
+{{"name": "query_world", "arguments": {{"eql": "an(entity(room))"}}}}
+</tool_call><|im_end|>
+<|im_start|>user
+<tool_response>
+kitchen_1: table_1 (milk_1)
+</tool_response>
+<tool_response>
+kitchen_1: table_1
+</tool_response><|im_end|>
+<|im_start|>assistant

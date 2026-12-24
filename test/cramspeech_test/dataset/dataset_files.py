@@ -10,16 +10,29 @@ from pathlib import Path
 from krrood.patterns.path_enumeration import PathEnumeration
 
 
-# %% Language model outputs
-class ModelOutputFile(PathEnumeration):
+# %% Language model texts
+class ModelPromptFile(PathEnumeration):
     """
-    Text a language model writes, kept next to the tests that script a model with it.
+    Text a language model reads, kept next to the tests that compare a prompt with it.
     """
 
-    TWO_PLANS = Path(__file__).parent / "two_plans.json"
+    PLANNING_CONVERSATION = Path(__file__).parent / "planning_conversation.chatml"
     """
-    The plans the trained model wrote for a training instruction with two tasks:
-    bringing an object, and counting objects and telling the count.
+    A conversation of a plan model after one turn of two queries, with the field
+    ``planning_prompt``.
+    """
+
+
+# %% Language models
+class LanguageModelFile(PathEnumeration):
+    """
+    Models in GGUF format that are small enough to be kept next to the tests.
+    """
+
+    BYTE_VOCABULARY = Path(__file__).parent / "byte_vocabulary.gguf"
+    """
+    A vocabulary without weights: token 0 to 255 write the byte of that number, and three
+    more tokens stand for an unknown text and for the start and the end of a text.
     """
 
 

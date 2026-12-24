@@ -1,53 +1,98 @@
 """
-Turning a spoken instruction into plans with a trained language model, held to the plan
-format by a grammar.
+Turning a spoken instruction into a plan with a language model that looks up the world
+over several turns.
 """
 
 from __future__ import annotations
 
-import json
-from dataclasses import dataclass
-from functools import cached_property
+from dataclasses import dataclass, replace
 
-from krrood.patterns.classproperty import classproperty
 from llama_cpp import LlamaGrammar
+from typing_extensions import TYPE_CHECKING
 
+from cramspeech.inference.conversation import (
+    ChatMarkup,
+    PlanningConversation,
+    QueryExchange,
+    QueryTurn,
+)
+from cramspeech.inference.exceptions import UnfinishedTurn
 from cramspeech.inference.language_model import GrammarConstrainedModel
-from cramspeech.inference.plan import InstructionPlans
-from cramspeech.inference.resource_files import InferenceResourcePath
+from cramspeech.inference.turn_grammar import TurnGrammar
+from cramspeech.planning_core.eql import WorldQueryEngine
+from cramspeech.planning_core.plan_language import InstructionPlan
+
+if TYPE_CHECKING:
+    from cramspeech.planning_core.exceptions import PlanLanguageError
+    from cramspeech.planning_core.world import WorldSnapshot
 
 
-# %% Plan model
+# %% plan model
 @dataclass(kw_only=True)
 class PlanModel(GrammarConstrainedModel):
     """
-    Turns a spoken instruction into plans with a trained language model in GGUF format.
+    Turns a spoken instruction into a plan with a trained language model in GGUF format,
+    which looks up every room and place before the plan names it.
     """
 
-    @classproperty
-    def prompt_template(cls) -> str:
-        """
-        :return: The text the model continues: the instruction as the user's turn in the
-            chat format of Qwen, without a system message, as in training.
-        """
-        return "<|im_start|>user\n{instruction}<|im_end|>\n<|im_start|>assistant\n"
+    context_token_count: int = 8192
+    """
+    The most tokens the whole conversation may hold.
+    """
 
-    @cached_property
-    def grammar(self) -> LlamaGrammar:
-        """
-        :return: The grammar that holds the model to the plan format.
-        """
-        return LlamaGrammar.from_file(InferenceResourcePath.PLAN_GRAMMAR, verbose=False)
+    maximum_query_turn_count: int = 8
+    """
+    How many turns may query the world before the model has to give the plan.
+    """
 
-    def write_plans(self, *, instruction: str) -> InstructionPlans:
+    def plan_instruction(
+        self, *, instruction: str, snapshot: WorldSnapshot
+    ) -> InstructionPlan | PlanLanguageError:
         """
         :param instruction: The spoken instruction.
-        :return: One plan per task of the instruction.
-        :raises json.JSONDecodeError: If the output reached
-            :attr:`maximum_output_token_count`, so the plan JSON is cut off.
+        :param snapshot: The world when the instruction is given.
+        :return: The plan, or why a turn of the model is neither a query nor a plan, such
+            as one cut off at :attr:`maximum_output_token_count`.
+        :raises ValueError: If the conversation grows longer than
+            :attr:`context_token_count`.
         """
-        answer = self.complete(
-            prompt=self.prompt_template.format(instruction=instruction),
-            grammar=self.grammar,
+        engine = WorldQueryEngine(snapshot=snapshot)
+        conversation = PlanningConversation(
+            instruction=instruction, robot_location=snapshot.robot_location
         )
-        return InstructionPlans.from_json(payload=json.loads(answer.text))
+        while isinstance(
+            turn := self.write_turn(conversation=conversation, engine=engine), QueryTurn
+        ):
+            exchange = QueryExchange(
+                turn=turn,
+                answers=tuple(
+                    engine.answer_query(query=query) for query in turn.queries
+                ),
+            )
+            conversation = replace(
+                conversation, exchanges=(*conversation.exchanges, exchange)
+            )
+        return turn
+
+    def write_turn(
+        self, *, conversation: PlanningConversation, engine: WorldQueryEngine
+    ) -> QueryTurn | InstructionPlan | PlanLanguageError:
+        """
+        :param conversation: The conversation so far.
+        :param engine: What answered its queries.
+        :return: The next turn of the model, which is no query once
+            :attr:`maximum_query_turn_count` is reached, or why its text is no turn.
+        """
+        grammar = TurnGrammar(
+            location_identifiers=frozenset(engine.revealed_location_identifiers),
+            allows_queries=len(conversation.exchanges) < self.maximum_query_turn_count,
+        )
+        answer = self.complete(
+            prompt=conversation.to_prompt(),
+            grammar=LlamaGrammar.from_string(grammar.to_gbnf_text(), verbose=False),
+        )
+        if answer.is_cut_off:
+            return UnfinishedTurn(turn_text=answer.text)
+        if answer.text.startswith(ChatMarkup.TOOL_CALL_START):
+            return QueryTurn.read_text(text=answer.text)
+        return InstructionPlan.read_python_text(text=answer.text)

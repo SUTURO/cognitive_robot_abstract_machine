@@ -2,7 +2,7 @@
 
 Speech recognition for CRAM. cramspeech listens to a microphone, finds where somebody spoke and
 paused, and transcribes each utterance with [faster-whisper](https://github.com/SYSTRAN/faster-whisper).
-A trained language model then turns a heard instruction into plans.
+A trained language model then turns a heard instruction into a plan.
 
 ```
 Microphone ──blocks──▶ SpeechDetector ──utterance──▶ WhisperTranscriber ──▶ Transcript ──▶ PlanModel
@@ -193,31 +193,45 @@ Whisper runs on a graphics card by itself when faster-whisper finds one, and on 
 
 ## Plans from an instruction
 
-`PlanModel` turns a spoken instruction into plans with a trained language model in GGUF format,
-run by [llama.cpp](https://github.com/ggml-org/llama.cpp):
+`PlanModel` turns a spoken instruction into a plan with a trained language model in GGUF format,
+run by [llama.cpp](https://github.com/ggml-org/llama.cpp). It looks up the world before it plans,
+so its plan names only rooms and furniture that are there:
 
 ```python
+import logging
 from pathlib import Path
 
-from cramspeech.inference.plan_model import ComputeDevice, PlanModel
+from huggingface_hub import hf_hub_download
 
-plan_model = PlanModel(
-    model_path=Path("plan-q4.gguf"),
-    device=ComputeDevice.GPU,                      # the default, falls back to the CPU
-    maximum_output_token_count=1024,               # longer plans need more
+from cramspeech.inference.plan_model import PlanModel
+from cramspeech.inference.world_reader import WorldGraphReader
+from cramspeech.planning_core.exceptions import PlanLanguageError
+
+plan_model = PlanModel(                        # about 1.9 GB, downloaded once
+    model_path=Path(hf_hub_download("wijan/better-plan-v2", "plan_model_q4_k_m.gguf"))
 )
-
 transcript = recognizer.hear_next_utterance(timeout=10.0)
-instruction_plans = plan_model.write_plans(instruction=transcript.text)
-for plan in instruction_plans.plans:               # one plan per task of the instruction
-    print(plan.summary)
-    for step in plan.steps:
-        print(" ", step.action, step.object_name, step.location, step.person, step.text)
+plan = plan_model.plan_instruction(
+    instruction=transcript.text,
+    snapshot=WorldGraphReader(world=world).read_snapshot(),  # the CRAM world of the robot
+)
+if isinstance(plan, PlanLanguageError):       # for example, the plan is cut off
+    logging.warning("No plan: %s", plan)       # says what is wrong
+else:
+    print(plan.to_python_text())               # navigate(location="kitchen_1") ...
 ```
 
-- The model can only write what [`plan_grammar.gbnf`](src/cramspeech/inference/resources/plan_grammar.gbnf)
-  allows: the plan format it was trained on, with any words for objects, locations and people.
-- The model is loaded on the first instruction and then kept.
+- The model asks in several turns, such as `an(entity(item).where(contains(item.names, 'milk')))`.
+  It gets the matching rooms, furniture and objects as the answer.
+- The plan calls rooms and furniture by their names in the snapshot, so whatever carries it out
+  has to read the world the same way.
+- [`planning_prompt.md`](src/cramspeech/inference/resources/planning_prompt.md) has to stay word
+  for word what the model was trained with.
+- The model is loaded on the first instruction and then kept. It is a modified Qwen2.5-3B-Instruct
+  under the [Qwen Research License](https://huggingface.co/wijan/better-plan-v2/blob/main/LICENSE),
+  for research and evaluation only.
+- A turn that is cut off because the model ran out of tokens gives a `PlanLanguageError`.
+- A conversation longer than `context_token_count` raises a `ValueError`.
 - llama-cpp-python, which the CRAM workspace already installs for robokudo, runs on the CPU as
   installed. With an NVIDIA graphics card and the CUDA toolkit, rebuild it once with CUDA, and
   again after every llama-cpp-python update:
@@ -268,7 +282,8 @@ is not downloaded again. Each voice has its own license, in its `MODEL_CARD` in
 and asks to be credited as "Jenny (Dioco)" wherever it speaks. Ryan is CC BY-NC-SA 4.0, for non-commercial use only.
 
 The tests replace the microphone, the models and Piper with stand-ins, so they need no audio
-hardware or download. From the repository root:
+hardware or download. One test of the world reader needs the meshes of the `iai_apartment` package.
+From the repository root:
 
 ```bash
 CRAM_ORM_BUILD=never python -m pytest test/cramspeech_test --confcutdir=test/cramspeech_test
