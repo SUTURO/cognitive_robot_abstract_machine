@@ -176,17 +176,22 @@ class NamedWorld(WorldGraphReader):
     def find_surface_under(self, *, item: IsGraspable) -> HasSupportingSurface | None:
         """
         :param item: An object.
-        :return: The surface the object stands on, or nothing if it stands on none.
+        :return: The surface the object stands on, also if it stands on a part of it
+            such as a cooktop, or nothing if it stands on none.
         """
+        if item not in self.supports:
+            return None
+        surfaces = {
+            surface.root: surface
+            for surface in self.world.get_semantic_annotations_by_type(
+                semantic_annotation_type=HasSupportingSurface
+            )
+        }
+        chain = self.world.compute_chain_of_kinematic_structure_entities(
+            root=self.world.root, tip=self.supports[item]
+        )
         return next(
-            (
-                surface
-                for surface in self.world.get_semantic_annotations_by_type(
-                    semantic_annotation_type=HasSupportingSurface
-                )
-                if surface.root is self.supports.get(item)
-            ),
-            None,
+            (surfaces[body] for body in reversed(chain) if body in surfaces), None
         )
 
     @staticmethod

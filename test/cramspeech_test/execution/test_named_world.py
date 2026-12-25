@@ -154,6 +154,26 @@ def test_object_stands_on_the_board_below_it(home_copy: World, board_name: str) 
     assert surface is board
 
 
+def test_object_on_a_part_of_a_table_stands_on_the_table(home_copy: World) -> None:
+    """
+    The cooktop is a body of its own that is let into the table.
+    """
+    [milk] = home_copy.get_semantic_annotations_by_type(semantic_annotation_type=Milk)
+    cooktop_pose = home_copy.get_body_by_name(name="cooktop").global_pose
+    milk.root.parent_connection.origin = (
+        HomogeneousTransformationMatrix3Dimensional.from_xyz_rpy(
+            x=cooktop_pose.x,
+            y=cooktop_pose.y,
+            z=cooktop_pose.z + 0.2,
+            reference_frame=home_copy.root,
+        )
+    )
+
+    surface = NamedWorld(world=home_copy).find_surface_under(item=milk)
+
+    assert surface is home_copy.get_semantic_annotation_by_name(name="cooking_table")
+
+
 def test_object_on_top_of_a_cupboard_stands_on_the_cupboard(home_copy: World) -> None:
     """
     The boards of the cupboard are below the milk too, but inside.
