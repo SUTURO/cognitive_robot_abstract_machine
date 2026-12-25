@@ -14,6 +14,7 @@ dependencies = [
     "llama-cpp-python>=0.3.36",
     "numpy",
     "scipy",
+    "semantic_digital_twin>=26.11.0",
     "sounddevice>=0.5.6",
     "typing_extensions>=4.12.2",
 ]
@@ -27,6 +28,13 @@ classifiers = [
 keywords = ["robotics", "speech recognition", "whisper", "pycram"]
 requires-python = ">=3.12"
 
+[project.optional-dependencies]
+# Turning the steps of a plan into actions of a robot.
+execution = [
+    "coraplex>=26.11.0",
+    "cramph>=26.11.0",
+    "krrood_spatial_math>=26.11.0",
+]
 
 [tool.setuptools.packages.find]
 where = ["src"]
@@ -38,6 +46,7 @@ include = ["cramspeech*"]
 [dependency-groups]
 workspace = [
     "krrood",
+    "semantic_digital_twin",
 ]
 
 [project.urls]
