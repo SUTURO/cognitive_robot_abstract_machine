@@ -36,6 +36,7 @@ from uuid import UUID
 import numpy
 import mujoco
 from numpy.typing import NDArray
+from physics_simulators.cloth_engine import ClothEngine, ClothMesh, ClothState
 from physics_simulators.mujoco_simulator import MujocoSimulator
 from physics_simulators.base_simulator import (
     BaseSimulator,
@@ -3091,6 +3092,12 @@ class MujocoBuilder(MultiSimBuilder):
     How firmly the vertices of the cloth sheets touch what they collide with.
     """
 
+    leaves_cloth_to_engine: bool = False
+    """
+    Whether a :class:`~physics_simulators.cloth_engine.ClothEngine` simulates the cloth
+    sheets, so that MuJoCo only draws them.
+    """
+
     minimum_inertia: float = 1e-6
     """
     The moment of inertia, in kilogram square metres, every body has at least about each
@@ -3139,28 +3146,14 @@ class MujocoBuilder(MultiSimBuilder):
         self._thickened_mesh_paths = {}
 
     @property
-    def _cloth_sheets(self) -> list[ClothSheet]:
-        """
-        :return: The cloth sheets of the world being built: those it holds itself and
-            those its semantic annotations carry.
-        """
-        return [
-            *self.world.get_simulator_properties_of_type(property_type=ClothSheet),
-            *(
-                cloth
-                for annotation in self.world.semantic_annotations
-                for cloth in annotation.get_simulator_properties_of_type(
-                    property_type=ClothSheet
-                )
-            ),
-        ]
-
-    @property
     def _body_minimum_mass(self) -> float:
         """
         :return: The mass every body of the world being built weighs at least.
         """
-        if self._cloth_sheets:
+        if (
+            ClothSheet.find_in_world(world=self.world)
+            and not self.leaves_cloth_to_engine
+        ):
             return self.cloth_vertex_minimum_mass
         return self.minimum_mass
 
@@ -3168,8 +3161,11 @@ class MujocoBuilder(MultiSimBuilder):
         self._build_contact_exclusions()
         self._build_equalities()
         self._build_tendons()
-        for cloth in self._cloth_sheets:
-            self._build_cloth_sheet(cloth=cloth)
+        for cloth in ClothSheet.find_in_world(world=self.world):
+            if self.leaves_cloth_to_engine:
+                self._build_drawn_cloth_sheet(cloth=cloth)
+            else:
+                self._build_cloth_sheet(cloth=cloth)
         self.spec.compile()
         self.spec.to_file(file_path)
         import xml.etree.ElementTree as ET
@@ -3216,9 +3212,11 @@ class MujocoBuilder(MultiSimBuilder):
                 world=self.world,
                 element_names=self.element_names,
             ).home_joint_positions()
-        for cloth in self._cloth_sheets:
-            # a vertex starts where its body was built, so its slide joints start at zero
-            qpos += [0.0] * cloth.starting_surface.vertices.size
+        if not self.leaves_cloth_to_engine:
+            for cloth in ClothSheet.find_in_world(world=self.world):
+                # a vertex starts where its body was built, so its slide joints start at
+                # zero
+                qpos += [0.0] * cloth.starting_surface.vertices.size
         key_element.set("qpos", " ".join(map(str, qpos)))
         tree.write(file_path, encoding="utf-8", xml_declaration=True)
 
@@ -3904,6 +3902,25 @@ class MujocoBuilder(MultiSimBuilder):
                 tendon.width = mujoco_tendon.width
                 for joint_name, joint_coef in mujoco_tendon.joints.items():
                     tendon.wrap_joint(joint_name, joint_coef)
+
+    def _build_drawn_cloth_sheet(self, *, cloth: ClothSheet) -> None:
+        """
+        Builds a cloth sheet as a flex that belongs to the world body and touches
+        nothing, for a cloth engine to move.
+
+        :param cloth: The cloth sheet to build.
+        """
+        flex = self.spec.add_flex()
+        flex.name = cloth.name
+        flex.dim = 2
+        flex.vertbody = [self.spec.worldbody.name]
+        flex.vert = cloth.starting_surface.vertices.flatten().tolist()
+        flex.elem = cloth.starting_surface.faces.flatten().tolist()
+        flex.radius = cloth.collision_radius
+        flex.selfcollide = mujoco.mjtFlexSelf.mjFLEXSELF_NONE
+        flex.contype = ContactCategories.NONE
+        flex.conaffinity = ContactCategories.NONE
+        flex.rgba = list(cloth.color.to_red_green_blue_opacity())
 
     def _build_cloth_sheet(self, *, cloth: ClothSheet) -> None:
         """
@@ -5444,7 +5461,7 @@ class MultiSim(ABC):
         else:
             self._scene_directory = None
         self.file_path = Path(file_path)
-        builder = self.builder_class()
+        builder = self._create_builder()
         builder.build_world(world=world, file_path=str(self.file_path))
         self.simulator = self.simulator_class(
             file_path=str(self.file_path),
@@ -5457,6 +5474,12 @@ class MultiSim(ABC):
             simulator=self.simulator,
             element_names=builder.element_names,
         )
+
+    def _create_builder(self) -> MultiSimBuilder:
+        """
+        :return: What builds :attr:`world` in the simulator.
+        """
+        return self.builder_class()
 
     def start_simulation(
         self, *, constraints: SimulatorConstraints | None = None
@@ -5527,6 +5550,11 @@ class MujocoSimulationSnapshot:
     What the actuators were commanded to at that moment.
     """
 
+    cloth_state: ClothState | None = None
+    """
+    The cloth at that moment, or ``None`` if MuJoCo simulates it.
+    """
+
 
 class MujocoSim(MultiSim):
     """
@@ -5538,6 +5566,53 @@ class MujocoSim(MultiSim):
     builder_class: ClassVar[type[MultiSimBuilder]] = MujocoBuilder
     simulator: MujocoSimulator
     synchronizer: MujocoSynchronizer
+
+    cloth_engine: ClothEngine | None
+    """
+    What simulates the cloth sheets of the world, or ``None`` to leave them to MuJoCo.
+    """
+
+    def __init__(
+        self,
+        world: World,
+        headless: bool = False,
+        step_size: float = 1e-3,
+        file_path: Path | None = None,
+        cloth_engine: ClothEngine | None = None,
+        **kwargs,
+    ):
+        """
+        Initializes the simulation as :meth:`MultiSim.__init__` does.
+
+        :param cloth_engine: What simulates the cloth sheets of the world, or ``None`` to
+            leave them to MuJoCo.
+        """
+        self.cloth_engine = cloth_engine
+        super().__init__(
+            world=world,
+            headless=headless,
+            step_size=step_size,
+            file_path=file_path,
+            **kwargs,
+        )
+        cloths = ClothSheet.find_in_world(world=world)
+        if cloth_engine is not None and cloths:
+            self.simulator.load_cloth_engine(
+                cloth_engine=cloth_engine,
+                cloths=[
+                    ClothMesh(
+                        name=cloth.name,
+                        vertices=numpy.asarray(cloth.starting_surface.vertices),
+                        triangles=numpy.asarray(cloth.starting_surface.faces),
+                        areal_density=cloth.mass / cloth.starting_surface.area,
+                        bending_rigidity=cloth.bending_rigidity,
+                    )
+                    for cloth in cloths
+                ],
+            )
+
+    def _create_builder(self) -> MultiSimBuilder:
+        return self.builder_class(leaves_cloth_to_engine=self.cloth_engine is not None)
 
     def start_stepped_simulation(self) -> None:
         """
@@ -5595,6 +5670,11 @@ class MujocoSim(MultiSim):
                     ]
                 ),
                 servo_commands=self.synchronizer.servo_commands,
+                cloth_state=(
+                    self.simulator.cloth_engine.capture_state()
+                    if self.simulator.cloth_engine is not None
+                    else None
+                ),
             )
 
     def restore_snapshot(self, *, snapshot: MujocoSimulationSnapshot) -> None:
@@ -5625,6 +5705,12 @@ class MujocoSim(MultiSim):
                     mujoco.mjtState.mjSTATE_INTEGRATION,
                 )
                 mujoco.mj_forward(self.simulator._mj_model, self.simulator._mj_data)
+                if snapshot.cloth_state is not None:
+                    self.simulator.cloth_engine.restore_state(
+                        state=snapshot.cloth_state,
+                        model=self.simulator._mj_model,
+                        data=self.simulator._mj_data,
+                    )
 
     @property
     def _physics_state_size(self) -> int:

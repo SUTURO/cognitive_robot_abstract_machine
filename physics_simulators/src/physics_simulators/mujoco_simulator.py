@@ -22,6 +22,7 @@ from physics_simulators.base_simulator import (
     SimulatorCallbackResult,
     SimulatorState,
 )
+from physics_simulators.cloth_engine import ClothEngine, ClothMesh
 
 
 # %% graphics backends
@@ -129,6 +130,11 @@ class MujocoSimulator(BaseSimulator):
     seconds.
     """
 
+    cloth_engine: ClothEngine | None = field(default=None, hash=False)
+    """
+    What simulates the cloth of the scene, or ``None`` to leave it to MuJoCo.
+    """
+
     _model_lock: RLock = field(
         init=False, repr=False, compare=False, default_factory=RLock
     )
@@ -222,6 +228,8 @@ class MujocoSimulator(BaseSimulator):
             if self.state == SimulatorState.RUNNING:
                 self._current_number_of_steps += 1
                 mujoco.mj_step(self._mj_model, self._mj_data)
+                if self.cloth_engine is not None:
+                    self.cloth_engine.advance(model=self._mj_model, data=self._mj_data)
             elif self.state == SimulatorState.PAUSED:
                 mujoco.mj_kinematics(self._mj_model, self._mj_data)
 
@@ -234,6 +242,24 @@ class MujocoSimulator(BaseSimulator):
 
     def reset_callback(self):
         mujoco.mj_resetDataKeyframe(self._mj_model, self._mj_data, 0)
+        if self.cloth_engine is not None:
+            mujoco.mj_forward(self._mj_model, self._mj_data)
+            self.cloth_engine.reset(model=self._mj_model, data=self._mj_data)
+
+    def load_cloth_engine(
+        self, *, cloth_engine: ClothEngine, cloths: list[ClothMesh]
+    ) -> None:
+        """
+        Leave the cloth of the scene to an engine.
+
+        :param cloth_engine: The engine.
+        :param cloths: The cloths it simulates; the scene holds a flex attached to the
+            world of the name of each.
+        """
+        with self._model_lock:
+            mujoco.mj_forward(self._mj_model, self._mj_data)
+            cloth_engine.load(cloths=cloths, model=self._mj_model, data=self._mj_data)
+            self.cloth_engine = cloth_engine
 
     def _fix_prefix_and_recompile(
         self, *, body_spec: mujoco.MjsBody, dummy_prefix: str, body_name: str
@@ -553,6 +579,20 @@ class MujocoSimulator(BaseSimulator):
                 type=SimulatorCallbackResult.ResultType.FAILURE_WITHOUT_EXECUTION,
                 info=f"No vertex of flex {flex_name} within {radius} of the centre",
             )
+        if self.cloth_engine is not None:
+            with self._model_lock:
+                self.cloth_engine.grip_vertices(
+                    cloth_name=flex_name,
+                    body_name=body_name,
+                    vertices=pinned,
+                    model=self._mj_model,
+                    data=self._mj_data,
+                )
+            return SimulatorCallbackResult(
+                type=SimulatorCallbackResult.ResultType.SUCCESS_AFTER_EXECUTION_ON_DATA,
+                info=f"Pinned {pinned.size} vertices of flex {flex_name} to {body_name}",
+                result=pinned,
+            )
         body_P_world, body_quaternion_world = numpy.zeros(3), numpy.zeros(4)
         mujoco.mju_negPose(
             body_P_world, body_quaternion_world, world_P_body, world_quaternion_body
@@ -596,6 +636,49 @@ class MujocoSimulator(BaseSimulator):
             type=SimulatorCallbackResult.ResultType.SUCCESS_AFTER_EXECUTION_ON_MODEL,
             info=f"Pinned {pinned.size} vertices of flex {flex_name} to {body_name}",
             result=pinned,
+        )
+
+    @BaseSimulator.simulator_callback
+    def unpin_flex_vertices(self, *, flex_name: str) -> SimulatorCallbackResult:
+        """
+        Let go of every vertex of a flex that :meth:`pin_flex_vertices` pinned to a
+        body.
+
+        :param flex_name: The name of the flex
+        """
+        flex_id = mujoco.mj_name2id(
+            m=self._mj_model, type=mujoco.mjtObj.mjOBJ_FLEX, name=flex_name
+        )
+        if flex_id == -1:
+            return SimulatorCallbackResult(
+                type=SimulatorCallbackResult.ResultType.FAILURE_WITHOUT_EXECUTION,
+                info=f"Flex {flex_name} not found",
+            )
+        if self.cloth_engine is not None:
+            with self._model_lock:
+                self.cloth_engine.release_cloth(
+                    cloth_name=flex_name, model=self._mj_model, data=self._mj_data
+                )
+            return SimulatorCallbackResult(
+                type=SimulatorCallbackResult.ResultType.SUCCESS_AFTER_EXECUTION_ON_DATA,
+                info=f"Unpinned flex {flex_name}",
+            )
+        vertex_bodies = self._mj_model.flex_vertbodyid[
+            self._flex_vertices(flex_id=flex_id)
+        ]
+        vertex_body_names = {self._mj_model.body(index).name for index in vertex_bodies}
+        pins = [
+            equality
+            for equality in self._mj_spec.equalities
+            if equality.type == mujoco.mjtEq.mjEQ_WELD
+            and equality.name2 in vertex_body_names
+        ]
+        for pin in pins:
+            self._mj_spec.delete(pin)
+        self._recompile()
+        return SimulatorCallbackResult(
+            type=SimulatorCallbackResult.ResultType.SUCCESS_AFTER_EXECUTION_ON_MODEL,
+            info=f"Unpinned flex {flex_name}",
         )
 
     @BaseSimulator.simulator_callback

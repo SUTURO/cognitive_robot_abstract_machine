@@ -819,6 +819,49 @@ class TestClothSimulation:
         )
         assert simulator._mj_model.neq == equality_count
 
+    def test_an_unpinned_cloth_falls_as_a_whole(
+        self, *, simulator: MujocoSimulator
+    ) -> None:
+        """
+        Unpinning a flex lets go of the vertices that were pinned.
+        """
+        simulator.start(simulate_in_thread=False, render_in_thread=False)
+        simulator.step()
+        start = simulator.callbacks["get_flex_vertex_positions"](
+            flex_name="cloth"
+        ).result
+        pinned = simulator.callbacks["pin_flex_vertices"](
+            flex_name="cloth",
+            body_name="hook",
+            body_P_centre=numpy.zeros(3),
+            radius=1.0,
+        ).result
+
+        result = simulator.callbacks["unpin_flex_vertices"](flex_name="cloth")
+        for _ in range(100):
+            simulator.step()
+
+        assert (
+            result.type
+            is SimulatorCallbackResult.ResultType.SUCCESS_AFTER_EXECUTION_ON_MODEL
+        )
+        end = simulator.callbacks["get_flex_vertex_positions"](flex_name="cloth").result
+        assert numpy.all(end[pinned, 2] < start[pinned, 2] - 0.01)
+
+    def test_unpinning_fails_for_unknown_flex(
+        self, *, simulator: MujocoSimulator
+    ) -> None:
+        """
+        Unpinning a flex the model lacks reports a failure instead of raising.
+        """
+        result = simulator.callbacks["unpin_flex_vertices"](
+            flex_name="this_flex_does_not_exist"
+        )
+
+        assert (
+            result.type is SimulatorCallbackResult.ResultType.FAILURE_WITHOUT_EXECUTION
+        )
+
 
 class TestOffscreenRenderingAvailability:
     """

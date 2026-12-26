@@ -35,6 +35,8 @@ from semantic_digital_twin.world_description.geometry import Box, Color, Mesh, S
 from semantic_digital_twin.world_description.shape_collection import ShapeCollection
 from semantic_digital_twin.world_description.world_entity import Body
 
+from ...physics_simulators_test.dataset.sinking_cloth_engine import SinkingClothEngine
+
 # %% scene
 
 
@@ -464,3 +466,87 @@ def test_a_t_shirt_dropped_onto_a_table_stays_out_of_its_surface(
         assert height_above_table.min() > -tolerated_landing_depth
 
     assert height_above_table.min() - radius > -tolerated_depth
+
+
+# %% leaving cloth to an engine
+
+
+@pytest.fixture
+def engine_simulation(triangle: Mesh) -> Iterator[MujocoSim]:
+    """
+    :return: A stepped simulation of a cloth triangle that an engine lets sink.
+    """
+    simulation = MujocoSim(
+        world=world_holding(ClothSheet(name="cloth", surface=triangle, mass=0.15)),
+        headless=True,
+        cloth_engine=SinkingClothEngine(),
+    )
+    simulation.start_stepped_simulation()
+    yield simulation
+    simulation.stop_simulation()
+
+
+def test_an_engine_is_given_the_cloth_sheets_as_the_world_describes_them(
+    triangle: Mesh,
+) -> None:
+    """
+    The engine takes over the shape, the weight and the bending rigidity of a cloth
+    sheet.
+    """
+    cloth = ClothSheet(name="cloth", surface=triangle, mass=0.15)
+    engine = SinkingClothEngine()
+
+    MujocoSim(world=world_holding(cloth), headless=True, cloth_engine=engine)
+
+    [mesh] = engine.cloths
+    assert mesh.name == cloth.name
+    assert mesh.vertices == pytest.approx(cloth.starting_surface.vertices)
+    assert mesh.triangles.tolist() == cloth.starting_surface.faces.tolist()
+    assert mesh.areal_density * cloth.starting_surface.area == pytest.approx(cloth.mass)
+    assert mesh.bending_rigidity == pytest.approx(cloth.bending_rigidity)
+
+
+def test_cloth_left_to_an_engine_is_only_drawn(engine_simulation: MujocoSim) -> None:
+    """
+    The model gets a flex to draw, but no bodies MuJoCo would have to simulate.
+    """
+    model = engine_simulation.simulator._mj_model
+
+    assert model.nflex == 1
+    assert model.nv == 0
+    assert not model.flex_contype.any()
+    assert not model.flex_conaffinity.any()
+
+
+def test_an_engine_moves_the_cloth_while_the_simulation_steps(
+    engine_simulation: MujocoSim,
+) -> None:
+    """
+    Stepping the simulation moves the cloth the way the engine does.
+    """
+    engine = engine_simulation.cloth_engine
+    duration = timedelta(seconds=0.1)
+
+    engine_simulation.step_simulation(duration=duration)
+
+    [mesh] = engine.cloths
+    sunk = mesh.vertices - [0, 0, engine.sinking_speed * duration.total_seconds()]
+    positions = engine_simulation.simulator.get_flex_vertex_positions(
+        flex_name=mesh.name
+    ).result
+    assert positions == pytest.approx(sunk)
+
+
+def test_a_snapshot_holds_the_cloth_of_an_engine(engine_simulation: MujocoSim) -> None:
+    """
+    Going back to a snapshot also lays the cloth where it was then.
+    """
+    duration = timedelta(seconds=0.1)
+    engine_simulation.step_simulation(duration=duration)
+    before = engine_simulation.cloth_engine.positions.copy()
+    snapshot = engine_simulation.take_snapshot()
+    engine_simulation.step_simulation(duration=duration)
+
+    engine_simulation.restore_snapshot(snapshot=snapshot)
+
+    assert engine_simulation.cloth_engine.positions == pytest.approx(before)

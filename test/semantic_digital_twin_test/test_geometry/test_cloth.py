@@ -7,8 +7,12 @@ from __future__ import annotations
 import numpy
 import pytest
 
+from krrood.random_events.interval import closed
 from krrood_spatial_math.spatial_types import (
     HomogeneousTransformationMatrix3Dimensional,
+)
+from semantic_digital_twin.semantic_annotations.qualities.quality import (
+    PhysicalThickness,
 )
 from semantic_digital_twin.world_description.cloth import ClothSheet, GarmentFile
 
@@ -68,3 +72,32 @@ def test_a_t_shirt_lies_where_it_is_placed(t_shirt: GarmentFile) -> None:
         as_laid_out.starting_surface.vertices @ world_T_t_shirt.to_np()[:3, :3].T
         + world_T_t_shirt.to_np()[:3, 3],
     )
+
+
+# %% material
+
+
+def test_cloth_of_twice_the_thickness_resists_bending_eight_times_as_much(
+    t_shirt: GarmentFile,
+) -> None:
+    """
+    The bending rigidity of a sheet grows with the cube of its thickness.
+    """
+    cotton = PhysicalThickness.cotton
+    thin, thick = (
+        ClothSheet(
+            name="t_shirt",
+            surface=t_shirt.create_surface(
+                world_T_garment=HomogeneousTransformationMatrix3Dimensional()
+            ),
+            mass=0.255,
+            thickness=PhysicalThickness(
+                value=closed(
+                    factor * cotton.value.lower, factor * cotton.value.upper
+                ).simple_sets[0]
+            ),
+        )
+        for factor in (1, 2)
+    )
+
+    assert thick.bending_rigidity == pytest.approx(8 * thin.bending_rigidity)

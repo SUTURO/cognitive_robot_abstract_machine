@@ -13,6 +13,7 @@ from functools import cached_property
 from pathlib import Path
 
 import trimesh
+from typing_extensions import TYPE_CHECKING
 
 from krrood_image.color import Color
 from krrood_spatial_math.spatial_types import (
@@ -25,6 +26,9 @@ from semantic_digital_twin.semantic_annotations.qualities.quality import (
     PhysicalThickness,
 )
 from semantic_digital_twin.world_description.geometry import Mesh
+
+if TYPE_CHECKING:
+    from semantic_digital_twin.world import World
 
 # %% cloth sheets
 
@@ -98,6 +102,41 @@ class ClothSheet(SimulatorAdditionalProperty):
         surface = self.surface.mesh.copy()
         surface.merge_vertices(merge_tex=True, merge_norm=True)
         return surface.apply_transform(self.surface.origin.to_np())
+
+    @property
+    def bending_rigidity(self) -> float:
+        """
+        How strongly the cloth resists being bent, in newton metres: that of a solid
+        plate of its material and thickness.
+        """
+        poissons_ratio = (
+            self.elasticity.poissons_ratio.center()
+            if self.elasticity.poissons_ratio is not None
+            else 0.0
+        )
+        return (
+            self.elasticity.youngs_modulus.center()
+            * self.thickness.value.center() ** 3
+            / (12 * (1 - poissons_ratio**2))
+        )
+
+    @classmethod
+    def find_in_world(cls, *, world: World) -> list[ClothSheet]:
+        """
+        :param world: The world to look through.
+        :return: The cloth sheets the world holds itself and those its semantic
+            annotations carry.
+        """
+        return [
+            *world.get_simulator_properties_of_type(property_type=cls),
+            *(
+                cloth
+                for annotation in world.semantic_annotations
+                for cloth in annotation.get_simulator_properties_of_type(
+                    property_type=cls
+                )
+            ),
+        ]
 
 
 # %% garments

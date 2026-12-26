@@ -1,0 +1,17 @@
+<mujoco model="held_cloth">
+  <option gravity="0 0 0"/>
+  <worldbody>
+    <body name="hook" pos="0 0 1" euler="0 0 90">
+      <joint name="hook_slide" type="slide" axis="0 0 1"/>
+      <geom name="hook_ball" type="sphere" size="0.01" mass="1" contype="0" conaffinity="0"/>
+    </body>
+  </worldbody>
+  <deformable>
+    <flex name="cloth" dim="2" body="world" vertex="0 0 1  0.1 0 1  0 0.1 1" element="0 1 2">
+      <contact contype="0" conaffinity="0" selfcollide="none"/>
+    </flex>
+    <flex name="other_cloth" dim="2" body="world" vertex="1 0 1  1.1 0 1  1 0.1 1" element="0 1 2">
+      <contact contype="0" conaffinity="0" selfcollide="none"/>
+    </flex>
+  </deformable>
+</mujoco>
