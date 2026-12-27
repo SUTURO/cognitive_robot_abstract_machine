@@ -886,13 +886,21 @@ class KitchenMeasurements:
     """
     Height of the top face of the dining table plate in metres.
     """
+    washing_machine_origin_x: float = 0.16
+    """
+    Washing machine origin along root X in metres, from the robot's laser on 2026-12-02.
+    """
+    washing_machine_center_y: float = 1.94
+    """
+    Washing machine centre along root Y in metres, from the robot's laser on 2026-12-02.
+    """
     desk_center_x: float = 0.11
     """
     Desk centre along root X in metres.
     """
-    desk_center_y: float = 1.31
+    desk_center_y: float = 0.94
     """
-    Desk centre along root Y in metres.
+    Desk centre along root Y in metres, from the robot's laser on 2026-12-02.
     """
     desk_yaw: float = np.radians(-1.7)
     """
@@ -2939,7 +2947,9 @@ class KitchenEnvironment(WorldSource):
                 parent=world.root,
                 child=washing_machine_world.root,
                 parent_T_connection_expression=HomogeneousTransformationMatrix3Dimensional.from_xyz_rpy(
-                    x=0.09175, y=2.073, yaw=np.pi
+                    x=self.measurements.washing_machine_origin_x,
+                    y=self.measurements.washing_machine_center_y,
+                    yaw=np.pi,
                 ),
             ),
         )

@@ -210,6 +210,33 @@ def test_washing_machine_door_and_drawer_move_on_their_joints() -> None:
     assert drawer.handle.root.parent_kinematic_structure_entity == drawer.root
 
 
+def test_washing_machine_stands_clear_of_the_desk_and_the_wall() -> None:
+    """
+    The washing machine stands beside the desk and in front of the wall behind both,
+    touching neither.
+    """
+    world = KitchenEnvironment().create_world()
+    washing_machine = visual_world_bounds(world, WashingMachineLink.BODY)
+    desk = visual_world_bounds(world, "desk")
+    wall = visual_world_bounds(world, "south_wall6")
+
+    assert washing_machine[0, 1] > desk[1, 1]
+    assert washing_machine[0, 0] > wall[1, 0]
+
+
+def test_washing_machine_stands_at_its_measured_position() -> None:
+    """
+    The body of the washing machine is centred on its measured position along the wall.
+    """
+    kitchen = KitchenEnvironment()
+    world = kitchen.create_world()
+    bounds = visual_world_bounds(world, WashingMachineLink.BODY)
+
+    assert bounds[:, 1].mean() == pytest.approx(
+        kitchen.measurements.washing_machine_center_y, abs=0.005
+    )
+
+
 # %% fixtures
 
 
