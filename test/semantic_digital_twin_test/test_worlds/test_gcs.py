@@ -1154,6 +1154,30 @@ def test_whether_a_point_is_free_does_not_depend_on_its_frame(table_world: World
     )
 
 
+# %% straight lines through free space
+
+
+@pytest.mark.parametrize(
+    "end, is_free",
+    [((-4.5, 0.5), True), ((-2.5, 1.5), False)],
+    ids=["beside_the_table", "across_the_table"],
+)
+def test_a_straight_line_is_free_only_where_nothing_stands_on_it(
+    table_world: World, end: tuple[float, float], is_free: bool
+):
+    """
+    A line between two free points is free only if nothing stands between them.
+    """
+    navigation_map = _navigation_map_around_the_table(table_world)
+    start = Point2Dimensional(-4.5, -0.5, reference_frame=table_world.root)
+    end_point = Point2Dimensional(*end, reference_frame=table_world.root)
+
+    assert navigation_map.is_free(point=start) and navigation_map.is_free(
+        point=end_point
+    )
+    assert navigation_map.is_straight_line_free(start=start, end=end_point) is is_free
+
+
 # %% the free point nearest a point
 
 

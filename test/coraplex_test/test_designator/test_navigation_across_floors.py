@@ -275,3 +275,74 @@ def test_goal_within_the_base_radius_of_an_obstacle_is_refused(kitchen_lab):
 
     with pytest.raises(NavigationGoalOutsideFreeSpace):
         planned_positions(kitchen_lab)
+
+
+# %% a wall between a place and the nearest point keeping the clearance
+
+
+def spawn_thin_walls_beside(
+    *, world: World, position: np.ndarray, distance: float
+) -> None:
+    """
+    Puts a long, thin wall on either side of a position, so that the nearest point
+    keeping the clearance lies behind one of them.
+
+    :param world: The kitchen lab with the HSR.
+    :param position: The x and y of the middle between the walls.
+    :param distance: How far each wall is from the position, along x.
+    """
+    thickness = 0.02
+    for side in (-1, 1):
+        BodySpecification.box(
+            name=f"thin_wall_{side}",
+            scale=Scale(x=thickness, y=1.6, z=1.0),
+        ).spawn(
+            world=world,
+            parent_T_self=HomogeneousTransformationMatrix3Dimensional.from_xyz_rpy(
+                x=position[0] + side * (distance + thickness / 2), y=position[1], z=0.5
+            ),
+        )
+
+
+def test_a_goal_is_not_reached_through_a_thin_wall(kitchen_lab: World) -> None:
+    """
+    A goal between two walls that the base fits between, but not with the clearance, is
+    refused rather than reached straight through one of them.
+    """
+    [robot] = kitchen_lab.get_semantic_annotations_by_type(
+        semantic_annotation_type=HSRB
+    )
+    spawn_thin_walls_beside(
+        world=kitchen_lab,
+        position=np.array([3.7, 3.2]),
+        distance=robot.mobile_base.base_radius + 0.03,
+    )
+
+    with pytest.raises(NoPathToNavigationGoal):
+        planned_positions(kitchen_lab)
+
+
+def test_a_start_is_not_left_through_a_thin_wall(kitchen_lab: World) -> None:
+    """
+    A drive that begins between two walls that the base fits between, but not with the
+    clearance, does not lead straight through one of them.
+    """
+    [robot] = kitchen_lab.get_semantic_annotations_by_type(
+        semantic_annotation_type=HSRB
+    )
+    start = Pose2Dimensional.from_xy_yaw(x=3.7, y=3.2, reference_frame=kitchen_lab.root)
+    spawn_thin_walls_beside(
+        world=kitchen_lab,
+        position=start.position.to_np()[:2],
+        distance=robot.mobile_base.base_radius + 0.03,
+    )
+    action = PathPlanningNavigateAction(
+        start=start,
+        planar_goal_pose=Pose2Dimensional.from_xy_yaw(
+            x=0.4, y=0.0, reference_frame=kitchen_lab.root
+        ),
+        obstacle_clearance=0.05,
+    )
+
+    with pytest.raises(NoPathToNavigationGoal):
+        expand(action, robot_extensions(robot))

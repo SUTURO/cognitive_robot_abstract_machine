@@ -432,7 +432,8 @@ class PathPlanningNavigateAction(
             lies on.
         :raises NavigationGoalOutsideFreeSpace: If the bare base cannot stand at the
             target.
-        :raises NoPathToNavigationGoal: If no path leads to the target.
+        :raises NoPathToNavigationGoal: If no path leads to the target, or the bare base
+            does not fit along the straight way to or from the clearance.
         """
         start_floor = self._floor
         target_position = express_planar_point(
@@ -494,9 +495,37 @@ class PathPlanningNavigateAction(
         )
         if path is None:
             raise NoPathToNavigationGoal(goal=self.planar_goal_pose)
+        leaves_clear_of_obstacles = starts_in_free_space or self._base_fits_between(
+            floor=start_floor, position=start_position, clear_position=path_start
+        )
+        arrives_clear_of_obstacles = ends_in_free_space or self._base_fits_between(
+            floor=target_floor, position=target_position, clear_position=path_goal
+        )
+        if not (leaves_clear_of_obstacles and arrives_clear_of_obstacles):
+            raise NoPathToNavigationGoal(goal=self.planar_goal_pose)
         leaving = [] if starts_in_free_space else [start_position]
         arriving = [] if ends_in_free_space else [target_position]
         return [*leaving, *path, *arriving]
+
+    def _base_fits_between(
+        self,
+        *,
+        floor: Floor,
+        position: Point2Dimensional,
+        clear_position: Point2Dimensional,
+    ) -> bool:
+        """
+        :param floor: The floor both points lie on.
+        :param position: Where the drive starts or ends.
+        :param clear_position: The point nearest ``position`` that keeps
+            :attr:`obstacle_clearance`.
+        :return: Whether the bare base fits all along the straight line between both,
+            apart from where it already stands too close to an obstacle to fit.
+        """
+        free_space = floor.navigable_space(robot=self.robot, margin=0.0)
+        return free_space.is_straight_line_free(
+            start=free_space.nearest_free_point(point=position), end=clear_position
+        )
 
     def _base_fits_at(self, *, floor: Floor, position: Point2Dimensional) -> bool:
         """
