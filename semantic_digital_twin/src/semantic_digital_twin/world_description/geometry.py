@@ -1395,6 +1395,15 @@ class CoordinateBounds(Bounds[npt.NDArray[np.float64]]):
             lower=t_min, upper=t_max, left=Bound.CLOSED, right=Bound.CLOSED
         )
 
+    def is_overlapping(self, *, other: Self) -> bool:
+        """
+        :param other: Bounds over the same axes, in the same frame.
+        :return: Whether the two regions share a point, one on their borders included.
+        """
+        return bool(
+            np.all(self.lower <= other.upper) and np.all(other.lower <= self.upper)
+        )
+
 
 PointT = TypeVar("PointT", bound=Point)
 """

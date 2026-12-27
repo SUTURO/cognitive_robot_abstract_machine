@@ -1080,7 +1080,9 @@ class EndEffector(AbstractRobotPart, ABC):
         body_box = body.collision.bounding_box_collection_in_frame(
             reference_frame=self.tool_frame
         ).bounding_box()
-        if gripper_box.intersection_with(other=body_box) is None:
+        if not gripper_box.to_array_bounds().is_overlapping(
+            other=body_box.to_array_bounds()
+        ):
             return False
         if gripper_box.contains(point=body_box.center):
             return True
