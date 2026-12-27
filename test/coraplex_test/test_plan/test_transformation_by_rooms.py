@@ -9,7 +9,7 @@ from itertools import pairwise
 import pytest
 
 from coraplex.exceptions import MissingTasksOrRooms, NoRoomVisitOrderFound
-from coraplex.robot_plans.task_definitions import Carry, Command, Step
+from coraplex.robot_plans.task_definitions import Command, Step
 from coraplex.robot_plans.transformation_by_room import RoomVisit, RoomVisitPlanner
 from semantic_digital_twin.semantic_annotations.semantic_annotations import (
     Bedroom,
@@ -17,7 +17,7 @@ from semantic_digital_twin.semantic_annotations.semantic_annotations import (
     LivingRoom,
     Room,
 )
-from ...dataset.mock_gpsr_tasks import MOCK_GPSR_PLAN
+from ...dataset.mock_gpsr_tasks import MOCK_GPSR_PLAN, create_carrying_command
 
 
 # %% room visits of the mock plan
@@ -66,9 +66,9 @@ def test_steps_sharing_a_visit_are_ordered_by_task_and_then_by_step(
 
 
 def test_mock_plan_needs_the_fewest_room_visits(room_visits: list[RoomVisit]):
-    # The remote leaves the living room before the milk can arrive there from the
-    # kitchen, so the living room is visited twice, the kitchen and bedroom once each.
-    assert len(room_visits) == 4
+    # The milk, the cup and the remote are carried one after the other, each between two
+    # rooms. Only the milk can end its carry in the visit the next one starts in.
+    assert len(room_visits) == 5
 
 
 def test_actions_of_a_visit_are_those_of_its_steps_in_order(
@@ -155,11 +155,10 @@ def carry(*, pick_up_in: type[Room], put_down_in: type[Room]) -> Command:
     :param put_down_in: The room the robot brings the object to.
     :return: A task that does nothing else.
     """
-    pick_up, put_down = Step({pick_up_in}, []), Step({put_down_in}, [])
-    return Command(
+    return create_carrying_command(
         instruction=f"from the {pick_up_in.__name__} to the {put_down_in.__name__}",
-        steps=[pick_up, put_down],
-        carries=[Carry(pick_up=pick_up, put_down=put_down)],
+        pick_up=Step({pick_up_in}, []),
+        put_down=Step({put_down_in}, []),
     )
 
 

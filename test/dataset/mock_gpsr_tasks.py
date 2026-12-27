@@ -10,7 +10,7 @@ import logging
 from dataclasses import dataclass
 
 from coraplex.robot_plans.transformation_by_room import RoomVisitPlanner
-from coraplex.robot_plans.task_definitions import Command, Step
+from coraplex.robot_plans.task_definitions import Carry, Command, Step
 
 from coraplex.robot_plans.actions.base import SequentialAction
 from cramph.node import StatechartNode
@@ -49,6 +49,23 @@ class MockAction(SequentialAction):
 
 # %% the commands: one step per room they are performed in
 
+
+def create_carrying_command(
+    *, instruction: str, pick_up: Step, put_down: Step
+) -> Command:
+    """
+    :param instruction: What the robot was told to do.
+    :param pick_up: The step that takes the object into the hand.
+    :param put_down: The step that empties the hand again.
+    :return: The command of these two steps, between which the robot holds the object.
+    """
+    return Command(
+        instruction=instruction,
+        steps=[pick_up, put_down],
+        carries=[Carry(pick_up=pick_up, put_down=put_down)],
+    )
+
+
 lower_torso = Command(
     instruction="lower the torso and park the arms",
     steps=[
@@ -59,34 +76,28 @@ lower_torso = Command(
     ],
 )
 
-bring_milk = Command(
+bring_milk = create_carrying_command(
     instruction="bring the milk to the living room",
-    steps=[
-        Step(
-            rooms={Kitchen},
-            actions=[MockAction("move torso high"), MockAction("pick up the milk")],
-        ),
-        Step(rooms={LivingRoom}, actions=[MockAction("place the milk")]),
-    ],
+    pick_up=Step(
+        rooms={Kitchen},
+        actions=[MockAction("move torso high"), MockAction("pick up the milk")],
+    ),
+    put_down=Step(rooms={LivingRoom}, actions=[MockAction("place the milk")]),
 )
 
-bring_cup = Command(
+bring_cup = create_carrying_command(
     instruction="bring the cup to the bedroom",
-    steps=[
-        Step(
-            rooms={LivingRoom},
-            actions=[MockAction("park arms"), MockAction("pick up the cup")],
-        ),
-        Step(rooms={Bedroom}, actions=[MockAction("place the cup")]),
-    ],
+    pick_up=Step(
+        rooms={LivingRoom},
+        actions=[MockAction("park arms"), MockAction("pick up the cup")],
+    ),
+    put_down=Step(rooms={Bedroom}, actions=[MockAction("place the cup")]),
 )
 
-bring_remote = Command(
+bring_remote = create_carrying_command(
     instruction="bring the remote to the kitchen",
-    steps=[
-        Step(rooms={LivingRoom}, actions=[MockAction("pick up the remote")]),
-        Step(rooms={Kitchen}, actions=[MockAction("place the remote")]),
-    ],
+    pick_up=Step(rooms={LivingRoom}, actions=[MockAction("pick up the remote")]),
+    put_down=Step(rooms={Kitchen}, actions=[MockAction("place the remote")]),
 )
 
 # %% the plan: arrival order, not room order
