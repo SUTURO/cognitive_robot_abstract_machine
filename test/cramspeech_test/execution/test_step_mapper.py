@@ -444,6 +444,39 @@ def test_robot_turns_to_the_person_closest_to_the_place(
     )
 
 
+@pytest.mark.parametrize(
+    ("call", "share_of_tolerance", "expected_count"),
+    [
+        ('find(person="standing person")', 0.5, 0),
+        ('find(person="standing person")', 1.5, 1),
+        ('count(person="standing persons")', 0.5, 1),
+    ],
+)
+def test_operator_is_counted_but_not_found_as_somebody_else(
+    looking_mapper: StepMapper,
+    call: str,
+    share_of_tolerance: float,
+    expected_count: int,
+) -> None:
+    """
+    RoboKudo does not say who somebody is, so it depends on how close to the operator it
+    sees them.
+    """
+    step = PlanStep.read_call(line=call)
+
+    looking_mapper.remember_people(
+        step=step,
+        designators=[
+            create_designator(
+                person=looking_mapper.operator,
+                offset=share_of_tolerance * looking_mapper.person_tolerance,
+            )
+        ],
+    )
+
+    assert len(looking_mapper.seen_people[step.person]) == expected_count
+
+
 def test_people_are_located_in_the_world_wherever_robokudo_measures_from(
     looking_mapper: StepMapper, guest: Human
 ) -> None:
@@ -503,6 +536,26 @@ def test_robot_finds_out_what_the_person_in_front_does(
 
     assert describe_actions(map_call(looking_mapper, call)) == [ParkArmsAction]
     assert looking_mapper.last_answer == expected_answer
+
+
+def test_robot_does_not_describe_somebody_who_stands_elsewhere(
+    looking_mapper: StepMapper, guest: Human
+) -> None:
+    """
+    They are somebody else, even if nobody closer is in the picture.
+    """
+    call = 'find_out(person="person", feature="pose")'
+
+    looking_mapper.remember_people(
+        step=PlanStep.read_call(line=call),
+        designators=[
+            create_designator(
+                person=guest, offset=1.5 * looking_mapper.person_tolerance
+            )
+        ],
+    )
+
+    assert map_call(looking_mapper, call) is SayToken.NOT_FOUND
 
 
 def test_nothing_is_found_out_about_a_person_the_camera_does_not_see(

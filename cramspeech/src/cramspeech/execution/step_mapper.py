@@ -297,6 +297,12 @@ class StepMapper:
     RoboKudo measures up to 3.5 meters.
     """
 
+    person_tolerance: float = 1.0
+    """
+    How far from where a person is known to be RoboKudo may see them, in meters along
+    the floor.
+    """
+
     viewing_distances: tuple[float, ...] = (1.5, 1.6, 1.7, 1.8, 1.9, 2.0)
     """
     How far in front of a person the robot may stand to look at them, in meters, the
@@ -751,20 +757,22 @@ class StepMapper:
         :param designators: What RoboKudo answered to :meth:`create_person_query`.
         """
         if not isinstance(step, FindOutStep):
-            activity = PersonActivity.from_words(words=step.person)
             self.seen_people[step.person] = {
                 designator.uid: self.locate_person(designator=designator)
                 for designator in designators
-                if designator.pose and activity.is_done_by(designator=designator)
+                if designator.pose and self.is_meant(designator=designator, step=step)
             }
             return
-        stands_at = self.locate_known_person(words=step.person).position
+        known_pose = self.locate_known_person(words=step.person)
         seen_person = min(
-            (designator for designator in designators if designator.pose),
-            key=lambda designator: float(
-                self.locate_person(designator=designator).position.euclidean_distance(
-                    other=stands_at
-                )
+            (
+                designator
+                for designator in designators
+                if designator.pose
+                and self.is_seen_at(designator=designator, known_pose=known_pose)
+            ),
+            key=lambda designator: self.measure_offset(
+                designator=designator, known_pose=known_pose
             ),
             default=None,
         )
@@ -784,6 +792,48 @@ class StepMapper:
             ),
             target_frame=world.root,
         )
+
+    def is_meant(
+        self, *, designator: ObjectDesignator, step: FindPersonStep | CountPeopleStep
+    ) -> bool:
+        """
+        :param designator: One person of an answer of RoboKudo.
+        :param step: The step describing people.
+        :return: Whether the step describes them. The operator can be counted, but is
+            not found as somebody else.
+        """
+        if isinstance(step, FindPersonStep) and self.is_seen_at(
+            designator=designator, known_pose=self.operator.root.global_pose
+        ):
+            return False
+        activity = PersonActivity.from_words(words=step.person)
+        return activity.is_done_by(designator=designator)
+
+    def measure_offset(
+        self, *, designator: ObjectDesignator, known_pose: Pose3Dimensional
+    ) -> float:
+        """
+        :param designator: One person of an answer of RoboKudo.
+        :param known_pose: Where a person is known to be, relative to the root of the
+            world.
+        :return: How far from there RoboKudo sees the person, in meters along the floor.
+        """
+        seen_at = self.locate_person(designator=designator)
+        return math.hypot(
+            float(seen_at.x - known_pose.x), float(seen_at.y - known_pose.y)
+        )
+
+    def is_seen_at(
+        self, *, designator: ObjectDesignator, known_pose: Pose3Dimensional
+    ) -> bool:
+        """
+        :param designator: One person of an answer of RoboKudo.
+        :param known_pose: Where a person is known to be, relative to the root of the
+            world.
+        :return: Whether the two can be the same person, see :attr:`person_tolerance`.
+        """
+        offset = self.measure_offset(designator=designator, known_pose=known_pose)
+        return offset <= self.person_tolerance
 
     @staticmethod
     def read_features(*, designator: ObjectDesignator) -> dict[PersonFeature, str]:

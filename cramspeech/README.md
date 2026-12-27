@@ -307,6 +307,10 @@ actions = mapper.create_actions(step=step)
 The robot looks once, from up to three meters away, so it neither finds nor counts anybody who is
 hidden, outside the picture or more than 3.5 meters away.
 
+RoboKudo does not say who somebody is. Whoever it sees within `person_tolerance` (1 meter) of the
+operator is not found as somebody else, and only somebody it sees within that distance of where a
+person is known to be is described as that person.
+
 ## Testing on a laptop
 
 `cramspeech.piper.Speaker` says sentences on the laptop with a [Piper](https://github.com/OHF-Voice/piper1-gpl)
