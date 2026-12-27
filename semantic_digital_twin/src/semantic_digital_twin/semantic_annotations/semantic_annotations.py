@@ -1312,14 +1312,15 @@ class Cup(HasHandle, HasRim, DrinkingContainer, IsPerceivable):
             for grasp in IsGraspable.default_grasp_candidates(self)
         ]
 
-    def is_graspable_from_the_side(self) -> bool:
+    def is_graspable_from_the_side(self, *, clearance: float = 0.01) -> bool:
         """
+        :param clearance: How much wider than the cup a gripper has to open, in meters.
         :return: Whether every two-finger gripper in the world opens wide enough for the
             cup and the cup lies in no drawer.
         """
-        width = max(self.grasp_surface().extents[:2])
+        required_separation = max(self.grasp_surface().extents[:2]) + clearance
         return all(
-            width <= gripper.separation_when_open
+            required_separation <= gripper.separation_when_open
             for gripper in self._world.get_semantic_annotations_by_type(
                 semantic_annotation_type=HasTwoFingers
             )

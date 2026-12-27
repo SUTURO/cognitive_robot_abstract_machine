@@ -45,6 +45,7 @@ from semantic_digital_twin.grasping.grasp_strategies import (
 from semantic_digital_twin.semantic_annotations.natural_language import (
     NaturalLanguageWithTypeDescription,
 )
+from semantic_digital_twin.robots.robot_part_mixins import HasTwoFingers
 from semantic_digital_twin.semantic_annotations.semantic_annotations import (
     Bowl,
     Cabinet,
@@ -561,6 +562,25 @@ def test_a_cup_only_the_wider_gripper_fits_around_is_grasped_from_the_side_by_it
         put_into_world(_cup(diameter=diameter), world=hsr_world_copy)
     )
     cup = put_into_world(_cup(diameter=diameter), world=pr2_world_copy)
+    assert_pinched_at_the_top_of_the_wall(cup, grasps=cup.grasp_candidates())
+
+
+def test_a_cup_that_only_just_fits_the_gripper_is_pinched_at_the_top_of_its_wall(
+    hsr_world_copy: World,
+) -> None:
+    """
+    The fingers would hit such a cup on their way around it, unless they are exactly
+    centred.
+    """
+    [gripper] = hsr_world_copy.get_semantic_annotations_by_type(
+        semantic_annotation_type=HasTwoFingers
+    )
+
+    cup = put_into_world(
+        _cup(diameter=gripper.separation_when_open - 0.001), world=hsr_world_copy
+    )
+
+    assert cup.is_graspable_from_the_side(clearance=0.0)
     assert_pinched_at_the_top_of_the_wall(cup, grasps=cup.grasp_candidates())
 
 
