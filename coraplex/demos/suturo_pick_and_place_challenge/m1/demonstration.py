@@ -43,7 +43,6 @@ from semantic_digital_twin.specifications.worlds import WorldSpecification
 from typing_extensions import TYPE_CHECKING
 
 from m1.manipulation import ArmManipulation, Manipulation, PlacementTarget
-from m1.viewer_captions import ViewerCaptions
 from m1.robot_perception import (
     CameraPerception,
     Perception,
@@ -248,12 +247,6 @@ class PickAndPlaceDemonstration(HasKitchenScene, RobotDemonstration):
     count as arrived.
     """
 
-    captions: ViewerCaptions | None = field(default=None, init=False)
-    """
-    The object labels and the caption of what the HSR says in the viewer of a simulated
-    run, or None without a viewer.
-    """
-
     # %% the world
 
     def scene_specification(self) -> WorldSpecification:
@@ -359,14 +352,10 @@ class PickAndPlaceDemonstration(HasKitchenScene, RobotDemonstration):
     def perform_plan(self, *, world: World) -> None:
         """
         Does what :meth:`~coraplex.demonstrations.RobotDemonstration.perform_plan` does,
-        shows :attr:`captions` in the viewer, then carries out :attr:`transports` and,
-        unless it is None, :attr:`dishwasher_tab_transport` and asks for the dishwasher
-        to be opened.
+        then carries out :attr:`transports` and, unless it is None,
+        :attr:`dishwasher_tab_transport` and asks for the dishwasher to be opened.
         """
         super().perform_plan(world=world)
-        if self.simulation is not None and not self.headless:
-            self.captions = ViewerCaptions(viewer=self.simulation.simulator.renderer)
-            self.captions.start()
         run = PlanRun(
             demonstration=self,
             world=world,
@@ -709,15 +698,10 @@ class PlanRun:
 
     def run_steps(self, *, steps: list[StatechartNode | Match]) -> None:
         """
-        Runs ``steps`` one after the other as one statechart, showing what the robot
-        says in :attr:`PickAndPlaceDemonstration.captions`.
+        Runs ``steps`` one after the other as one statechart.
 
         :param steps: The steps to run, at least one.
         """
-        if self.demonstration.captions is not None:
-            for step in steps:
-                if isinstance(step, TalkAction):
-                    self.demonstration.captions.show_sentence(sentence=step.sentence)
         self.demonstration.execute_statechart(
             world=self.world,
             build_statechart=lambda context: (
