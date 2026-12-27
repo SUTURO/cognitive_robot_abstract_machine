@@ -188,11 +188,23 @@ multi_sim = MujocoSim(
 )
 ```
 
+Cloth slides more easily on some things than on others. `friction` holds for everything the
+cloth touches, itself included, and `friction_of_bodies` names the exceptions:
+
+```
+NedoClothEngine(
+    checkpoint_path=Path("nedo/checkpoints/2026-12-05.pt"),
+    friction=0.5,
+    friction_of_bodies={"desk": 0.25},
+)
+```
+
 Nothing else changes: `get_flex_vertex_positions`, `pin_flex_vertices` and
 `unpin_flex_vertices` work with either. NeDO is not installed along with the simulators:
 
 ```
 git clone https://github.com/zhojyu/nedo.git
+git -C nedo checkout c9134bfb432291fb196ecbac6e19c8f402718c62  # tested with this version
 pip install ./nedo
 ```
 
