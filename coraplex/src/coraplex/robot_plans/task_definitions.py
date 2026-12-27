@@ -69,4 +69,6 @@ class Command:
     """
     The parts of the command during which the robot holds an object, in the order of
     :attr:`steps`.
+
+    They must not overlap, which is not checked.
     """
