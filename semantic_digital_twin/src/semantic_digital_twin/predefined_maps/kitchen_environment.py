@@ -862,7 +862,7 @@ class KitchenMeasurements:
     """
     Measured island orientation about the root vertical axis in radians.
     """
-    sofa_center_x: float = 3.78
+    sofa_center_x: float = 3.80
     """
     Fitted sofa centre along root X in metres.
     """
@@ -929,6 +929,14 @@ class KitchenMeasurements:
     coffee_table_surface_height: float = 0.433
     """
     Height of the top face of the coffee table plate in metres.
+    """
+    coffee_table_shelf_surface_height: float = 0.257
+    """
+    Height of the top face of the coffee table's middle shelf in metres.
+    """
+    coffee_table_bottom_board_surface_height: float = 0.082
+    """
+    Height of the top face of the coffee table's bottom board in metres.
     """
     cupboard_center_x: float = 4.773
     """
@@ -1760,8 +1768,10 @@ class KitchenEnvironment(WorldSource):
                 shape.color = NamedColor.BLACK.color
             counter_top.add(part=sink)
 
-            module_1_width, module_2_width = 0.60, 0.60
-            module_3_width = counter_top_length - module_1_width - module_2_width
+            module_1_width, module_2_width, module_3_width = 0.60, 0.60, 0.80
+            counter_filler_width = (
+                counter_top_length - module_1_width - module_2_width - module_3_width
+            ) / 2
             module_3_handle_length = 0.705
             module_1_front_width = 0.595
             module_1_face_plate_height = 0.143
@@ -1782,7 +1792,9 @@ class KitchenEnvironment(WorldSource):
             module_1_pose = (
                 root_T_counter_cabinets
                 @ HomogeneousTransformationMatrix3Dimensional.from_xyz_rpy(
-                    y=-counter_top_length / 2 + module_1_width / 2
+                    y=-counter_top_length / 2
+                    + counter_filler_width
+                    + module_1_width / 2
                 )
             )
             module_1_cabinet = Cabinet.get_annotation_specification(
@@ -1876,10 +1888,15 @@ class KitchenEnvironment(WorldSource):
 
             # Module 2: Dishwasher
             module_2_door_thickness = 0.02
+            module_2_handle_length = 0.505
+            module_2_handle_center_top_inset = 0.055
             module_2_pose = (
                 root_T_counter_cabinets
                 @ HomogeneousTransformationMatrix3Dimensional.from_xyz_rpy(
-                    y=-counter_top_length / 2 + module_1_width + module_2_width / 2
+                    y=-counter_top_length / 2
+                    + counter_filler_width
+                    + module_1_width
+                    + module_2_width / 2
                 )
             )
             dishwasher = Dishwasher.get_annotation_specification(
@@ -1932,7 +1949,7 @@ class KitchenEnvironment(WorldSource):
                     scale=Scale(
                         x=standard_handle_depth,
                         y=standard_handle_width,
-                        z=module_2_width - 0.06,
+                        z=module_2_handle_length,
                     ),
                     thickness=standard_handle_width,
                 ),
@@ -1941,7 +1958,7 @@ class KitchenEnvironment(WorldSource):
                 parent_T_self=module_2_hinge_world_pose
                 @ HomogeneousTransformationMatrix3Dimensional.from_xyz_rpy(
                     x=-module_2_door_thickness / 2,
-                    z=module_2_door_height - 0.03,
+                    z=module_2_door_height - module_2_handle_center_top_inset,
                     roll=np.pi / 2,
                 ),
             )
@@ -1953,7 +1970,7 @@ class KitchenEnvironment(WorldSource):
             module_3_pose = (
                 root_T_counter_cabinets
                 @ HomogeneousTransformationMatrix3Dimensional.from_xyz_rpy(
-                    y=counter_top_length / 2 - module_3_width / 2
+                    y=counter_top_length / 2 - counter_filler_width - module_3_width / 2
                 )
             )
             module_3_cabinet = Cabinet.get_annotation_specification(
@@ -2958,10 +2975,11 @@ class KitchenEnvironment(WorldSource):
 
     def _build_coffee_table(self, *, world: World) -> None:
         """
-        Add a white coffee table with a middle shelf, a floor plate and side walls that
-        close its short ends and part of its long sides.
+        Add a white coffee table with a middle shelf, a floor plate, walls at its short
+        ends and a closed compartment at one of them.
         """
         length, width, thick = 0.37, 0.91, 0.02
+        shelf_layer_scale = Scale(x=length, y=width, z=0.016)
         color = NamedColor.WHITE.color
         height = self.measurements.coffee_table_surface_height - thick / 2
         pose = HomogeneousTransformationMatrix3Dimensional.from_xyz_rpy(
@@ -2984,8 +3002,12 @@ class KitchenEnvironment(WorldSource):
             world=world,
             name="coffee_table_shelf",
             world_root_T_self=pose
-            @ HomogeneousTransformationMatrix3Dimensional.from_xyz_rpy(z=-height / 2),
-            scale=Scale(x=length, y=width, z=0.01),
+            @ HomogeneousTransformationMatrix3Dimensional.from_xyz_rpy(
+                z=self.measurements.coffee_table_shelf_surface_height
+                - shelf_layer_scale.z / 2
+                - height
+            ),
+            scale=shelf_layer_scale,
         )
         for shape in shelf.root.visual.shapes:
             shape.color = color
@@ -2996,73 +3018,88 @@ class KitchenEnvironment(WorldSource):
             name="coffee_table_floor",
             world_root_T_self=pose
             @ HomogeneousTransformationMatrix3Dimensional.from_xyz_rpy(
-                z=-height + thick / 2
+                z=self.measurements.coffee_table_bottom_board_surface_height
+                - shelf_layer_scale.z / 2
+                - height
             ),
-            scale=Scale(x=length, y=width, z=thick),
+            scale=shelf_layer_scale,
         )
         for shape in floor.root.visual.shapes:
             shape.color = color
         table.add_object(stored_object=floor)
 
+        closed_compartment_length = 0.333
         for i, y_direction in enumerate([-1, 1]):
-            side_wall_body = Body(
-                name=PrefixedName(name=f"coffee_table_wall_short_{i}_body")
+            self._add_coffee_table_wall(
+                world=world,
+                table=table,
+                name=f"coffee_table_wall_short_{i}_body",
+                scale=Scale(x=length, y=thick, z=height),
+                table_T_wall=HomogeneousTransformationMatrix3Dimensional.from_xyz_rpy(
+                    y=y_direction * (width / 2 - thick / 2), z=-height / 2
+                ),
             )
-            side_wall_box = Box(scale=Scale(x=length, y=thick, z=height), color=color)
-            side_wall_box.origin = (
-                HomogeneousTransformationMatrix3Dimensional.from_xyz_rpy(
-                    reference_frame=side_wall_body
-                )
+        for side, side_name in [(-1, "left"), (1, "right")]:
+            self._add_coffee_table_wall(
+                world=world,
+                table=table,
+                name=f"coffee_table_wall_long_{side_name}_body",
+                scale=Scale(x=thick, y=closed_compartment_length, z=height),
+                table_T_wall=HomogeneousTransformationMatrix3Dimensional.from_xyz_rpy(
+                    x=side * (length / 2 - thick / 2),
+                    y=width / 2 - closed_compartment_length / 2,
+                    z=-height / 2,
+                ),
             )
-            side_wall_geometry = ShapeCollection(
-                shapes=[side_wall_box], reference_frame=side_wall_body
-            )
-            side_wall_body.collision, side_wall_body.visual = (
-                side_wall_geometry,
-                side_wall_geometry,
-            )
-            world.add_connection(
-                connection=FixedConnection(
-                    parent=table.root,
-                    child=side_wall_body,
-                    parent_T_connection_expression=HomogeneousTransformationMatrix3Dimensional.from_xyz_rpy(
-                        y=y_direction * (width / 2 - thick / 2), z=-height / 2
-                    ),
-                )
-            )
+        self._add_coffee_table_wall(
+            world=world,
+            table=table,
+            name="coffee_table_divider_body",
+            scale=Scale(x=length - 2 * thick, y=thick, z=height),
+            table_T_wall=HomogeneousTransformationMatrix3Dimensional.from_xyz_rpy(
+                y=width / 2 - closed_compartment_length + thick / 2, z=-height / 2
+            ),
+        )
 
-        wall_length = width / 3
-        for side in [-1, 1]:
-            side_name = "left" if side == -1 else "right"
-            long_wall_body = Body(
-                name=PrefixedName(name=f"coffee_table_wall_long_{side_name}_body")
-            )
-            long_wall_box = Box(
-                scale=Scale(x=thick, y=wall_length, z=height), color=color
-            )
-            long_wall_box.origin = (
-                HomogeneousTransformationMatrix3Dimensional.from_xyz_rpy(
-                    reference_frame=long_wall_body
-                )
-            )
-            long_wall_geometry = ShapeCollection(
-                shapes=[long_wall_box], reference_frame=long_wall_body
-            )
-            long_wall_body.collision, long_wall_body.visual = (
-                long_wall_geometry,
-                long_wall_geometry,
-            )
-            world.add_connection(
-                connection=FixedConnection(
-                    parent=table.root,
-                    child=long_wall_body,
-                    parent_T_connection_expression=HomogeneousTransformationMatrix3Dimensional.from_xyz_rpy(
-                        x=side * (length / 2 - thick / 2),
-                        y=width / 2 - wall_length / 2,
-                        z=-height / 2,
+    @staticmethod
+    def _add_coffee_table_wall(
+        *,
+        world: World,
+        table: Table,
+        name: str,
+        scale: Scale,
+        table_T_wall: HomogeneousTransformationMatrix3Dimensional,
+    ) -> None:
+        """
+        Fix a white wall to the plate of the coffee table.
+
+        :param world: The world to add the wall to.
+        :param table: The coffee table.
+        :param name: Name of the wall's body.
+        :param scale: Size of the wall in metres.
+        :param table_T_wall: Pose of the wall's centre in the frame of the plate.
+        """
+        wall = Body(name=PrefixedName(name=name))
+        geometry = ShapeCollection(
+            shapes=[
+                Box(
+                    scale=scale,
+                    color=NamedColor.WHITE.color,
+                    origin=HomogeneousTransformationMatrix3Dimensional.from_xyz_rpy(
+                        reference_frame=wall
                     ),
                 )
+            ],
+            reference_frame=wall,
+        )
+        wall.collision, wall.visual = geometry, geometry
+        world.add_connection(
+            connection=FixedConnection(
+                parent=table.root,
+                child=wall,
+                parent_T_connection_expression=table_T_wall,
             )
+        )
 
     def _build_cupboard(self, *, world: World) -> None:
         """

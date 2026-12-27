@@ -104,6 +104,34 @@ def test_fridge_door_handle_is_near_free_edge() -> None:
     assert np.isclose(door_bounds[1, 0] - handle_center_x, 0.041)
 
 
+def test_dishwasher_handle_lies_where_the_scan_shows_it() -> None:
+    """
+    The grip of the dishwasher handle has the centre and length of the laser scan of the
+    lab.
+    """
+    world = KitchenEnvironment().create_world()
+    bounds = visual_world_bounds(world, "dishwasher_handle")
+    center = bounds.mean(axis=0)
+
+    assert center[0] == pytest.approx(2.106, abs=0.005)
+    assert center[2] == pytest.approx(0.764, abs=0.005)
+    assert np.ptp(bounds[:, 0]) == pytest.approx(0.505, abs=0.005)
+
+
+def test_counter_cabinets_stand_side_by_side_without_overlap() -> None:
+    """
+    The dishwasher starts where the first cabinet ends and ends where the third starts.
+    """
+    world = KitchenEnvironment().create_world()
+    first, dishwasher, third = [
+        visual_world_bounds(world, name)
+        for name in ("module_1_cabinet", "dishwasher", "module_3_cabinet")
+    ]
+
+    assert np.isclose(first[1, 0], dishwasher[0, 0])
+    assert np.isclose(dishwasher[1, 0], third[0, 0])
+
+
 # %% the kitchen island
 
 
@@ -641,6 +669,42 @@ def test_coffee_table_surface_lies_at_its_measured_height(
     bounds = collision_world_bounds(kitchen_world, "coffee_table")
 
     assert np.isclose(bounds[1, 2], kitchen.measurements.coffee_table_surface_height)
+
+
+def test_coffee_table_shelf_layers_lie_at_their_measured_heights(
+    kitchen: KitchenEnvironment, kitchen_world: World
+) -> None:
+    """
+    The top faces of the middle shelf and of the bottom board of the coffee table lie at
+    their measured heights.
+    """
+    shelf = collision_world_bounds(kitchen_world, "coffee_table_shelf")
+    bottom_board = collision_world_bounds(kitchen_world, "coffee_table_floor")
+    measurements = kitchen.measurements
+
+    assert np.isclose(shelf[1, 2], measurements.coffee_table_shelf_surface_height)
+    assert np.isclose(
+        bottom_board[1, 2], measurements.coffee_table_bottom_board_surface_height
+    )
+
+
+def test_coffee_table_divider_closes_its_compartment(kitchen_world: World) -> None:
+    """
+    The divider ends flush with the side walls of the closed compartment and reaches
+    from one of them to the other.
+    """
+    divider = collision_world_bounds(kitchen_world, "coffee_table_divider_body")
+    left_wall = collision_world_bounds(
+        kitchen_world, "coffee_table_wall_long_left_body"
+    )
+    right_wall = collision_world_bounds(
+        kitchen_world, "coffee_table_wall_long_right_body"
+    )
+
+    assert np.isclose(divider[1, 1], left_wall[1, 1])
+    assert np.isclose(divider[1, 1], right_wall[1, 1])
+    assert np.isclose(divider[0, 0], right_wall[1, 0])
+    assert np.isclose(divider[1, 0], left_wall[0, 0])
 
 
 def test_desk_stands_on_two_legs_that_reach_the_plate(kitchen_world: World) -> None:
