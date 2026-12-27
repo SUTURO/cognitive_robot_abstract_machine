@@ -140,6 +140,7 @@ from semantic_digital_twin.grasping.grasp_candidates import GraspCandidate
 from giskardpy.motion_statechart.cruise_velocities import DefaultCruiseVelocity
 from semantic_digital_twin.predefined_maps.kitchen_environment import (
     KitchenEnvironment,
+    KitchenMeasurements,
 )
 from semantic_digital_twin.reasoning.robot_predicates import get_visible_bodies
 from semantic_digital_twin.robots.garmi import Garmi
@@ -1675,13 +1676,13 @@ def test_a_search_tries_the_looks_it_is_given_in_turn(
 # %% searching the surfaces of a room
 
 
-@pytest.fixture
-def hsr_in_the_living_room() -> HSRB:
+def living_room_with_hsr(*, measurements: KitchenMeasurements) -> HSRB:
     """
-    The HSR in a kitchen environment of its own, standing in the living room.
+    :param measurements: The measurements the kitchen environment is built from.
+    :return: The HSR in a kitchen environment of its own, standing in the living room.
     """
     world = WorldSpecification(
-        world_source=KitchenEnvironment(),
+        world_source=KitchenEnvironment(measurements=measurements),
         robots=[
             RobotSpecification(
                 semantic_annotation_type=HSRB,
@@ -1693,6 +1694,27 @@ def hsr_in_the_living_room() -> HSRB:
     ).create_world()
     [robot] = world.get_semantic_annotations_by_type(semantic_annotation_type=HSRB)
     return robot
+
+
+@pytest.fixture
+def hsr_in_the_living_room() -> HSRB:
+    """
+    The HSR in a kitchen environment of its own, standing in the living room.
+    """
+    return living_room_with_hsr(measurements=KitchenMeasurements())
+
+
+@pytest.fixture
+def hsr_near_a_free_standing_coffee_table() -> HSRB:
+    """
+    The HSR in a living room whose coffee table stands in the middle of the room, with
+    open floor on every side; the measured one is reachable from the room side only.
+    """
+    return living_room_with_hsr(
+        measurements=KitchenMeasurements(
+            coffee_table_center_x=3.2, coffee_table_center_y=2.7
+        )
+    )
 
 
 def surface_box(*, surface: HasSupportingSurface) -> VolumetricBoundingBox:
@@ -1824,13 +1846,13 @@ def test_a_navigable_location_offers_only_the_poses_the_base_can_stand_at(
 
 
 def test_a_close_visibility_location_stands_within_three_spreads_of_the_grasping_distance(
-    hsr_in_the_living_room: HSRB,
+    hsr_near_a_free_standing_coffee_table: HSRB,
 ) -> None:
     """
     The coffee table is seen from anywhere around it, but the poses offered first stand
     about as far from the middle of its top as the arm grasps from.
     """
-    robot = hsr_in_the_living_room
+    robot = hsr_near_a_free_standing_coffee_table
     world = robot._world
     target = target_above_the_middle(
         surface=world.get_semantic_annotation_by_name(name="coffee_table")
@@ -2909,14 +2931,14 @@ def test_a_room_search_finds_an_object_from_within_three_spreads_of_the_grasping
 
 
 def test_a_room_search_finds_an_object_hidden_from_where_it_first_looked_from_another_direction(
-    hsr_in_the_living_room: HSRB,
+    hsr_near_a_free_standing_coffee_table: HSRB,
 ) -> None:
     """
     A low barrier keeps the base off the west of the coffee table, so the robot first
     looks from the east, where a board on the table hides the milk; the second time it
     looks from a direction the board does not hide it from.
     """
-    robot = hsr_in_the_living_room
+    robot = hsr_near_a_free_standing_coffee_table
     world = robot._world
     coffee_table = world.get_semantic_annotation_by_name(name="coffee_table")
     milk = place_on(surface=coffee_table, annotation_type=Milk, name="milk")
