@@ -207,6 +207,8 @@ class ForwardReachingPlaceAction(PlaceAction):
     Puts down :attr:`graspable` at the position of :attr:`goal_pose`, leaning as the
     goal pose says, but turned so that the gripper points the way the robot's base faces
     when the place starts, unless the gripper would point up or down.
+
+    .. note:: The object does not end up turned the way :attr:`goal_pose` says.
     """
 
     steepest_slope: float = np.pi / 4
@@ -275,18 +277,35 @@ class ForwardReachingPlaceAction(PlaceAction):
         ).to_np()[:3]
         if abs(goal_V_upright @ object_V_approach) > np.sin(self.steepest_slope):
             goal_T_held = goal_T_root @ self.graspable.root.global_transform
-            turned, wanted = np.eye(3), goal_T_held.to_np()[:3, :3]
-        else:
-            mobile_base = self.robot.mobile_base
-            goal_V_front = (
-                goal_T_root
-                @ mobile_base.root.global_transform
-                @ mobile_base.forward_axis
+            return self._angle_of_closest_turn(
+                axis=goal_V_upright,
+                turned=np.eye(3),
+                wanted=goal_T_held.to_np()[:3, :3],
             )
-            turned, wanted = object_V_approach[:, None], goal_V_front.to_np()[:3, None]
-        # The turn that brings the columns of both closest together.
-        sine = goal_V_upright @ np.cross(turned, wanted, axis=0).sum(axis=1)
-        cosine = np.sum(turned * wanted) - (goal_V_upright @ turned) @ (
-            goal_V_upright @ wanted
+        mobile_base = self.robot.mobile_base
+        goal_V_front = (
+            goal_T_root @ mobile_base.root.global_transform @ mobile_base.forward_axis
         )
+        return self._angle_of_closest_turn(
+            axis=goal_V_upright,
+            turned=object_V_approach[:, None],
+            wanted=goal_V_front.to_np()[:3, None],
+        )
+
+    @staticmethod
+    def _angle_of_closest_turn(
+        *,
+        axis: NDArray[np.float64],
+        turned: NDArray[np.float64],
+        wanted: NDArray[np.float64],
+    ) -> float:
+        """
+        :param axis: The axis to turn about, of length one.
+        :param turned: The directions that are turned, one per column.
+        :param wanted: Where each of them should point, in the same order.
+        :return: How far to turn, in radians, for the directions to come closest to where
+            they should point.
+        """
+        sine = axis @ np.cross(turned, wanted, axis=0).sum(axis=1)
+        cosine = np.sum(turned * wanted) - (axis @ turned) @ (axis @ wanted)
         return float(np.arctan2(sine, cosine))
