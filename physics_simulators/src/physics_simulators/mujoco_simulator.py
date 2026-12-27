@@ -223,8 +223,15 @@ class MujocoSimulator(BaseSimulator):
         while self._renderer._sim() is not None and time.monotonic() < deadline:
             time.sleep(self.viewer_close_poll_interval)
 
-    def step_callback(self):
-        def _do_step():
+    def step_callback(self) -> None:
+        """
+        Take one step of the physics, or refresh the poses of a paused simulation.
+        """
+
+        def _do_step() -> None:
+            """
+            Do so without locking the model or the viewer.
+            """
             if self.state == SimulatorState.RUNNING:
                 self._current_number_of_steps += 1
                 mujoco.mj_step(self._mj_model, self._mj_data)
@@ -240,7 +247,10 @@ class MujocoSimulator(BaseSimulator):
             else:
                 _do_step()
 
-    def reset_callback(self):
+    def reset_callback(self) -> None:
+        """
+        Bring the scene and its cloth back to where they started.
+        """
         mujoco.mj_resetDataKeyframe(self._mj_model, self._mj_data, 0)
         if self.cloth_engine is not None:
             mujoco.mj_forward(self._mj_model, self._mj_data)

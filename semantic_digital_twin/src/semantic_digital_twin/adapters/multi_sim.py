@@ -5579,8 +5579,8 @@ class MujocoSim(MultiSim):
         step_size: float = 1e-3,
         file_path: Path | None = None,
         cloth_engine: ClothEngine | None = None,
-        **kwargs,
-    ):
+        **kwargs: Any,
+    ) -> None:
         """
         Initializes the simulation as :meth:`MultiSim.__init__` does.
 
@@ -5612,6 +5612,9 @@ class MujocoSim(MultiSim):
             )
 
     def _create_builder(self) -> MultiSimBuilder:
+        """
+        Differs from the base in leaving cloth out when an engine simulates it.
+        """
         return self.builder_class(leaves_cloth_to_engine=self.cloth_engine is not None)
 
     def start_stepped_simulation(self) -> None:

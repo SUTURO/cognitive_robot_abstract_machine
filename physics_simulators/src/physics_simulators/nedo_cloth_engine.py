@@ -354,6 +354,9 @@ class NedoClothEngine(ClothEngine):
     """
 
     step_size: float = 1 / 300
+    """
+    How much time one step of the cloth takes, in seconds.
+    """
 
     iterations: int = 30
     """
@@ -656,9 +659,9 @@ class NedoClothEngine(ClothEngine):
                 friction_eps=self.friction_fading_speed,
             ),
         )
-        return self._with_material_of_each_cloth(model=model)
+        return self._apply_material_of_each_cloth(model=model)
 
-    def _with_material_of_each_cloth(self, *, model: Model) -> Model:
+    def _apply_material_of_each_cloth(self, *, model: Model) -> Model:
         """
         :param model: A description of the cloths with unit density and bending
             stiffness.
