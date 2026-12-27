@@ -9,6 +9,7 @@ from dataclasses import dataclass, field
 from datetime import datetime
 
 from coraplex.datastructures.enums import DetectionTechnique
+from coraplex.locations.base import Location
 from coraplex.locations.locations import (
     FrontLocation,
     NavigableLocation,
@@ -57,7 +58,7 @@ from semantic_digital_twin.semantic_annotations.semantic_annotations import (
     Human,
     TrashCan,
 )
-from typing_extensions import TYPE_CHECKING
+from typing_extensions import TYPE_CHECKING, Iterator
 
 from cramspeech.execution.named_world import NamedWorld
 from cramspeech.planning_core.plan_language import (
@@ -80,11 +81,37 @@ from cramspeech.planning_core.plan_language import (
 if TYPE_CHECKING:
     from cramph.context import StatechartContext
     from cramph.node import StatechartNode
-    from coraplex.locations.base import Location
     from krrood.entity_query_language.query.match import Match
     from semantic_digital_twin.robots.robot_parts import AbstractRobot, Arm, RobotCamera
 
     from cramspeech.execution.introduction import RobotIntroduction
+
+
+# %% where to stand
+@dataclass(kw_only=True)
+class CurrentPoseFirstLocation(Location):
+    """
+    Where the robot stands now if its arm is long enough to reach the target from there,
+    then the poses of another location.
+    """
+
+    location: ReachabilityLocation
+    """
+    The other poses from which the arm reaches its target.
+    """
+
+    def candidates(self) -> Iterator[Pose2Dimensional]:
+        world = self.location.context.world
+        current_pose = Pose2Dimensional.from_pose(
+            pose=self.location.robot.root.global_pose, plane_frame=world.root
+        )
+        target = Point2Dimensional.from_pose(
+            pose=self.location.target_pose, plane_frame=world.root
+        )
+        distance = current_pose.position.euclidean_distance(other=target)
+        if float(distance) <= float(self.location.arm.approximate_length()):
+            yield current_pose
+        yield from self.location
 
 
 # %% turning plan steps into actions
@@ -665,13 +692,16 @@ class StepMapper:
     ) -> list[StatechartNode | Match]:
         """
         :param goal_pose: Where the held object goes.
-        :return: The placing from wherever the pose can be reached.
+        :return: The placing from wherever the pose can be reached, first from where the
+            robot stands now.
         """
         standing_position = variable(
             Pose2Dimensional,
             domain=self.create_navigable_location(
-                location=ReachabilityLocation(
-                    target_pose=goal_pose, arm=self.arm, context=self.context
+                location=CurrentPoseFirstLocation(
+                    location=ReachabilityLocation(
+                        target_pose=goal_pose, arm=self.arm, context=self.context
+                    )
                 ),
                 clearance=self.clearance,
             ),

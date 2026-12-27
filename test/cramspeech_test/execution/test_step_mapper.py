@@ -4,6 +4,7 @@ Turning the steps of a plan into what an HSR does.
 
 from __future__ import annotations
 
+import itertools
 import math
 from datetime import datetime
 
@@ -504,6 +505,82 @@ def test_object_is_placed_with_the_hand_pointing_ahead(
     )
 
     assert placing._kwargs_["place"]._type_ is ForwardReachingPlaceAction
+
+
+@pytest.mark.parametrize(
+    "location", ["coffee_table_1", "trash_can_1", "kitchen_island_1", "desk_1"]
+)
+def test_robot_puts_something_down_from_where_it_drove_to(
+    mapper: StepMapper, location: str
+) -> None:
+    """
+    It does not drive a second time if the arm reaches the free spot already.
+    """
+    robot = mapper.robot
+    pick_up = map_call(mapper, 'pick_up(object="milk")', location="counter_top_1")
+    run_plan(Sequence(nodes=pick_up), robot_extensions(robot))
+    drive = map_call(mapper, f'navigate(location="{location}")')
+    milk = mapper.held_object
+    run_plan(Sequence(nodes=drive), robot_extensions(robot))
+    stands_at = Pose2Dimensional.from_pose(pose=robot.root.global_pose)
+    place = map_call(mapper, f'place(object="milk", location="{location}")')
+
+    placing = run_plan(Sequence(nodes=place), robot_extensions(robot))
+
+    [second_drive] = placing.statechart.get_nodes_by_type(node_type=NavigateAction)
+    assert second_drive.planar_goal_pose.to_np() == pytest.approx(stands_at.to_np())
+    named_world = NamedWorld(world=mapper.context.world)
+    assert named_world.held_bodies.isdisjoint(milk.bodies)
+    assert named_world.item_nodes[milk].place_identifier == location
+
+
+def find_standing_poses(mapper: StepMapper, *, call: str) -> list[Pose2Dimensional]:
+    """
+    :param mapper: The mapper of the command.
+    :param call: The call that puts the held object down.
+    :return: The first two poses from which the robot tries it.
+    """
+    placing, _ = map_call(mapper, call)
+    candidates = EntityQueryLanguageGenerativeBackend().evaluate(expression=placing)
+    return [
+        candidate.carry.navigate.planar_goal_pose
+        for candidate in itertools.islice(candidates, 2)
+    ]
+
+
+def test_robot_tries_other_places_after_the_one_it_stands_at(
+    holding_mapper: StepMapper,
+) -> None:
+    """
+    Something may be in the way of the arm there.
+    """
+    drive = map_call(holding_mapper, 'navigate(location="coffee_table_1")')
+    robot = holding_mapper.robot
+    run_plan(Sequence(nodes=drive), robot_extensions(robot))
+
+    here, elsewhere = find_standing_poses(
+        holding_mapper, call='place(object="milk", location="coffee_table_1")'
+    )
+
+    stands_at = Pose2Dimensional.from_pose(pose=robot.root.global_pose)
+    assert here.to_np() == pytest.approx(stands_at.to_np())
+    assert elsewhere.to_np() != pytest.approx(stands_at.to_np())
+
+
+def test_robot_does_not_try_to_place_from_out_of_reach(
+    holding_mapper: StepMapper,
+) -> None:
+    """
+    The coffee table is in the other room.
+    """
+    stands_at = Pose2Dimensional.from_pose(pose=holding_mapper.robot.root.global_pose)
+
+    poses = find_standing_poses(
+        holding_mapper, call='place(object="milk", location="coffee_table_1")'
+    )
+
+    for pose in poses:
+        assert pose.to_np() != pytest.approx(stands_at.to_np())
 
 
 def test_only_what_stands_open_is_closed(mapper: StepMapper) -> None:
