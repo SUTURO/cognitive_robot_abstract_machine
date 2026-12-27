@@ -12,6 +12,7 @@ from __future__ import annotations
 import logging
 from abc import ABC, abstractmethod
 
+import rclpy.time
 from builtin_interfaces.msg import Time
 from geometry_msgs.msg import PoseStamped, Vector3
 from robokudo_msgs.msg import ShapeSize
@@ -30,8 +31,10 @@ from robokudo.types.annotation import (
     StampedPoseAnnotation,
     StampedPositionAnnotation,
 )
+from robokudo.types.cloth_edges import ClothEdge, ClothEdgeAnnotation
 from robokudo.types.core import Annotation
 from robokudo.types.cv import BoundingBox3D
+from robokudo.types.tshirt_keypoints import TShirtKeypointAnnotation
 from robokudo.utils.annotator_helper import transform_pose_from_camera_to_world
 
 if TYPE_CHECKING:
@@ -600,3 +603,85 @@ class Location2ODConverter(Annotation2ODConverter[LocationAnnotation]):
             object_designator.location = str(annotation.region.name)
             return
         object_designator.location = annotation.name
+
+
+class TShirtKeypoints2ODConverter(Annotation2ODConverter[TShirtKeypointAnnotation]):
+    """
+    Converts the keypoints found on a T-shirt to `ObjectDesignator` data: each keypoint
+    becomes a pose without rotation, its source names the keypoint, and an attribute
+    states how sure the detector is of it.
+    """
+
+    def can_convert(self, *, annotation: Annotation) -> bool:
+        return isinstance(annotation, TShirtKeypointAnnotation)
+
+    def convert(
+        self,
+        *,
+        annotation: TShirtKeypointAnnotation,
+        cas: CAS,
+        object_designator: ObjectDesignator,
+    ) -> None:
+        timestamp = rclpy.time.Time(
+            nanoseconds=cas.require_camera_observation().timestamp_nanoseconds
+        ).to_msg()
+        for detected in annotation.keypoints:
+            x, y, z = detected.position.point.to_np()[:3]
+            pose = PoseStamped()
+            pose.header.frame_id = str(detected.position.point.reference_frame.name)
+            pose.header.stamp = timestamp
+            pose.pose.position.x = float(x)
+            pose.pose.position.y = float(y)
+            pose.pose.position.z = float(z)
+            object_designator.pose.append(pose)
+            object_designator.pose_source.append(detected.position.keypoint.value)
+            object_designator.attribute.append(
+                f"{detected.position.keypoint.value} confidence "
+                f"{detected.position.confidence:.3f}"
+            )
+
+
+class ClothEdges2ODConverter(Annotation2ODConverter[ClothEdgeAnnotation]):
+    """
+    Converts the visible edges of a cloth to `ObjectDesignator` data: each becomes a
+    pose at its grasp point, whose x-axis points square to the edge into the cloth and
+    whose z-axis points up from the surface, and an attribute states its size.
+    """
+
+    def can_convert(self, *, annotation: Annotation) -> bool:
+        return isinstance(annotation, ClothEdgeAnnotation)
+
+    def convert(
+        self,
+        *,
+        annotation: ClothEdgeAnnotation,
+        cas: CAS,
+        object_designator: ObjectDesignator,
+    ) -> None:
+        timestamp = rclpy.time.Time(
+            nanoseconds=cas.require_camera_observation().timestamp_nanoseconds
+        ).to_msg()
+        for edge in annotation.edges:
+            if edge.is_hidden:
+                continue
+            quaternion = edge.approach_rotation().as_quat()
+            pose = PoseStamped()
+            pose.header.frame_id = str(edge.grasp_point.reference_frame.name)
+            pose.header.stamp = timestamp
+            (
+                pose.pose.position.x,
+                pose.pose.position.y,
+                pose.pose.position.z,
+            ) = (float(value) for value in edge.grasp_point.to_np()[:3])
+            (
+                pose.pose.orientation.x,
+                pose.pose.orientation.y,
+                pose.pose.orientation.z,
+                pose.pose.orientation.w,
+            ) = (float(value) for value in quaternion)
+            object_designator.pose.append(pose)
+            object_designator.pose_source.append(ClothEdge.__name__)
+            object_designator.attribute.append(
+                f"{ClothEdge.__name__} length {edge.length:.3f} "
+                f"thickness {edge.thickness:.3f}"
+            )
