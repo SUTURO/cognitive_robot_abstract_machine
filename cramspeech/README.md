@@ -285,6 +285,28 @@ for command in plan.commands:
 - It knows people by their name, the one who gives the instructions as `operator` and anybody
   else as `person`. Any other step becomes `SayToken.CANNOT_DO`.
 
+With `asks_robokudo_for_people=True`, the robot also finds and counts people who wave, raise an
+arm, point, sit, stand or lie, and finds out the posture or the gesture of a person. RoboKudo has
+to be asked for them before such a step is mapped:
+
+```python
+from coraplex.perception import RoboKudoQuerying
+
+query = mapper.create_person_query(step=step)
+if query is not None:
+    run(mapper.create_look_at_people(step=step))
+    mapper.remember_people(
+        step=step,
+        designators=RoboKudoQuerying(ros_node=ros_node).ask(
+            requested=query.to_object_designator()
+        ),
+    )
+actions = mapper.create_actions(step=step)
+```
+
+The robot looks once, from up to three meters away, so it neither finds nor counts anybody who is
+hidden, outside the picture or more than 3.5 meters away.
+
 ## Testing on a laptop
 
 `cramspeech.piper.Speaker` says sentences on the laptop with a [Piper](https://github.com/OHF-Voice/piper1-gpl)

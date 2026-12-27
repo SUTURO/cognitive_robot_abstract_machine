@@ -23,7 +23,9 @@ from coraplex.robot_plans.actions.composite.transporting import (
 from coraplex.robot_plans.actions.core.container import CloseAction
 from coraplex.robot_plans.actions.core.misc import DetectAction
 from coraplex.robot_plans.actions.core.navigation import (
+    FaceAtAction,
     GetReadyToDriveAction,
+    LookAtAction,
     NavigateAction,
     PathPlanningNavigateAction,
 )
@@ -34,7 +36,11 @@ from cramph.composites import Sequence
 from cramph.node import StatechartNode
 from cramspeech.execution.introduction import RobotIntroduction
 from cramspeech.execution.named_world import NamedWorld
-from cramspeech.execution.step_mapper import StepMapper
+from cramspeech.execution.step_mapper import (
+    LookingHeight,
+    PersonActivity,
+    StepMapper,
+)
 from cramspeech.planning_core.plan_language import PlanStep, SayToken
 from krrood.entity_query_language.backends import (
     EntityQueryLanguageGenerativeBackend,
@@ -51,8 +57,12 @@ from semantic_digital_twin.semantic_annotations.semantic_annotations import (
     Milk,
 )
 from semantic_digital_twin.world import World
+from typing_extensions import TYPE_CHECKING
 
 from ...plan_running import context_of, robot_extensions, run_plan
+
+if TYPE_CHECKING:
+    from robokudo_msgs.msg import ObjectDesignator
 
 
 # %% mappers
@@ -124,6 +134,473 @@ def describe_actions(actions: list[StatechartNode]) -> list[type[StatechartNode]
         action._type_ if isinstance(action, Match) else type(action)
         for action in actions
     ]
+
+
+# %% what people do
+@pytest.mark.parametrize(
+    ("words", "expected_activity"),
+    [
+        ("person", PersonActivity.ANY),
+        ("people", PersonActivity.ANY),
+        ("waving persons", PersonActivity.WAVING),
+        ("sitting person", PersonActivity.SITTING),
+        ("Standing person", PersonActivity.STANDING),
+        ("lying persons", PersonActivity.LYING),
+        ("persons raising their left arm", PersonActivity.RAISING_LEFT_ARM),
+        ("person raising their right arm", PersonActivity.RAISING_RIGHT_ARM),
+        ("person pointing to the left", PersonActivity.POINTING_LEFT),
+        ("persons pointing to the right", PersonActivity.POINTING_RIGHT),
+    ],
+)
+def test_activity_is_read_from_the_words_of_a_plan(
+    words: str, expected_activity: PersonActivity
+) -> None:
+    """
+    In the singular as well as in the plural.
+    """
+    assert PersonActivity.from_words(words=words) is expected_activity
+
+
+@pytest.mark.parametrize(
+    "words", ["Robin", "tall person", "person wearing a blue shirt"]
+)
+def test_what_robokudo_does_not_recognize_is_no_activity(words: str) -> None:
+    """
+    RoboKudo would answer with everybody it sees.
+    """
+    assert PersonActivity.from_words(words=words) is None
+
+
+@pytest.mark.parametrize(
+    ("activity", "expected_attributes"),
+    [
+        (PersonActivity.ANY, []),
+        (PersonActivity.LYING, []),
+        (PersonActivity.SITTING, [PersonActivity.SITTING]),
+    ],
+)
+def test_robokudo_is_asked_for_what_people_do(
+    activity: PersonActivity, expected_attributes: list[PersonActivity]
+) -> None:
+    """
+    For everybody, or only for those who do something it finds more surely that way.
+    """
+    query = activity.to_query()
+
+    everybody = RoboKudoQuery.from_semantic_annotation(semantic_annotation=Human)
+    assert query.object_type == everybody.object_type
+    assert query.attributes == expected_attributes
+
+
+# %% people the camera sees
+@pytest.fixture
+def looking_mapper(mapper: StepMapper) -> StepMapper:
+    """
+    A mapper for a robot that asks RoboKudo for people, in the room of the guest.
+    """
+    mapper.asks_robokudo_for_people = True
+    return mapper
+
+
+def create_designator(
+    *,
+    person: Human,
+    number: str = "1",
+    offset: float = 0.0,
+    posture: str = "Standing",
+    gestures: tuple[str, ...] = (),
+) -> ObjectDesignator:
+    """
+    :param person: The person of the world RoboKudo sees.
+    :param number: What the belief state of RoboKudo calls them.
+    :param offset: How far beside them it sees them, in meters.
+    :param posture: The posture it recognizes.
+    :param gestures: The gestures it recognizes.
+    :return: One person of an answer of RoboKudo.
+    """
+    messages = pytest.importorskip("robokudo_msgs.msg")
+    geometry = pytest.importorskip("geometry_msgs.msg")
+    pose = geometry.PoseStamped()
+    pose.header.frame_id = str(person._world.root.name)
+    pose.pose.position.x = float(person.root.global_pose.x) + offset
+    pose.pose.position.y = float(person.root.global_pose.y)
+    pose.pose.orientation.w = 1.0
+    return messages.ObjectDesignator(
+        type="human",
+        uid=number,
+        attribute=[posture],
+        description=list(gestures),
+        pose=[pose],
+    )
+
+
+@pytest.fixture
+def guest(looking_mapper: StepMapper) -> Human:
+    """
+    The person in the room of the robot.
+    """
+    return looking_mapper.context.world.get_semantic_annotation_by_name(name="guest")
+
+
+@pytest.mark.parametrize(
+    ("call", "expected_activity"),
+    [
+        ('find(person="waving person")', PersonActivity.WAVING),
+        ('count(person="standing persons")', PersonActivity.STANDING),
+        ('find_out(person="person", feature="pose")', PersonActivity.ANY),
+        ('find_out(person="person", feature="gesture")', PersonActivity.ANY),
+    ],
+)
+def test_robokudo_is_asked_for_the_people_a_step_describes(
+    looking_mapper: StepMapper, call: str, expected_activity: PersonActivity
+) -> None:
+    """
+    Before the step becomes actions, which depend on what the camera sees.
+    """
+    query = looking_mapper.create_person_query(step=PlanStep.read_call(line=call))
+
+    assert query == expected_activity.to_query()
+
+
+@pytest.mark.parametrize(
+    "call",
+    [
+        'find(person="person")',
+        'find(person="guest")',
+        'count(person="tall persons")',
+        'find_out(person="person", feature="name")',
+        'find_out(person="Nobody", feature="pose")',
+        'navigate(location="kitchen_1")',
+    ],
+)
+def test_robokudo_is_not_asked_without_need_or_words_for_it(
+    looking_mapper: StepMapper, call: str
+) -> None:
+    """
+    The world knows where its people are, and RoboKudo not what everything means.
+    """
+    step = PlanStep.read_call(line=call)
+
+    assert looking_mapper.create_person_query(step=step) is None
+
+
+@pytest.mark.parametrize(
+    "call",
+    ['count(person="standing persons")', 'find_out(person="person", feature="pose")'],
+)
+def test_robot_without_robokudo_asks_nothing_and_cannot_answer(
+    mapper: StepMapper, call: str
+) -> None:
+    """
+    The world does not say what its people do.
+    """
+    assert mapper.create_person_query(step=PlanStep.read_call(line=call)) is None
+    assert map_call(mapper, call) is SayToken.CANNOT_DO
+
+
+@pytest.mark.parametrize(
+    ("call", "expected_height"),
+    [
+        ('find(person="waving person")', LookingHeight.HANDS),
+        ('count(person="standing persons")', LookingHeight.BODY),
+        ('count(person="sitting persons")', LookingHeight.LEGS),
+        ('find_out(person="person", feature="gesture")', LookingHeight.HANDS),
+        ('find_out(person="person", feature="pose")', LookingHeight.BODY),
+    ],
+)
+def test_robot_looks_where_robokudo_recognizes_what_people_do(
+    looking_mapper: StepMapper, call: str, expected_height: LookingHeight
+) -> None:
+    """
+    Not all of a person close to the robot fits into one picture.
+    """
+    *_, look = looking_mapper.create_look_at_people(step=PlanStep.read_call(line=call))
+
+    assert float(look.look_target.z) == pytest.approx(expected_height)
+
+
+@pytest.mark.parametrize("location", ["living_room_1", "coffee_table_1"])
+def test_robot_steps_back_to_see_the_people_around_a_place(
+    looking_mapper: StepMapper, location: str
+) -> None:
+    """
+    From its middle or right in front of it the camera sees hardly anybody there.
+    """
+    looking_mapper.location_identifier = location
+    step = PlanStep.read_call(line='count(person="standing persons")')
+
+    *_, drive, look = looking_mapper.create_look_at_people(step=step)
+
+    *_, closest_drive = looking_mapper.create_drive_to_location(identifier=location)
+    middle = looking_mapper.find_location_middle(identifier=location)
+    goal = drive.planar_goal_pose
+    closest_goal = closest_drive.planar_goal_pose
+    distance = math.hypot(float(goal.x - middle.x), float(goal.y - middle.y))
+    assert isinstance(look, LookAtAction)
+    assert float(goal.yaw) == pytest.approx(
+        math.atan2(float(middle.y - goal.y), float(middle.x - goal.x))
+    )
+    assert distance > 1.0 + math.hypot(
+        float(closest_goal.x - middle.x), float(closest_goal.y - middle.y)
+    )
+
+
+def test_robot_that_steps_back_stays_away_from_the_edge_of_the_floor(
+    looking_mapper: StepMapper,
+) -> None:
+    """
+    A drive ends a little beside its goal and cannot start off the floor.
+    """
+    step = PlanStep.read_call(line='count(person="standing persons")')
+    looking_mapper.location_identifier = "living_room_1"
+
+    *_, drive, _ = looking_mapper.create_look_at_people(step=step)
+
+    goal = drive.planar_goal_pose
+    room = looking_mapper.named_world.get_room(identifier="living_room_1")
+    floor = room.floor.bounding_box_collection_in_frame(
+        reference_frame=looking_mapper.context.world.root
+    ).bounding_box()
+    margins = [
+        float(goal.x) - float(floor.min_x),
+        float(floor.max_x) - float(goal.x),
+        float(goal.y) - float(floor.min_y),
+        float(floor.max_y) - float(goal.y),
+    ]
+    assert min(margins) >= 0.1
+
+
+@pytest.mark.parametrize(
+    ("numbers", "expected_count"), [((), 0), (("1", "2"), 2), (("1", "1"), 1)]
+)
+def test_people_in_the_picture_are_counted_by_their_numbers(
+    looking_mapper: StepMapper,
+    guest: Human,
+    numbers: tuple[str, ...],
+    expected_count: int,
+) -> None:
+    """
+    The belief state of RoboKudo gives everybody one number.
+    """
+    call = 'count(person="standing persons")'
+    looking_mapper.remember_people(
+        step=PlanStep.read_call(line=call),
+        designators=[
+            create_designator(person=guest, number=number) for number in numbers
+        ],
+    )
+
+    map_call(looking_mapper, call)
+
+    assert looking_mapper.last_answer == str(expected_count)
+
+
+def test_only_those_who_lie_are_counted_as_lying(
+    looking_mapper: StepMapper, guest: Human
+) -> None:
+    """
+    RoboKudo is asked for everybody then.
+    """
+    call = 'count(person="lying persons")'
+    looking_mapper.remember_people(
+        step=PlanStep.read_call(line=call),
+        designators=[
+            create_designator(person=guest, number="1", posture="Lying"),
+            create_designator(person=guest, number="2", posture="Standing"),
+        ],
+    )
+
+    map_call(looking_mapper, call)
+
+    assert looking_mapper.last_answer == "1"
+
+
+@pytest.mark.parametrize("location", ["living_room_1", "coffee_table_1"])
+def test_robot_turns_to_the_person_closest_to_the_place(
+    looking_mapper: StepMapper, guest: Human, location: str
+) -> None:
+    """
+    It stays where it is, since RoboKudo tells the direction better than the distance.
+    """
+    looking_mapper.location_identifier = location
+    middle = looking_mapper.find_location_middle(identifier=location)
+    people = [
+        create_designator(person=guest, number="1"),
+        create_designator(person=guest, number="2"),
+    ]
+    for person, offset in zip(people, (1.5, 0.5)):
+        person.pose[0].pose.position.x = float(middle.x) + offset
+        person.pose[0].pose.position.y = float(middle.y)
+    call = 'find(person="waving person")'
+    looking_mapper.remember_people(
+        step=PlanStep.read_call(line=call), designators=people
+    )
+
+    [turn] = map_call(looking_mapper, call)
+
+    assert isinstance(turn, FaceAtAction)
+    assert (float(turn.look_target.x), float(turn.look_target.y)) == pytest.approx(
+        (float(middle.x) + 0.5, float(middle.y))
+    )
+
+
+def test_people_are_located_in_the_world_wherever_robokudo_measures_from(
+    looking_mapper: StepMapper, guest: Human
+) -> None:
+    """
+    RoboKudo stamps its answers with a frame of its own.
+    """
+    world = looking_mapper.context.world
+    designator = create_designator(person=guest)
+    [pose] = designator.pose
+    pose.header.frame_id = str(guest.root.name)
+    pose.pose.position.x = pose.pose.position.y = 0.0
+
+    seen_at = looking_mapper.locate_person(designator=designator)
+
+    assert seen_at.reference_frame is world.root
+    assert (float(seen_at.x), float(seen_at.y)) == pytest.approx(
+        (float(guest.root.global_pose.x), float(guest.root.global_pose.y))
+    )
+
+
+def test_somebody_the_camera_does_not_see_is_not_found(
+    looking_mapper: StepMapper,
+) -> None:
+    """
+    The robot takes nobody else for them.
+    """
+    call = 'find(person="waving person")'
+    looking_mapper.remember_people(step=PlanStep.read_call(line=call), designators=[])
+
+    assert map_call(looking_mapper, call) is SayToken.NOT_FOUND
+
+
+@pytest.mark.parametrize(
+    ("feature", "expected_answer"),
+    [("pose", "sitting"), ("gesture", "raising left arm and waving")],
+)
+def test_robot_finds_out_what_the_person_in_front_does(
+    looking_mapper: StepMapper, guest: Human, feature: str, expected_answer: str
+) -> None:
+    """
+    Of two people in the picture it is the one closer to where the person stands.
+    """
+    call = f'find_out(person="person", feature="{feature}")'
+
+    looking_mapper.remember_people(
+        step=PlanStep.read_call(line=call),
+        designators=[
+            create_designator(person=guest, offset=1.2, gestures=("No gesture",)),
+            create_designator(
+                person=guest,
+                offset=0.5,
+                posture="Sitting",
+                gestures=("raising left arm", "waving"),
+            ),
+        ],
+    )
+
+    assert describe_actions(map_call(looking_mapper, call)) == [ParkArmsAction]
+    assert looking_mapper.last_answer == expected_answer
+
+
+def test_nothing_is_found_out_about_a_person_the_camera_does_not_see(
+    looking_mapper: StepMapper, guest: Human
+) -> None:
+    """
+    The robot does not repeat what it found out about somebody before.
+    """
+    call = 'find_out(person="person", feature="pose")'
+    step = PlanStep.read_call(line=call)
+    looking_mapper.remember_people(
+        step=step, designators=[create_designator(person=guest)]
+    )
+
+    looking_mapper.remember_people(step=step, designators=[])
+
+    assert map_call(looking_mapper, call) is SayToken.NOT_FOUND
+
+
+@pytest.mark.parametrize(
+    ("call_in_between", "next_call"),
+    [
+        (
+            'find_out(person="guest", feature="gesture")',
+            'find_out(person="Nobody", feature="pose")',
+        ),
+        (
+            'navigate(location="bedroom_1")',
+            'find_out(person="guest", feature="pose")',
+        ),
+        ('navigate(location="bedroom_1")', 'find(person="waving person")'),
+        ('navigate(person="operator")', 'find_out(person="guest", feature="pose")'),
+        ('navigate(person="operator")', 'find(person="waving person")'),
+    ],
+)
+def test_what_was_seen_is_not_told_of_anybody_else(
+    looking_mapper: StepMapper, guest: Human, call_in_between: str, next_call: str
+) -> None:
+    """
+    Neither of another person nor of whoever is at the next place.
+    """
+    for call in (
+        'find(person="waving person")',
+        'find_out(person="guest", feature="pose")',
+    ):
+        looking_mapper.remember_people(
+            step=PlanStep.read_call(line=call),
+            designators=[create_designator(person=guest)],
+        )
+    map_call(looking_mapper, call_in_between)
+
+    assert map_call(looking_mapper, next_call) is SayToken.NOT_FOUND
+
+
+def test_robokudo_is_asked_for_anybody_if_the_world_knows_nobody(
+    looking_mapper: StepMapper, guest: Human
+) -> None:
+    """
+    A person the world does not hold may still be there.
+    """
+    world = looking_mapper.context.world
+    with world.modify_world():
+        world.remove_semantic_annotation(semantic_annotation=guest)
+
+    query = looking_mapper.create_person_query(
+        step=PlanStep.read_call(line='find(person="person")')
+    )
+
+    assert query == PersonActivity.ANY.to_query()
+
+
+def test_robot_finds_out_what_a_person_only_the_camera_knows_does(
+    looking_mapper: StepMapper, guest: Human
+) -> None:
+    """
+    It looks at them where it saw them, since the world does not hold everybody.
+    """
+    guest_position = guest.root.global_pose.position
+    seen_guest = create_designator(person=guest, posture="Sitting")
+    world = looking_mapper.context.world
+    with world.modify_world():
+        world.remove_semantic_annotation(semantic_annotation=guest)
+    looking_mapper.remember_people(
+        step=PlanStep.read_call(line='find(person="person")'), designators=[seen_guest]
+    )
+    call = 'find_out(person="person", feature="pose")'
+    step = PlanStep.read_call(line=call)
+
+    query = looking_mapper.create_person_query(step=step)
+    *_, look = looking_mapper.create_look_at_people(step=step)
+    looking_mapper.remember_people(step=step, designators=[seen_guest])
+    map_call(looking_mapper, call)
+
+    assert query == PersonActivity.ANY.to_query()
+    assert (float(look.look_target.x), float(look.look_target.y)) == pytest.approx(
+        (float(guest_position.x), float(guest_position.y))
+    )
+    assert looking_mapper.last_answer == "sitting"
 
 
 # %% driving
