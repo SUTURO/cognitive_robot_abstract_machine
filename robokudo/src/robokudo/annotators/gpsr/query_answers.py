@@ -99,7 +99,7 @@ class GenerateResult(BaseAnnotator):
         :param human_hypothesis: The person of the answer.
         """
         belief_entries = self.get_cas().filter_by_type(
-            BeliefEntry, human_hypothesis.annotations
+            type_to_include=BeliefEntry, input_list=human_hypothesis.annotations
         )
         if belief_entries:
             object_designator.uid = str(belief_entries[0].id)
@@ -116,7 +116,9 @@ class GenerateResult(BaseAnnotator):
         """
         converter = Position2ODConverter()
         for position in positions:
-            converter.convert(position, self.get_cas(), object_designator)
+            converter.convert(
+                annotation=position, cas=self.get_cas(), object_designator=object_designator
+            )
 
 
 # %% posture answers
@@ -141,9 +143,9 @@ class GenerateHumanPostureResult(GenerateResult):
 
         :return: :attr:`Status.SUCCESS`.
         """
-        query = self.get_cas().get(CASViews.QUERY)
+        query = self.get_cas().get(view_name=CASViews.QUERY)
 
-        human_hypotheses = self.get_cas().filter_annotations_by_type(HumanHypothesis)
+        human_hypotheses = self.get_cas().filter_annotations_by_type(type_to_include=HumanHypothesis)
         query_result = []
         result = Query.Result()
 
@@ -157,10 +159,10 @@ class GenerateHumanPostureResult(GenerateResult):
             object_designator = ObjectDesignator()
             object_designator.type = query.obj.type
             activities = self.get_cas().filter_by_type(
-                ActivityAnnotation, human_hypothesis.annotations
+                type_to_include=ActivityAnnotation, input_list=human_hypothesis.annotations
             )
             positions = self.get_cas().filter_by_type(
-                PositionAnnotation, human_hypothesis.annotations
+                type_to_include=PositionAnnotation, input_list=human_hypothesis.annotations
             )
 
             keypoint_postures = {
@@ -189,6 +191,6 @@ class GenerateHumanPostureResult(GenerateResult):
                 query_result.append(object_designator)
 
         result.res = query_result
-        QueryHandler.send_answer(result)
+        QueryHandler.send_answer(result=result)
         self.feedback_message = "Query result generated."
         return Status.SUCCESS

@@ -9,6 +9,7 @@ test chose.
 from __future__ import annotations
 
 # %% Imports
+from robokudo.annotators.gpsr.pointing import HumanPointingAnnotatorDescriptor
 import numpy as np
 import pytest
 from py_trees.common import Status
@@ -35,7 +36,7 @@ def test_unknown_pointing_target_is_rejected(
     Reject unsupported pointing target shapes.
     """
     monkeypatch.setattr(pointing_module, "Node", lambda node_name: node)
-    descriptor = HumanPointingAnnotator.Descriptor()
+    descriptor = HumanPointingAnnotatorDescriptor()
     descriptor.parameters.pointing_target_structures_type = "unknown"
     with pytest.raises(UnknownMode):
         HumanPointingAnnotator(descriptor=descriptor)
@@ -47,7 +48,7 @@ def pointing() -> Iterator[HumanPointingAnnotator]:
     :return: An iterator over a pointing annotator with its own default parameters, whose
         ROS node is destroyed after the test.
     """
-    annotator = HumanPointingAnnotator(descriptor=HumanPointingAnnotator.Descriptor())
+    annotator = HumanPointingAnnotator(descriptor=HumanPointingAnnotatorDescriptor())
     yield annotator
     annotator.node.destroy_node()
 

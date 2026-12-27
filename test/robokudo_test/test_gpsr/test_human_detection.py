@@ -70,7 +70,7 @@ def test_human_queries_select_only_supported_routes(
     Choose a route only when the requested human query is supported.
     """
     scheduler = scheduler_of(AnalysisEngine().implementation())
-    assert scheduler.filter_fn(gpsr_query("human", attributes)) == expected_route
+    assert scheduler.filter_function(gpsr_query("human", attributes)) == expected_route
 
 
 def test_other_types_have_no_human_route(node: Node) -> None:
@@ -78,7 +78,7 @@ def test_other_types_have_no_human_route(node: Node) -> None:
     Reject queries that do not request humans.
     """
     scheduler = scheduler_of(AnalysisEngine().implementation())
-    assert scheduler.filter_fn(gpsr_query("object")) is None
+    assert scheduler.filter_function(gpsr_query("object")) is None
 
 
 # %% pipeline structure

@@ -6,22 +6,25 @@ sequences and single images.
 from __future__ import annotations
 
 # %% Imports
+import logging
 import time
 
+import cv2
+from semantic_digital_twin.datastructures.camera_model import CameraModality
 from typing_extensions import TYPE_CHECKING, Any
 
-from robokudo.io.camera_interface import CameraInterface
 from robokudo.cas import CASViews
-from robokudo.annotator_parameters import AnnotatorPredefinedParameters
 from robokudo.exceptions import CameraDataMissing, InvalidCameraObservation
-from semantic_digital_twin.datastructures.camera_model import CameraModality
+from robokudo.io.camera_interface import CameraInterface
 from robokudo.io.camera_model_adapters import RosCameraModelAdapter
 
-import cv2
-
 if TYPE_CHECKING:
-    from robokudo.cas import CAS
     import numpy.typing as npt
+    from semantic_digital_twin.world import World
+
+    from robokudo.cas import CAS
+
+logger = logging.getLogger(__name__)
 
 
 TYPE_VIDEO: int = 0
@@ -35,7 +38,7 @@ class OpenCVCameraWithoutDepthInterface(CameraInterface):
     optional static depth image and a static calibration.
     """
 
-    def __init__(self, camera_config: Any) -> None:
+    def __init__(self, camera_configuration: Any) -> None:
         """
         Initialize the OpenCV camera interface.
 
@@ -44,13 +47,13 @@ class OpenCVCameraWithoutDepthInterface(CameraInterface):
 
         :raises IOError: If video stream/file cannot be opened
         """
-        super().__init__(camera_config)
+        super().__init__(camera_configuration)
 
         # open video stream
-        device = camera_config.device
+        device = camera_configuration.device
 
         self.video_capture: cv2.VideoCapture = cv2.VideoCapture(
-            device, camera_config.api_preference
+            device, camera_configuration.capture_backend
         )
         """
         OpenCV video capture object.
@@ -58,7 +61,7 @@ class OpenCVCameraWithoutDepthInterface(CameraInterface):
         if self.video_capture is None or not self.video_capture.isOpened():
             raise IOError("Could not open video stream/file:<{}>.".format(device))
 
-        self.device_driver_flag: int = camera_config.device_driver_flag
+        self.device_driver_flag: int = camera_configuration.device_driver_flag
         """
         OpenCV-specific driver flags.
         """
@@ -73,7 +76,7 @@ class OpenCVCameraWithoutDepthInterface(CameraInterface):
         Type of input (video/camera/image)
         """
         self._loop_counter: int = (
-            self.stream_type != TYPE_CAMERA and camera_config.loop_mode
+            self.stream_type != TYPE_CAMERA and camera_configuration.loop_mode
         )
         """
         Number of remaining playback loops.
@@ -84,7 +87,7 @@ class OpenCVCameraWithoutDepthInterface(CameraInterface):
         """
         Backup of image for single-image file mode.
         """
-        self.rk_logger.info("OpenCVCameraWithoutDepthInterface initialized")
+        logger.info("OpenCVCameraWithoutDepthInterface initialized")
 
     def has_new_data(self) -> bool:
         """
@@ -111,28 +114,26 @@ class OpenCVCameraWithoutDepthInterface(CameraInterface):
             return self.video_capture.grab()
 
         grabbed = False
-        for _ in range(self.camera_config.maximum_buffered_frames + 1):
+        for _ in range(self.camera_configuration.maximum_buffered_frames + 1):
             grab_start = time.monotonic()
             grabbed = self.video_capture.grab()
             grab_seconds = time.monotonic() - grab_start
             if (
                 not grabbed
-                or grab_seconds >= self.camera_config.buffered_frame_grab_seconds
+                or grab_seconds >= self.camera_configuration.buffered_frame_grab_seconds
             ):
                 return grabbed
         return grabbed
 
-    def set_data(self, cas: CAS) -> None:
+    def set_data(self, *, cas: CAS, world: World) -> None:
         """
-        Update the Common Analysis Structure with latest frame data.
-
-        This method:
-        * Retrieves the next frame from video/camera or backup
-        * Handles looping behavior for videos and images
-        * Applies optional contrast/brightness normalization
-        * Updates the CAS with frame and camera data
+        Put the next frame of the video, camera or images and its camera data into the
+        CAS, looping over videos and images and normalizing contrast and brightness if
+        configured.
 
         :param cas: Common Analysis Structure to update
+        :param world: The world perception perceives into; the camera is registered
+            there without a pose, since its pose is unknown
         """
         if not self.has_new_data():
             # no new frame available
@@ -148,7 +149,7 @@ class OpenCVCameraWithoutDepthInterface(CameraInterface):
             retval = True
         timestamp_nanoseconds = time.time_ns()
 
-        self.rk_logger.debug(
+        logger.debug(
             "loaded frame {} of {}".format(
                 self.video_capture.get(cv2.CAP_PROP_POS_FRAMES),
                 self.video_capture.get(cv2.CAP_PROP_FRAME_COUNT),
@@ -187,13 +188,13 @@ class OpenCVCameraWithoutDepthInterface(CameraInterface):
                 self._loop_counter = self._loop_counter - 1
 
         # stabilise contrast/brightness
-        if self.camera_config.normalize_rgb:
+        if self.camera_configuration.normalize_color_image:
             cv2.normalize(color, color, 0, 255, cv2.NORM_MINMAX)
 
         # update additional (fake) data
-        depth = self.camera_config.depth
-        camera_info = self.camera_config.camera_info
-        color_to_depth_ratio = self.camera_config.color_to_depth_ratio
+        depth = self.camera_configuration.depth
+        camera_info = self.camera_configuration.camera_info
+        color_to_depth_ratio = self.camera_configuration.color_to_depth_ratio
         if camera_info is None:
             raise CameraDataMissing(
                 data_name="Camera calibration",
@@ -208,13 +209,13 @@ class OpenCVCameraWithoutDepthInterface(CameraInterface):
                     f"{image_width}x{image_height}"
                 )
             )
-        if self.camera_config.update_global_with_depth_parameter:
-            AnnotatorPredefinedParameters.global_with_depth = depth is not None
 
-        cas.set(CASViews.COLOR_IMAGE, color)
-        cas.set(CASViews.DEPTH_IMAGE, depth)
-        cas.set(CASViews.COLOR_TO_DEPTH_RATIO, color_to_depth_ratio)
-        camera_frame = camera_info.header.frame_id or self.camera_config.camera_frame
+        cas.set(view_name=CASViews.COLOR_IMAGE, value=color)
+        cas.set(view_name=CASViews.DEPTH_IMAGE, value=depth)
+        cas.set(view_name=CASViews.COLOR_TO_DEPTH_RATIO, value=color_to_depth_ratio)
+        camera_frame = (
+            camera_info.header.frame_id or self.camera_configuration.camera_frame
+        )
         modalities = (
             (CameraModality.COLOR, CameraModality.DEPTH)
             if depth is not None
@@ -222,7 +223,10 @@ class OpenCVCameraWithoutDepthInterface(CameraInterface):
         )
         self.store_camera_observation(
             cas=cas,
-            camera_model=RosCameraModelAdapter.from_camera_info(camera_info),
+            world=world,
+            camera_model=RosCameraModelAdapter.from_camera_info(
+                camera_info=camera_info
+            ),
             camera_frame=camera_frame,
             timestamp_nanoseconds=timestamp_nanoseconds,
             modalities=modalities,

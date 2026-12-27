@@ -1,18 +1,24 @@
+"""
+Configure synchronized Kinect RGB-D input and its ROS camera frames.
+"""
+
+from __future__ import annotations
+
 from dataclasses import dataclass, field
 
 from typing_extensions import ClassVar
 
+from robokudo.descriptors.camera_configs.base_camera_config import BaseCameraConfig
 from robokudo.descriptors.camera_configs.components import (
     RGBDComponent,
-    TfComponent,
     StableViewpointComponent,
+    TfComponent,
     WorldDescriptorComponent,
 )
-from robokudo.descriptors.camera_configs.base_camera_config import BaseCameraConfig
 from robokudo.types.cv import ColorToDepthRatio
 
 
-@dataclass(slots=True)
+@dataclass(slots=True, kw_only=True)
 class KinectCameraConfig(
     BaseCameraConfig,
     RGBDComponent,
@@ -60,7 +66,7 @@ class KinectCameraConfig(
     Overwrite RGBDComponent.
     """
 
-    hi_res_mode: bool = True
+    high_resolution_mode: bool = True
     """
     Overwrite RGBDComponent.
     """

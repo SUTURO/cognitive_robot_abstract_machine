@@ -31,5 +31,5 @@ def test_query_selects_a_registered_optional_route(
     """
     Select a registered route for face recognition and open descriptions.
     """
-    assert scheduler.filter_fn(query) == expected_route
+    assert scheduler.filter_function(query) == expected_route
     assert expected_route in scheduler.tasks

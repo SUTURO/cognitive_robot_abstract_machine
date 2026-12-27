@@ -42,7 +42,7 @@ class SemanticTypeMappingAnnotator(BaseAnnotator):
         """
         try:
             mapping_path = FileLoader.get_path_to_file_in_ros_package(
-                ros_pkg_name="robokudo_suturo",
+                ros_package_name="robokudo_suturo",
                 relative_path=f"data/json/{mapping_file_name}",
             )
             with open(mapping_path, "r") as mapping_file:

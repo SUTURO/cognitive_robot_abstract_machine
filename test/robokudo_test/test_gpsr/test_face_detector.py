@@ -5,6 +5,7 @@ Tests for detecting faces in the color image and turning each face into a person
 from __future__ import annotations
 
 # %% Imports
+from robokudo.annotators.gpsr.face_detector import FaceDetectorDescriptor
 import numpy as np
 import pytest
 from py_trees.common import Status
@@ -48,7 +49,7 @@ def face_finder(with_point_generation: bool) -> FaceDetector:
         the depth image.
     :return: A face detector with its own default parameters.
     """
-    detector = FaceDetector(descriptor=FaceDetector.Descriptor())
+    detector = FaceDetector(descriptor=FaceDetectorDescriptor())
     detector.descriptor.parameters.with_point_generation = with_point_generation
     return detector
 
@@ -64,8 +65,8 @@ def place_depth(scene: GpsrScene, ratio: float, distance_in_millimeters: int) ->
     """
     height, width = scene.color_image().shape[:2]
     scene.cas.set(
-        CASViews.DEPTH_IMAGE,
-        np.full(
+        view_name=CASViews.DEPTH_IMAGE,
+        value=np.full(
             (int(height * ratio), int(width * ratio)),
             distance_in_millimeters,
             dtype=np.uint16,
@@ -79,7 +80,7 @@ def detected_human_hypotheses(scene: GpsrScene) -> list[HumanHypothesis]:
     :param scene: The scene after the update.
     :return: The persons the face detector added to the CAS.
     """
-    return scene.cas.filter_annotations_by_type(HumanHypothesis)
+    return scene.cas.filter_annotations_by_type(type_to_include=HumanHypothesis)
 
 
 # %% faces in the color image
@@ -106,7 +107,7 @@ def test_face_becomes_a_person_covering_the_face(
         face.right - face.left,
         face.bottom - face.top,
     )
-    [face_annotation] = CAS.filter_by_type(FaceAnnotation, human_hypothesis.annotations)
+    [face_annotation] = CAS.filter_by_type(type_to_include=FaceAnnotation, input_list=human_hypothesis.annotations)
     assert face_annotation.roi == human_hypothesis.roi
 
 
@@ -120,7 +121,7 @@ def test_face_gets_its_encoding(scene: GpsrScene, placed_faces: PlacedFaces) -> 
     detector.compute()
 
     [human_hypothesis] = detected_human_hypotheses(scene)
-    [encoding] = CAS.filter_by_type(Encoding, human_hypothesis.annotations)
+    [encoding] = CAS.filter_by_type(type_to_include=Encoding, input_list=human_hypothesis.annotations)
     [face_encoding] = encoding.encoding
     np.testing.assert_array_equal(face_encoding, placed_faces.encoding)
 

@@ -5,11 +5,11 @@ Marking of the hypotheses that stand in the queried room.
 from __future__ import annotations
 
 # %% Imports
+from dataclasses import dataclass, field
+from robokudo.datastructures.annotator_descriptor import AnnotatorDescriptor
+from robokudo.datastructures.annotator_parameters import AnnotatorParameters
 import cv2
 from py_trees.common import Status
-from semantic_digital_twin.adapters.ros.node_registry import ROSNodeRegistry
-from semantic_digital_twin.adapters.ros.world_fetcher import fetch_world_from_service
-from semantic_digital_twin.adapters.ros.world_synchronizer import WorldSynchronizer
 from semantic_digital_twin.semantic_annotations.semantic_annotations import Room
 from typing_extensions import TYPE_CHECKING
 
@@ -24,54 +24,52 @@ from robokudo.types.scene import ObjectHypothesis
 from robokudo.utils.annotator_helper import transform_pose_from_camera_to_world
 
 if TYPE_CHECKING:
-    from semantic_digital_twin.world import World
+    pass
 
 # %% room filter
 
 
-class FilterObjectsByRegion(BaseAnnotator):
+@dataclass(kw_only=True)
+class FilterObjectsByRegionParameters(AnnotatorParameters):
+    """
+    Parameters of the room filter.
+    """
+    world_frame_name: str = 'map'
+    """
+    Name of the world frame.
+    """
+    active_region: str = ''
+    """
+    Name of the active region.
+    """
+
+
+@dataclass(kw_only=True)
+class FilterObjectsByRegionDescriptor(AnnotatorDescriptor[FilterObjectsByRegionParameters]):
+    """
+    Configuration of the room filter.
+    """
+    parameters: FilterObjectsByRegionParameters = field(
+        default_factory=FilterObjectsByRegionParameters.from_defaults
+    )
+    """
+    The settings of :class:`FilterObjectsByRegion`, starting from the application defaults.
+    """
+
+
+class FilterObjectsByRegion(BaseAnnotator[FilterObjectsByRegionDescriptor]):
     """
     Marks every hypothesis that stands in the queried room with a
     :class:`LocationAnnotation` naming the room.
 
-    The rooms come from the shared world and only the position on the floor decides. A
+    The rooms come from the world of its pipeline and only the position on the floor decides. A
     query without a known room or a CAS without a query marks nothing.
     """
-
-    class Descriptor(BaseAnnotator.Descriptor):
-        """
-        Configuration of the room filter.
-        """
-
-        class Parameters:
-            """
-            Parameters of the room filter.
-            """
-
-            def __init__(self) -> None:
-                """
-                Start with the world frame ``map`` and no active region.
-                """
-                self.world_frame_name: str = "map"
-                """
-                Name of the world frame.
-                """
-                self.active_region: str = ""
-                """
-                Name of the active region.
-                """
-
-        parameters = (
-            Parameters()
-        )  # overwrite the parameters explicitly to enable auto-completion
-        """
-        Default parameters on the class. Each descriptor instance gets its own copy.
-        """
 
     def __init__(
         self,
         name: str = "FilterObjectsByRegion",
-        descriptor: FilterObjectsByRegion.Descriptor | None = None,
+        descriptor: FilterObjectsByRegionDescriptor | None = None,
     ) -> None:
         """
         :param name: Name of this annotator in the tree.
@@ -86,10 +84,6 @@ class FilterObjectsByRegion(BaseAnnotator):
         """
         The active region of the parameters.
         """
-        self.world: World | None = None
-        """
-        The shared world with the rooms, fetched on the first query that names a room.
-        """
 
     def update(self) -> Status:
         """
@@ -98,21 +92,16 @@ class FilterObjectsByRegion(BaseAnnotator):
 
         :return: :attr:`Status.SUCCESS`.
         """
-        if not self.get_cas().contains(CASViews.QUERY):
+        if not self.get_cas().contains(view_name=CASViews.QUERY):
             return Status.SUCCESS
-        queried_location = self.get_cas().get(CASViews.QUERY).obj.location
+        queried_location = self.get_cas().get(view_name=CASViews.QUERY).obj.location
         if queried_location == "":
             return Status.SUCCESS
 
-        # The root frame of the shared world is assumed to be the robot's map frame.
-        if self.world is None:
-            node = ROSNodeRegistry().get()
-            self.world = fetch_world_from_service(node)
-            # keeps the fetched copy up to date, for example with rooms added after the fetch
-            WorldSynchronizer(_world=self.world, node=node)
+        # The root frame of the pipeline's world is assumed to be the robot's map frame.
         rooms = [
             room
-            for room in self.world.get_semantic_annotations_by_type(Room)
+            for room in self.world.get_semantic_annotations_by_type(semantic_annotation_type=Room)
             if room.name.name == queried_location
         ]
         if not rooms:
@@ -123,14 +112,14 @@ class FilterObjectsByRegion(BaseAnnotator):
             self._draw_room_overlay(queried_location)
             return Status.SUCCESS
         floor_boxes = list(
-            rooms[0].floor.root.collision.as_bounding_box_collection_in_frame(
-                self.world.root
+            rooms[0].floor.root.collision.bounding_box_collection_in_frame(
+                reference_frame=self.world.root
             )
         )
 
         location_annotation = LocationAnnotation()
         location_annotation.name = queried_location
-        for hypothesis in self.get_cas().filter_annotations_by_type(ObjectHypothesis):
+        for hypothesis in self.get_cas().filter_annotations_by_type(type_to_include=ObjectHypothesis):
             for annotation in hypothesis.annotations:
                 if isinstance(annotation, PoseAnnotation):
                     pose_to_transform = annotation
@@ -162,11 +151,11 @@ class FilterObjectsByRegion(BaseAnnotator):
 
         :param queried_location: The room the hypotheses are marked with.
         """
-        image = self.get_cas().get(CASViews.COLOR_IMAGE)
+        image = self.get_cas().get(view_name=CASViews.COLOR_IMAGE)
         if image is None:
             return
         image = image.copy()
-        for hypothesis in self.get_cas().filter_annotations_by_type(ObjectHypothesis):
+        for hypothesis in self.get_cas().filter_annotations_by_type(type_to_include=ObjectHypothesis):
             try:
                 region = hypothesis.roi.roi
                 x, y = int(region.pos.x), int(region.pos.y)
@@ -193,4 +182,4 @@ class FilterObjectsByRegion(BaseAnnotator):
                 color,
                 2,
             )
-        self.get_annotator_output_struct().set_image(image)
+        self.get_annotator_output_struct().set_image(img=image)

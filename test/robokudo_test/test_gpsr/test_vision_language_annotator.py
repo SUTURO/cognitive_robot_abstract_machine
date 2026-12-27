@@ -6,6 +6,7 @@ from __future__ import annotations
 
 # %% Imports
 
+from robokudo.annotators.gpsr.vision_language_annotator import VisionLanguageAnnotatorDescriptor
 import pytest
 from py_trees.common import Status
 from robokudo.annotators.gpsr import vision_language_annotator
@@ -53,7 +54,7 @@ def asking_annotator() -> VisionLanguageAnnotator:
     """
     :return: A vision language annotator with its own default parameters.
     """
-    return VisionLanguageAnnotator(descriptor=VisionLanguageAnnotator.Descriptor())
+    return VisionLanguageAnnotator(descriptor=VisionLanguageAnnotatorDescriptor())
 
 
 # %% answers about persons
@@ -81,7 +82,7 @@ def test_person_image_preserves_camera_colors(
     cas = scene.place_in_pipeline(annotator)
     image = scene.color_image()
     image[:] = blue_green_red
-    cas.set(CASViews.COLOR_IMAGE, image)
+    cas.set(view_name=CASViews.COLOR_IMAGE, value=image)
     scene.add_human()
     received_pixels: list[int | tuple[int, ...]] = []
 

@@ -25,7 +25,7 @@ argued the two are different questions whenever two fields share a hidden common
 {py:data}`~krrood.entity_query_language.factories.cause` and
 {py:meth}`~krrood.entity_query_language.query.match.Match.causes_effect` route a query
 through
-{py:class}`~probabilistic_model.probabilistic_circuit.causal.causal_circuit.CausalCircuit`'s
+{py:class}`~krrood.probabilistic_models.probabilistic_circuit.causal.causal_circuit.CausalCircuit`'s
 backdoor-adjustment machinery instead of plain conditioning, when evaluated with
 {py:class}`~krrood.parametrization.probabilistic_backend.ProbabilisticBackend`.
 
@@ -38,17 +38,17 @@ determined by it:
 
 ```python
 import math
-from random_events.interval import closed
-from random_events.product_algebra import SimpleEvent
-from random_events.set import Set
-from random_events.variable import Continuous, Symbolic
-from probabilistic_model.distributions.uniform import UniformDistribution
-from probabilistic_model.distributions.distributions import SymbolicDistribution
-from probabilistic_model.utils import MissingDict
-from probabilistic_model.probabilistic_circuit.rx.probabilistic_circuit import (
+from krrood.random_events.interval import closed
+from krrood.random_events.product_algebra import SimpleEvent
+from krrood.random_events.set import Set
+from krrood.random_events.variable import Continuous, Symbolic
+from krrood.probabilistic_models.distributions.uniform import UniformDistribution
+from krrood.probabilistic_models.distributions.distributions import SymbolicDistribution
+from krrood.probabilistic_models.utils import MissingDict
+from krrood.probabilistic_models.probabilistic_circuit.rx.probabilistic_circuit import (
     ProbabilisticCircuit, ProductUnit, SumUnit, leaf,
 )
-from probabilistic_model.probabilistic_circuit.causal.causal_circuit import (
+from krrood.probabilistic_models.probabilistic_circuit.causal.causal_circuit import (
     CausalCircuit, MarginalDeterminismTreeNode,
 )
 from enum import Enum, auto
@@ -64,10 +64,10 @@ class DrowningLevel(Enum):
 # Named "SummerStatistics.<field>" up front so this same circuit can later be handed
 # to a DictRegistry keyed on the SummerStatistics class defined below -- DictRegistry
 # looks a query's fields up by this qualified name, unlike CausalCircuitRegistry.
-season = Symbolic("SummerStatistics.season", domain=Set.from_iterable(Season))
-ice_cream_sales = Continuous("SummerStatistics.ice_cream_sales")
+season = Symbolic(name="SummerStatistics.season", domain=Set.from_iterable(iterable=Season))
+ice_cream_sales = Continuous(name="SummerStatistics.ice_cream_sales")
 drowning_incidents = Symbolic(
-    "SummerStatistics.drowning_incidents", domain=Set.from_iterable(DrowningLevel)
+    name="SummerStatistics.drowning_incidents", domain=Set.from_iterable(iterable=DrowningLevel)
 )
 
 circuit = ProbabilisticCircuit()
@@ -83,42 +83,42 @@ branches = [
 ]
 for season_value, ice_cream_range, drowning_value, weight in branches:
     branch = ProductUnit(probabilistic_circuit=circuit)
-    branch.add_subcircuit(leaf(
+    branch.add_subcircuit(subcircuit=leaf(
         SymbolicDistribution(variable=season, probabilities=MissingDict(float, {hash(season_value): 1.0})),
         circuit,
     ))
-    branch.add_subcircuit(leaf(
+    branch.add_subcircuit(subcircuit=leaf(
         UniformDistribution(variable=ice_cream_sales, interval=closed(*ice_cream_range).simple_sets[0]),
         circuit,
     ))
-    branch.add_subcircuit(leaf(
+    branch.add_subcircuit(subcircuit=leaf(
         SymbolicDistribution(variable=drowning_incidents, probabilities=MissingDict(float, {hash(drowning_value): 1.0})),
         circuit,
     ))
-    root.add_subcircuit(branch, math.log(weight))
+    root.add_subcircuit(subcircuit=branch, log_weight=math.log(weight))
 
 causal_circuit = CausalCircuit.from_probabilistic_circuit(
-    circuit,
-    MarginalDeterminismTreeNode.from_variable_order([ice_cream_sales]),
-    [ice_cream_sales],
-    [drowning_incidents],
+    circuit=circuit,
+    marginal_determinism_tree=MarginalDeterminismTreeNode.from_variable_order(causal_variables=[ice_cream_sales]),
+    causal_variables=[ice_cream_sales],
+    effect_variables=[drowning_incidents],
 )
 
 high_ice_cream = SimpleEvent.from_data({ice_cream_sales: closed(9, 10).simple_sets[0]}).as_composite_set()
-high_drowning = SimpleEvent.from_data({drowning_incidents: Set.from_iterable([DrowningLevel.HIGH])}).as_composite_set()
+high_drowning = SimpleEvent.from_data({drowning_incidents: Set.from_iterable(iterable=[DrowningLevel.HIGH])}).as_composite_set()
 
 # Conditioning: observe high ice cream sales, ask about drowning incidents.
-conditioned = circuit.truncated(high_ice_cream.fill_missing_variables_pure(circuit.variables)).distribution
+conditioned = circuit.truncated(event=high_ice_cream.fill_missing_variables_pure(variables=circuit.variables)).distribution
 
-conditioned.probability(high_drowning.fill_missing_variables_pure(conditioned.variables))
+conditioned.probability(event=high_drowning.fill_missing_variables_pure(variables=conditioned.variables))
 # 0.7 -- conditioning picks up the confound: high sales lean warm, which leans toward
 # high drowning incidents.
 
 # do(): backdoor_adjustment reconstructs P(drowning | do(ice cream sales = v)) for
 # every v at once, as one joint circuit -- probability() over the whole thing (not
 # narrowed to any one v) reads off its average over every possible intervention.
-interventional = causal_circuit.backdoor_adjustment(ice_cream_sales, drowning_incidents)
-interventional.probability(high_drowning.fill_missing_variables_pure(interventional.variables))
+interventional = causal_circuit.backdoor_adjustment(cause_variable=ice_cream_sales, effect_variable=drowning_incidents)
+interventional.probability(event=high_drowning.fill_missing_variables_pure(variables=interventional.variables))
 # 0.5 -- back to the unconfounded baseline: unlike conditioning, this number does not
 # shift toward "high" just because ice cream sales does.
 ```
@@ -162,7 +162,7 @@ class SummerStatistics:
 backend = ProbabilisticBackend(
     model_registry=DictRegistry({SummerStatistics: circuit}), number_of_samples=1000
 )
-high_ice_cream = a(SummerStatistics)(season=..., ice_cream_sales=..., drowning_incidents=...)
+high_ice_cream = a(SummerStatistics)
 high_ice_cream.where(high_ice_cream.ice_cream_sales >= 9.0)
 results = high_ice_cream.tolist(backend=backend)
 sum(r.drowning_incidents == DrowningLevel.HIGH for r in results) / len(results)
@@ -199,13 +199,13 @@ backend = ProbabilisticBackend(
 )
 
 # Without confounder: the search can't separate the confound from the effect.
-naive = a(SummerStatistics)(season=..., ice_cream_sales=cause, drowning_incidents=...)
+naive = a(SummerStatistics)(ice_cream_sales=cause)
 naive.causes_effect(naive.drowning_incidents == DrowningLevel.HIGH)
 backend.rank_causes(naive)[0].effect_probability_given_region
 # 0.7 -- spurious, the same number plain conditioning on ice_cream_sales gave above.
 
 # With confounder: season is summed back out, recovering the causal truth.
-adjusted = a(SummerStatistics)(season=confounder, ice_cream_sales=cause, drowning_incidents=...)
+adjusted = a(SummerStatistics)(season=confounder, ice_cream_sales=cause)
 adjusted.causes_effect(adjusted.drowning_incidents == DrowningLevel.HIGH)
 backend.rank_causes(adjusted)[0].effect_probability_given_region
 # 0.5 -- back to the unconfounded baseline, correctly showing ice_cream_sales has no
@@ -241,29 +241,29 @@ from krrood.class_diagrams.class_diagram import ClassDiagram
 from krrood.parametrization.probabilistic_backend import ProbabilisticBackend
 from krrood.entity_query_language.factories import a, cause
 from krrood.parametrization.model_registries import RelationalCircuitRegistry
-from probabilistic_model.causal_structure.domain_causal_knowledge import (
+from krrood.probabilistic_models.causal_structure.domain_causal_knowledge import (
     DomainCausalKnowledge,
 )
-from probabilistic_model.causal_structure.learning import (
+from krrood.probabilistic_models.causal_structure.learning import (
     RelationalCausalStructureLearner,
 )
-from probabilistic_model.learning.jpt.jpt import JointProbabilityTree
-from probabilistic_model.learning.learning_method import StratifiedLearning
-from probabilistic_model.probabilistic_circuit.relational.relational_probabilistic_circuit import (
+from krrood.probabilistic_models.learning.structure.jpt.jpt import JointProbabilityTree
+from krrood.probabilistic_models.learning.learning_method import StratifiedLearning
+from krrood.probabilistic_models.probabilistic_circuit.relational.relational_probabilistic_circuit import (
     RelationalProbabilisticCircuit,
 )
 
 circuit = RelationalProbabilisticCircuit(
-    SceneRoom,
+    class_=SceneRoom,
     learning_method=StratifiedLearning(
         variables=["SceneRoom.position.x"], method=JointProbabilityTree()
     ),
-).fit(rooms)
+).fit(instances=rooms)
 class_diagram = ClassDiagram([SceneRoom, SceneObject, KRROODPosition, KRROODOrientation])
-structure = RelationalCausalStructureLearner(class_diagram).learn(
-    circuit,
-    rooms,
-    DomainCausalKnowledge(
+structure = RelationalCausalStructureLearner(class_diagram=class_diagram).learn(
+    circuit=circuit,
+    instances=rooms,
+    domain_knowledge=DomainCausalKnowledge(
         tiers=[["SceneRoom.position.x"], ["SceneRoom.objects.type"]]
     ),
 )
@@ -275,9 +275,9 @@ backend = ProbabilisticBackend(
 # Does a room's x position cause its first object to be a chair? No confounder marked:
 # the learned graph chooses what to adjust for, here among rooms of four objects.
 query = a(SceneRoom)(
-    position=a(KRROODPosition)(x=cause, y=..., z=...),
-    orientation=a(KRROODOrientation)(x=..., y=..., z=..., w=...),
-    objects=[a(SceneObject)(type=...) for _ in range(4)],
+    position=a(KRROODPosition)(x=cause),
+    orientation=a(KRROODOrientation),
+    objects=[a(SceneObject) for _ in range(4)],
 )
 query.causes_effect(query.objects[0].type == SceneObjectType.CHAIR)
 backend.rank_causes(query)
@@ -294,9 +294,9 @@ What the backend does with the learned structure:
 | `cause`, `causes_effect` | an empty adjustment set, which is plain conditioning | the set is chosen from the graph, among the variables the query names and the aggregation statistics; {py:class}`~krrood.entity_query_language.exceptions.EffectNotIdentified` if the graph identifies the effect by no such set |
 
 A marked set that fails the adjustment criterion raises
-{py:class}`~probabilistic_model.causal_structure.exceptions.InvalidAdjustmentSet` by
+{py:class}`~krrood.probabilistic_models.causal_structure.exceptions.InvalidAdjustmentSet` by
 default, under
-{py:class}`~probabilistic_model.causal_structure.identification.InvalidDeclaredAdjustmentRefusal`.
+{py:class}`~krrood.probabilistic_models.causal_structure.identification.InvalidDeclaredAdjustmentRefusal`.
 A backend made with
 `declared_adjustment_policy=InvalidDeclaredAdjustmentRepair()` adjusts for a repaired
 set instead: it keeps every marked variable the graph allows and adds what the graph
@@ -323,7 +323,7 @@ should explain.
 from krrood.entity_query_language.factories import a, cause
 from krrood.entity_query_language.verbalization.pipeline import verbalize_expression
 
-pick = a(Pick)(arm=cause, outcome=...)
+pick = a(Pick)(arm=cause)
 pick.causes_effect(pick.outcome == Status.SUCCESS)
 verbalize_expression(pick)
 # 'Generate a Pick and predict its arm and outcome values where its arm causes
@@ -369,7 +369,7 @@ compute `P(effect | do(cause))` over.
 ### `ProbabilisticBackend`
 
 Requires a model registry that resolves a
-{py:class}`~probabilistic_model.probabilistic_circuit.causal.causal_circuit.CausalCircuit`
+{py:class}`~krrood.probabilistic_models.probabilistic_circuit.causal.causal_circuit.CausalCircuit`
 for the queried class -- {py:class}`~krrood.parametrization.model_registries.CausalCircuitRegistry`
 maps classes directly to pre-built causal circuits:
 
@@ -403,20 +403,20 @@ Here `SceneRoom` stands for the class the relational circuit models and `rooms` 
 training instances:
 
 ```python
-from probabilistic_model.learning.jpt.jpt import JointProbabilityTree
-from probabilistic_model.learning.learning_method import LayeredLearning
-from probabilistic_model.probabilistic_circuit.relational.part_learning_methods import (
+from krrood.probabilistic_models.learning.structure.jpt.jpt import JointProbabilityTree
+from krrood.probabilistic_models.learning.learning_method import LayeredLearning
+from krrood.probabilistic_models.probabilistic_circuit.relational.part_learning_methods import (
     PartLearningMethods,
 )
-from probabilistic_model.probabilistic_circuit.relational.relational_probabilistic_circuit import (
+from krrood.probabilistic_models.probabilistic_circuit.relational.relational_probabilistic_circuit import (
     RelationalProbabilisticCircuit,
 )
 
 model = RelationalProbabilisticCircuit(
-    SceneRoom,
-    learning_method=LayeredLearning(JointProbabilityTree()),
-    part_learning_methods=PartLearningMethods(LayeredLearning(JointProbabilityTree())),
-).fit(rooms)
+    class_=SceneRoom,
+    learning_method=LayeredLearning(method=JointProbabilityTree()),
+    part_learning_methods=PartLearningMethods(default=LayeredLearning(method=JointProbabilityTree())),
+).fit(instances=rooms)
 
 backend = ProbabilisticBackend(model_registry=RelationalCircuitRegistry(model))
 ```
@@ -437,7 +437,7 @@ wins,
 returns every candidate's score instead:
 
 ```python
-match = a(Pick)(arm=cause, grip=cause, outcome=...)
+match = a(Pick)(arm=cause, grip=cause)
 match.causes_effect(match.outcome == Status.SUCCESS)
 
 ranking = backend.rank_causes(match)
@@ -456,12 +456,11 @@ intervening on several of them together would.
 ### Selective backends and `EntityQueryLanguageGenerativeBackend`
 
 Neither has a notion of a causal graph. Rather than failing the whole query, they
-**warn** (via the `krrood` logger) and treat `cause` exactly like an ordinary
-unspecified field (`...`) -- a selective backend naturally selects nothing (nothing
-equals `cause`'s wrapped `Ellipsis`), and the generative backend enumerates it if the
-field is an enum, or raises the same
-{py:class}`~krrood.entity_query_language.exceptions.UnderspecifiedStatementInfeasibleForEntityQueryLanguageGeneration`
-a bare `...` on a non-enum field already raises. Pass
+**warn** (via the `krrood` logger). A selective backend selects nothing (nothing
+equals `cause`'s wrapped `Ellipsis`), unlike a field the pattern does not state, which
+takes any value. The generative backend generates `cause` like an unstated field: it enumerates
+it if the field is an enum, and otherwise raises
+{py:class}`~krrood.entity_query_language.exceptions.UnderspecifiedStatementInfeasibleForEntityQueryLanguageGeneration`. Pass
 `raise_on_unresolvable_cause=True` to a backend's constructor to fail loudly instead --
 useful in tests that want to catch accidental `cause` misuse against a non-causal
 backend.
@@ -477,8 +476,8 @@ backend.
 - {py:class}`~krrood.entity_query_language.operators.causal.CausesEffect`
 - {py:class}`~krrood.parametrization.model_registries.CausalCircuitRegistry`
 - {py:class}`~krrood.parametrization.model_registries.RelationalCircuitRegistry`
-- {py:class}`~probabilistic_model.probabilistic_circuit.causal.causal_circuit.CausalCircuit`
-- {py:class}`~probabilistic_model.probabilistic_circuit.probabilistic_circuit_representation.ProbabilisticCircuitRepresentation`
+- {py:class}`~krrood.probabilistic_models.probabilistic_circuit.causal.causal_circuit.CausalCircuit`
+- {py:class}`~krrood.probabilistic_models.probabilistic_circuit.probabilistic_circuit_representation.ProbabilisticCircuitRepresentation`
 - {py:class}`~krrood.parametrization.exceptions.DoRequiresCausalCircuitModel`
 - {py:class}`~krrood.parametrization.exceptions.MultipleEffectVariablesNotSupported`
 - {py:class}`~krrood.entity_query_language.exceptions.NoCausesEffectConditionForCause`

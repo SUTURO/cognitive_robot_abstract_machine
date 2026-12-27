@@ -8,12 +8,14 @@ import numpy as np
 import pytest
 from semantic_digital_twin.predefined_maps.kitchen_environment import (
     KitchenEnvironment,
+    WashingMachineLink,
 )
 from semantic_digital_twin.semantic_annotations.semantic_annotations import (
     Cooktop,
     CounterTop,
     KitchenIsland,
     ShelfLayer,
+    WashingMachine,
 )
 from semantic_digital_twin.world import World
 
@@ -24,9 +26,9 @@ def visual_world_bounds(world: World, body_name: str) -> np.ndarray:
     """
     Return a body's visual mesh bounds in the world root frame.
     """
-    body = world.get_body_by_name(body_name)
+    body = world.get_body_by_name(name=body_name)
     mesh = body.visual.combined_mesh.copy()
-    mesh.apply_transform(world.compute_forward_kinematics_np(world.root, body))
+    mesh.apply_transform(world.compute_forward_kinematics_np(root=world.root, tip=body))
     return mesh.bounds
 
 
@@ -51,7 +53,7 @@ def test_module_1_front_piece_is_59_5_centimeters_wide(body_name: str) -> None:
     Each Module 1 front piece should be narrower than the cabinet carcass.
     """
     world = KitchenEnvironment().create_world()
-    body = world.get_body_by_name(body_name)
+    body = world.get_body_by_name(name=body_name)
 
     assert np.isclose(body.visual.combined_mesh.extents[1], 0.595)
 
@@ -113,12 +115,14 @@ def test_the_sideboard_is_a_kitchen_island_built_from_its_corpus_under_its_workt
     worktop is the island's counter top, as in the other modelled kitchens.
     """
     world = KitchenEnvironment().create_world()
-    [island] = world.get_semantic_annotations_by_type(KitchenIsland)
+    [island] = world.get_semantic_annotations_by_type(
+        semantic_annotation_type=KitchenIsland
+    )
 
     assert island.cabinets == [
-        world.get_semantic_annotation_by_name("sideboard_cabinet")
+        world.get_semantic_annotation_by_name(name="sideboard_cabinet")
     ]
-    assert island.counter_top is world.get_semantic_annotation_by_name("sideboard")
+    assert island.counter_top is world.get_semantic_annotation_by_name(name="sideboard")
     assert isinstance(island.counter_top, CounterTop)
 
 
@@ -127,11 +131,55 @@ def test_the_island_worktop_still_carries_its_cooktop() -> None:
     Naming the worktop a counter top must not lose what stands on it.
     """
     world = KitchenEnvironment().create_world()
-    worktop = world.get_semantic_annotation_by_name("sideboard")
+    worktop = world.get_semantic_annotation_by_name(name="sideboard")
 
-    assert worktop.get_objects_of_type(Cooktop) == [
-        world.get_semantic_annotation_by_name("sideboard_cooktop")
+    assert worktop.get_objects_of_type(object_type=Cooktop) == [
+        world.get_semantic_annotation_by_name(name="sideboard_cooktop")
     ]
+
+
+# %% the washing machine
+
+
+def test_washing_machine_door_and_drawer_move_on_their_joints() -> None:
+    """
+    The washing machine's door turns on a hinge and its detergent drawer slides, each
+    carrying its handle.
+    """
+    world = KitchenEnvironment().create_world()
+    [washing_machine] = world.get_semantic_annotations_by_type(
+        semantic_annotation_type=WashingMachine
+    )
+    [door] = washing_machine.doors
+    [drawer] = washing_machine.drawers
+
+    assert washing_machine.root == world.get_body_by_name(name=WashingMachineLink.BODY)
+    assert door.root.parent_connection.behaves_like_a_revolute_connection
+    assert drawer.root.parent_connection.behaves_like_a_prismatic_connection
+    assert door.handle.root.parent_kinematic_structure_entity == door.root
+    assert drawer.handle.root.parent_kinematic_structure_entity == drawer.root
+
+
+# %% the washing machine
+
+
+def test_washing_machine_door_and_drawer_move_on_their_joints() -> None:
+    """
+    The washing machine's door turns on a hinge and its detergent drawer slides, each
+    carrying its handle.
+    """
+    world = KitchenEnvironment().create_world()
+    [washing_machine] = world.get_semantic_annotations_by_type(
+        semantic_annotation_type=WashingMachine
+    )
+    [door] = washing_machine.doors
+    [drawer] = washing_machine.drawers
+
+    assert washing_machine.root == world.get_body_by_name(name=WashingMachineLink.BODY)
+    assert door.root.parent_connection.behaves_like_a_revolute_connection
+    assert drawer.root.parent_connection.behaves_like_a_prismatic_connection
+    assert door.handle.root.parent_kinematic_structure_entity == door.root
+    assert drawer.handle.root.parent_kinematic_structure_entity == drawer.root
 
 
 # %% fixtures
@@ -159,9 +207,9 @@ def collision_world_bounds(world: World, body_name: str) -> np.ndarray:
     """
     Return a body's collision mesh bounds in the world root frame.
     """
-    body = world.get_body_by_name(body_name)
+    body = world.get_body_by_name(name=body_name)
     mesh = body.collision.combined_mesh.copy()
-    mesh.apply_transform(world.compute_forward_kinematics_np(world.root, body))
+    mesh.apply_transform(world.compute_forward_kinematics_np(root=world.root, tip=body))
     return mesh.bounds
 
 
@@ -172,7 +220,7 @@ def test_cupboard_has_no_doors_by_default(kitchen_world: World) -> None:
     """
     By default the cupboard is open: it carries no door.
     """
-    cupboard = kitchen_world.get_semantic_annotation_by_name("cupboard")
+    cupboard = kitchen_world.get_semantic_annotation_by_name(name="cupboard")
 
     assert cupboard.doors == []
 
@@ -184,9 +232,12 @@ def test_cupboard_keeps_its_shelf_layers(
     """
     Removing the doors keeps all measured shelf layers inside the cupboard.
     """
-    cupboard = kitchen_world.get_semantic_annotation_by_name("cupboard")
+    cupboard = kitchen_world.get_semantic_annotation_by_name(name="cupboard")
 
-    assert {shelf.name.name for shelf in cupboard.get_objects_of_type(ShelfLayer)} == {
+    assert {
+        shelf.name.name
+        for shelf in cupboard.get_objects_of_type(object_type=ShelfLayer)
+    } == {
         f"cupboard_shelf_{index}"
         for index in range(len(kitchen.measurements.cupboard_shelf_center_heights))
     }
@@ -197,7 +248,7 @@ def test_cupboard_with_doors_hinges_two_doors() -> None:
     Asking for cupboard doors hinges both of them to the cupboard.
     """
     world = KitchenEnvironment(cupboard_has_doors=True).create_world()
-    cupboard = world.get_semantic_annotation_by_name("cupboard")
+    cupboard = world.get_semantic_annotation_by_name(name="cupboard")
 
     assert {door.name.name for door in cupboard.doors} == {
         "cupboard_door_left",
@@ -322,8 +373,10 @@ def test_table_lies_at_its_measured_pose(
     The table plate has its measured centre, orientation and surface height.
     """
     measurements = kitchen.measurements
-    body = kitchen_world.get_semantic_annotation_by_name(table_name).root
-    pose = kitchen_world.compute_forward_kinematics_np(kitchen_world.root, body)
+    body = kitchen_world.get_semantic_annotation_by_name(name=table_name).root
+    pose = kitchen_world.compute_forward_kinematics_np(
+        root=kitchen_world.root, tip=body
+    )
     bounds = collision_world_bounds(kitchen_world, table_name)
 
     assert np.allclose(
@@ -545,13 +598,15 @@ def test_partition_face_follows_its_measured_line(
     Both ends of the partition face towards root +X lie on the measured line.
     """
     face = getattr(kitchen.measurements, f"{wall_name}_face")
-    body = kitchen_world.get_body_by_name(wall_name)
-    root_T_body = kitchen_world.compute_forward_kinematics_np(kitchen_world.root, body)
+    body = kitchen_world.get_body_by_name(name=wall_name)
+    root_T_body = kitchen_world.compute_forward_kinematics_np(
+        root=kitchen_world.root, tip=body
+    )
     [[_, start_y, _], [front_x, end_y, _]] = body.collision.combined_mesh.bounds
 
     for along_wall in (start_y, end_y):
         x, y = (root_T_body @ [front_x, along_wall, 0.0, 1.0])[:2]
-        assert np.isclose(x, face.coordinate_at(y))
+        assert np.isclose(x, face.coordinate_at(along_wall_y=y))
 
 
 def test_west_wall_floor_strip_spans_its_measured_heights(
@@ -592,7 +647,7 @@ def test_desk_stands_on_two_legs_that_reach_the_plate(kitchen_world: World) -> N
     """
     The desk has two legs, each from the floor to the underside of the plate.
     """
-    desk = kitchen_world.get_semantic_annotation_by_name("desk")
+    desk = kitchen_world.get_semantic_annotation_by_name(name="desk")
     plate = collision_world_bounds(kitchen_world, "desk")
     leg_names = {leg.name.name for leg in desk.legs}
 

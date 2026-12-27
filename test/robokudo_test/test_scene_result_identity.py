@@ -28,6 +28,6 @@ def test_scene_results_preserve_hypothesis_identity(
     reply = Mock()
     monkeypatch.setattr(QueryHandler, "send_answer", reply)
     annotator.update()
-    assert [item.uid for item in reply.call_args.args[0].res] == [
+    assert [item.uid for item in reply.call_args.kwargs["result"].res] == [
         str(item.id) for item in hypotheses
     ]

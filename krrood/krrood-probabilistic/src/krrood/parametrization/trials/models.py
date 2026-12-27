@@ -10,24 +10,28 @@ from functools import cached_property
 
 from typing_extensions import Generic
 
-from probabilistic_model.causal_structure.domain_causal_knowledge import (
+from krrood.probabilistic_models.causal_structure.domain_causal_knowledge import (
     DomainCausalKnowledge,
 )
-from probabilistic_model.causal_structure.learning import (
+from krrood.probabilistic_models.causal_structure.learning import (
     CausalStructureLearner,
     LearnedCausalStructure,
     PeterClarkStructureLearner,
     RelationalCausalStructureLearner,
 )
-from probabilistic_model.learning.jpt.jpt import JointProbabilityTree
-from probabilistic_model.learning.jpt.variables import infer_variables_from_dataframe
-from probabilistic_model.learning.learning_method import LearningMethod
-from probabilistic_model.learning.row_kernel_mixture import RowKernelMixture
-from probabilistic_model.probabilistic_circuit.causal.causal_circuit import (
+from krrood.probabilistic_models.learning.structure.jpt.jpt import JointProbabilityTree
+from krrood.probabilistic_models.learning.structure.jpt.variables import (
+    infer_variables_from_dataframe,
+)
+from krrood.probabilistic_models.learning.learning_method import LearningMethod
+from krrood.probabilistic_models.learning.structure.row_kernel_mixture import (
+    RowKernelMixture,
+)
+from krrood.probabilistic_models.probabilistic_circuit.causal.causal_circuit import (
     CausalCircuit,
     MarginalDeterminismTreeNode,
 )
-from probabilistic_model.probabilistic_circuit.relational.relational_probabilistic_circuit import (
+from krrood.probabilistic_models.probabilistic_circuit.relational.relational_probabilistic_circuit import (
     RelationalProbabilisticCircuit,
 )
 
@@ -93,8 +97,9 @@ class TrialModel(Generic[TrialTypeVar], SubClassSafeGeneric):
         The joint model of every feature of the trials.
         """
         return RelationalProbabilisticCircuit(
-            self.trial_type, learning_method=self.learning_method
-        ).fit(self.trials)
+            class_probabilistic_circuit=self.trial_type,
+            learning_method=self.learning_method,
+        ).fit(instances=self.trials)
 
     @cached_property
     def registry(self) -> DictRegistry:
@@ -130,10 +135,12 @@ class TrialModel(Generic[TrialTypeVar], SubClassSafeGeneric):
         return CausalCircuitRegistry(
             circuits={
                 self.trial_type: CausalCircuit.from_probabilistic_circuit(
-                    class_circuit,
-                    MarginalDeterminismTreeNode.from_variable_order(causes),
-                    causes,
-                    [outcome],
+                    circuit=class_circuit,
+                    marginal_determinism_tree=MarginalDeterminismTreeNode.from_variable_order(
+                        causal_variables=causes
+                    ),
+                    causal_variables=causes,
+                    effect_variables=[outcome],
                 )
             }
         )
@@ -171,9 +178,13 @@ class TrialModel(Generic[TrialTypeVar], SubClassSafeGeneric):
         The causal structure of the features of the trials.
         """
         return RelationalCausalStructureLearner(
-            ClassDiagram(classes=self.classes_of_the_trials()),
-            self.structure_learner,
-        ).learn(self.circuit, self.trials, self.domain_knowledge())
+            class_diagram=ClassDiagram(classes=self.classes_of_the_trials()),
+            learner=self.structure_learner,
+        ).learn(
+            circuit=self.circuit,
+            instances=self.trials,
+            domain_knowledge=self.domain_knowledge(),
+        )
 
     def classes_of_the_trials(self) -> list[type]:
         """
@@ -219,8 +230,8 @@ class TrialModel(Generic[TrialTypeVar], SubClassSafeGeneric):
         every_parameters = [trial.parameters for trial in self.trials]
         extractor = FeatureExtractor.from_instances(instances=every_parameters)
         model = (learning_method or RowKernelMixture()).fit(
-            extractor.create_dataframe(instances=successful),
-            infer_variables_from_dataframe(
+            data=extractor.create_dataframe(instances=successful),
+            variables=infer_variables_from_dataframe(
                 extractor.create_dataframe(instances=every_parameters)
             ),
         )

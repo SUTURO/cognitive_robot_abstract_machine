@@ -5,6 +5,10 @@ Tests for setting the furniture detector and the furniture filter up from the qu
 from __future__ import annotations
 
 # %% Imports
+from robokudo.annotators.gpsr.filter_humans_by_object_annotator import FilterHumansByObjectAnnotatorDescriptor
+from robokudo.annotators.gpsr.filter_humans_by_object_annotator import FilterHumansByObjectAnnotatorParameters
+from robokudo.annotators.yolo_annotator import YoloDescriptor
+from robokudo.annotators.yolo_annotator import YoloParameters
 import json
 
 import pytest
@@ -38,14 +42,14 @@ def class_names_file() -> Path:
 @pytest.fixture
 def detector_parameters(
     monkeypatch: pytest.MonkeyPatch, class_names_file: Path
-) -> YoloAnnotator.Descriptor.Parameters:
+) -> YoloParameters:
     """
     :param monkeypatch: Redirects the file lookup of the parameters.
     :param class_names_file: The class name file.
     :return: Parameters of a furniture detector that reads its class names from the test
         data.
     """
-    parameters = YoloAnnotator.Descriptor().parameters
+    parameters = YoloDescriptor().parameters
     monkeypatch.setattr(
         parameters, "file_in_ros_package", lambda relative_path: class_names_file
     )
@@ -53,11 +57,11 @@ def detector_parameters(
 
 
 @pytest.fixture
-def filter_parameters() -> FilterHumansByObjectAnnotator.Descriptor.Parameters:
+def filter_parameters() -> FilterHumansByObjectAnnotatorParameters:
     """
     :return: Parameters of a furniture filter searching on the robot's left by default.
     """
-    parameters = FilterHumansByObjectAnnotator.Descriptor().parameters
+    parameters = FilterHumansByObjectAnnotatorDescriptor().parameters
     parameters.direction = "left"
     return parameters
 
@@ -65,8 +69,8 @@ def filter_parameters() -> FilterHumansByObjectAnnotator.Descriptor.Parameters:
 @pytest.fixture
 def furniture_setup(
     scene: GpsrScene,
-    detector_parameters: YoloAnnotator.Descriptor.Parameters,
-    filter_parameters: FilterHumansByObjectAnnotator.Descriptor.Parameters,
+    detector_parameters: YoloParameters,
+    filter_parameters: FilterHumansByObjectAnnotatorParameters,
 ) -> YoloFurnitureSetup:
     """
     :param scene: The scene of the setup.
@@ -85,7 +89,7 @@ def furniture_setup(
 def test_known_furniture_makes_the_detector_ignore_every_other_class(
     scene: GpsrScene,
     furniture_setup: YoloFurnitureSetup,
-    detector_parameters: YoloAnnotator.Descriptor.Parameters,
+    detector_parameters: YoloParameters,
     class_names_file: Path,
 ) -> None:
     """
@@ -105,7 +109,7 @@ def test_known_furniture_makes_the_detector_ignore_every_other_class(
 def test_dining_table_makes_the_detector_keep_the_dining_table(
     scene: GpsrScene,
     furniture_setup: YoloFurnitureSetup,
-    detector_parameters: YoloAnnotator.Descriptor.Parameters,
+    detector_parameters: YoloParameters,
     class_names_file: Path,
 ) -> None:
     """
@@ -124,7 +128,7 @@ def test_dining_table_makes_the_detector_keep_the_dining_table(
 def test_unknown_furniture_leaves_the_detector_alone(
     scene: GpsrScene,
     furniture_setup: YoloFurnitureSetup,
-    detector_parameters: YoloAnnotator.Descriptor.Parameters,
+    detector_parameters: YoloParameters,
 ) -> None:
     """
     Unknown furniture leaves the detector alone.
@@ -143,7 +147,7 @@ def test_unknown_furniture_leaves_the_detector_alone(
 def test_each_query_direction_is_passed_to_the_filter(
     scene: GpsrScene,
     furniture_setup: YoloFurnitureSetup,
-    filter_parameters: FilterHumansByObjectAnnotator.Descriptor.Parameters,
+    filter_parameters: FilterHumansByObjectAnnotatorParameters,
     queried_side: str,
 ) -> None:
     """
@@ -160,7 +164,7 @@ def test_each_query_direction_is_passed_to_the_filter(
 def test_queried_furniture_becomes_the_filter_target(
     scene: GpsrScene,
     furniture_setup: YoloFurnitureSetup,
-    filter_parameters: FilterHumansByObjectAnnotator.Descriptor.Parameters,
+    filter_parameters: FilterHumansByObjectAnnotatorParameters,
 ) -> None:
     """
     Queried furniture becomes the filter target.
@@ -175,7 +179,7 @@ def test_queried_furniture_becomes_the_filter_target(
 def test_queried_side_becomes_the_filter_side(
     scene: GpsrScene,
     furniture_setup: YoloFurnitureSetup,
-    filter_parameters: FilterHumansByObjectAnnotator.Descriptor.Parameters,
+    filter_parameters: FilterHumansByObjectAnnotatorParameters,
 ) -> None:
     """
     Queried side becomes the filter side.
@@ -192,7 +196,7 @@ def test_queried_side_becomes_the_filter_side(
 def test_without_queried_side_the_default_side_is_searched(
     scene: GpsrScene,
     furniture_setup: YoloFurnitureSetup,
-    filter_parameters: FilterHumansByObjectAnnotator.Descriptor.Parameters,
+    filter_parameters: FilterHumansByObjectAnnotatorParameters,
 ) -> None:
     """
     Without queried side the default side is searched.
@@ -209,8 +213,8 @@ def test_without_queried_side_the_default_side_is_searched(
 
 
 def test_without_query_nothing_is_set_up(
-    detector_parameters: YoloAnnotator.Descriptor.Parameters,
-    filter_parameters: FilterHumansByObjectAnnotator.Descriptor.Parameters,
+    detector_parameters: YoloParameters,
+    filter_parameters: FilterHumansByObjectAnnotatorParameters,
 ) -> None:
     """
     Without query nothing is set up.

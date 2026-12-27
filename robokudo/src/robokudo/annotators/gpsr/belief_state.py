@@ -11,7 +11,7 @@ from dataclasses import dataclass
 from enum import StrEnum
 
 import py_trees
-from krrood_spatial_math.spatial_types import Point3, Quaternion
+from krrood_spatial_math.spatial_types import Point3Dimensional, Quaternion
 from typing_extensions import TYPE_CHECKING, Any, ClassVar, Iterator
 
 import robokudo.annotators.core
@@ -58,7 +58,7 @@ class BeliefObservation:
     Name assigned to the person.
     """
 
-    position: Point3
+    position: Point3Dimensional
     """
     Observed position in the world frame, or in the camera frame without a transform.
     """
@@ -122,7 +122,7 @@ class BeliefEntry:
     """Semantic labels assigned to the entity."""
     activities: list[str]
     """Activities observed for the entity."""
-    position: Point3
+    position: Point3Dimensional
     """Most recently observed position, see :attr:`BeliefObservation.position`."""
     orientation: Quaternion
     """Most recently observed orientation, see :attr:`BeliefObservation.orientation`."""
@@ -151,7 +151,7 @@ class BeliefEntry:
         self.yolo_label = ""
         self.semantic_labels = []
         self.activities = []
-        self.position = Point3()
+        self.position = Point3Dimensional()
         self.orientation = Quaternion()
         self.dimensions = [0.0, 0.0, 0.0]
         self.last_seen = 0.0
@@ -355,7 +355,7 @@ class BeliefStateAnnotator(robokudo.annotators.core.BaseAnnotator):
 
         self._age_entries(now)
 
-        cas.set_ref("belief_state", self._state)
+        cas.set_ref(view_name="belief_state", value=self._state)
 
         if self.debug_json_path:
             self._dump_debug_json()
@@ -467,20 +467,20 @@ class BeliefStateAnnotator(robokudo.annotators.core.BaseAnnotator):
             if isinstance(annotation, PoseAnnotation):
                 try:
                     world_pose = transform_pose_from_camera_to_world(cas, annotation)
-                    position = Point3.from_iterable(world_pose.translation)
-                    orientation = Quaternion.from_iterable(world_pose.rotation)
+                    position = Point3Dimensional.from_iterable(data=world_pose.translation)
+                    orientation = Quaternion.from_iterable(data=world_pose.rotation)
                 except Exception:
-                    position = Point3.from_iterable(annotation.translation)
-                    orientation = Quaternion.from_iterable(annotation.rotation)
+                    position = Point3Dimensional.from_iterable(data=annotation.translation)
+                    orientation = Quaternion.from_iterable(data=annotation.rotation)
             elif isinstance(annotation, PositionAnnotation) and position is None:
                 pose_like = PoseAnnotation()
                 pose_like.translation = list(annotation.translation)
                 pose_like.rotation = [0.0, 0.0, 0.0, 1.0]
                 try:
                     world_pose = transform_pose_from_camera_to_world(cas, pose_like)
-                    position = Point3.from_iterable(world_pose.translation)
+                    position = Point3Dimensional.from_iterable(data=world_pose.translation)
                 except Exception:
-                    position = Point3.from_iterable(annotation.translation)
+                    position = Point3Dimensional.from_iterable(data=annotation.translation)
 
             if isinstance(annotation, BoundingBox3DAnnotation):
                 dimensions = [
@@ -527,7 +527,7 @@ class BeliefStateAnnotator(robokudo.annotators.core.BaseAnnotator):
             if entry.classname != observation.classname:
                 continue
             distance = (
-                entry.position.euclidean_distance(observation.position).to_np().item()
+                entry.position.euclidean_distance(other=observation.position).to_np().item()
             )
             if distance <= best_distance:
                 best_distance = distance

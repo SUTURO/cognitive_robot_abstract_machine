@@ -42,6 +42,12 @@ class AnalysisEngineModule(StrEnum):
     Answers the queries of the General Purpose Service Robot task.
     """
 
+    DOING_LAUNDRY = "doing_laundry"
+    """
+    Finds laundry baskets, where to take hold of the laundry in them and the keypoints
+    and edges of T-shirts.
+    """
+
 
 # %% The process
 
@@ -133,12 +139,12 @@ class AnalysisEngineProcess:
     @classproperty
     def running_announcement(cls) -> str:
         """
-        The start of the line :mod:`robokudo.scripts.main` logs right before it ticks the
+        The start of the line :class:`robokudo.process.RoboKudo` logs right before it ticks the
         analysis engine for the first time.
 
         :return: The text identifying the startup announcement.
         """
-        return "Running AE named"
+        return "Running the analysis engine named"
 
     def start(self) -> None:
         """

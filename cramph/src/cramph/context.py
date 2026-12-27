@@ -1,11 +1,18 @@
+"""
+The context the nodes of a statechart are built and ticked in, and the extensions
+frameworks add to it.
+"""
+
 from __future__ import annotations
 
+import time
 from dataclasses import dataclass, field
 
-from typing_extensions import Self, TypeVar
+from typing_extensions import Callable, Self, TypeVar
 
 from krrood.symbolic_math.float_variable_data import FloatVariableData
 from krrood.symbolic_math.symbolic_math import FloatVariable
+from cramph.data_types import Framework
 from cramph.exceptions import (
     AmbiguousContextExtensionError,
     MissingContextExtensionError,
@@ -58,6 +65,23 @@ class StatechartContext:
     tick_duration: float | None = None
     """
     How many seconds one tick stands for, None if ticks do not stand for a fixed time.
+    """
+
+    clock: Callable[[], float] = field(default=time.time, repr=False)
+    """
+    Reads the time, in seconds, the states of the statecharts of this context are
+    recorded at, see :attr:`~cramph.state_history.StateHistoryItem.time`.
+
+    The wall clock by default, which the processes of every peer share.
+    """
+
+    framework: Framework | None = None
+    """
+    The framework the statecharts of this context run in, None if they run every node in
+    this process.
+
+    A framework it names changes the children only of the composite nodes it ticks, see
+    :attr:`~cramph.node.CompositeNode.may_change_children`.
     """
 
     tick_variable: FloatVariable = field(init=False)

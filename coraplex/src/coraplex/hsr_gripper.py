@@ -28,11 +28,11 @@ class DriveTheHSRBHandThroughItsTrajectoryServer(
     of its gripper controller, since no velocity controller Giskard commands moves it.
     """
 
-    def is_applicable(self, plan_node: OperatesGripper) -> bool:
+    def is_applicable(self, *, plan_node: OperatesGripper) -> bool:
         return any(
             isinstance(end_effector, HSRBGripper)
             for end_effector in plan_node.robot.all_end_effectors
         )
 
-    def apply(self, plan_node: OperatesGripper) -> None:
+    def apply(self, *, plan_node: OperatesGripper) -> None:
         plan_node.gripper_goal_type = HSRBGripperTrajectoryTask

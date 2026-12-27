@@ -1,0 +1,286 @@
+"""
+The nodes of a RoboKudo statechart: the perception pipeline that reads one camera and
+holds the CAS of the nodes in it, the base class of those nodes, a camera reader that
+fills a new CAS from a camera frame for its pipeline, and annotators that work on their
+pipeline's CAS on the tick thread or in a thread of their own.
+"""
+
+from __future__ import annotations
+
+# %% Imports
+from abc import ABC, abstractmethod
+from dataclasses import dataclass
+
+from cramph.composites import ControlStructureNodeRunningItsChildrenInTurn, Sequence
+from cramph.context import ContextExtension
+from cramph.data_types import ObservationStateValue
+from cramph.node import FailsOnObservingFalse, StatechartNode, SucceedsOnObservingTrue
+from cramph.threaded_nodes import ThreadedNode
+from krrood.patterns.classproperty import classproperty
+from typing_extensions import TYPE_CHECKING
+
+from robokudo.cas import CAS
+from robokudo.io.frame_not_read import FrameNotRead
+from robokudo.statechart.exceptions import (
+    CameraReadAtTheSameTime,
+    NotInPerceptionPipeline,
+)
+from robokudo.statechart.perception_context import PerceptionContext
+
+if TYPE_CHECKING:
+    from robokudo.io.camera_interface import CameraInterface
+
+# %% perception pipelines
+
+
+@dataclass(eq=False, repr=False, kw_only=True)
+class PerceptionPipeline(Sequence):
+    """
+    Runs its nodes one after another on the frames of the one camera it names: every run
+    starts without a CAS, and the nodes in it work on the CAS its camera reader filled
+    last.
+
+    A pipeline nested in it holds a CAS of its own.
+    """
+
+    camera_name: str
+    """
+    The name of the camera this pipeline reads, as :class:`.PerceptionContext` holds it.
+    """
+
+    @classproperty
+    def required_context_extensions(cls) -> tuple[type[ContextExtension], ...]:
+        """
+        Differs from :meth:`~cramph.node.StatechartNode.required_context_extensions` in
+        also requiring :class:`.PerceptionContext`.
+        """
+        return super().required_context_extensions + (PerceptionContext,)
+
+    def set_up(self) -> None:
+        """
+        Differs from :meth:`~cramph.node.StatechartNode.set_up` in checking that the
+        perception context holds the camera this pipeline names.
+
+        :raises UnknownCamera: If it holds no camera named :attr:`camera_name`.
+        """
+        super().set_up()
+        self.find_camera_interface()
+
+    @property
+    def perception_context(self) -> PerceptionContext:
+        """
+        :return: The extension of this pipeline's context that holds the cameras and
+            the CAS of every pipeline.
+        """
+        return self.context.require_extension(extension_type=PerceptionContext)
+
+    def find_camera_interface(self) -> CameraInterface:
+        """
+        :return: The interface of the camera this pipeline reads.
+        :raises UnknownCamera: If the perception context holds no camera named
+            :attr:`camera_name`.
+        """
+        return self.perception_context.find_camera_interface(
+            camera_name=self.camera_name
+        )
+
+    @property
+    def cas(self) -> CAS:
+        """
+        :return: The CAS this pipeline holds.
+        :raises NoCasInPipeline: If this pipeline read no camera frame yet in its
+            current run.
+        """
+        return self.perception_context.find_cas(pipeline=self)
+
+    def replace_cas(self, *, cas: CAS) -> None:
+        """
+        Replace the CAS of this pipeline with `cas`, see
+        :meth:`.PerceptionContext.replace_cas`.
+
+        :param cas: The new CAS, filled from a new camera frame.
+        """
+        self.perception_context.replace_cas(pipeline=self, cas=cas)
+
+    def on_start(self) -> None:
+        """
+        Drop the CAS of the previous run, see
+        :meth:`~cramph.node.StatechartNode.on_start`.
+        """
+        super().on_start()
+        self.perception_context.drop_cas(pipeline=self)
+
+
+# %% perception nodes
+
+
+@dataclass(eq=False, repr=False, kw_only=True)
+class PerceptionStatechartNode(StatechartNode):
+    """
+    The base class of every node of a RoboKudo statechart that works on a CAS: the CAS
+    of the closest perception pipeline it belongs to.
+
+    A statechart compiles such a node only inside a perception pipeline.
+    """
+
+    def set_up(self) -> None:
+        """
+        Differs from :meth:`~cramph.node.StatechartNode.set_up` in checking that this
+        node belongs to a perception pipeline.
+
+        :raises NotInPerceptionPipeline: If it belongs to none.
+        """
+        super().set_up()
+        self.find_perception_pipeline()
+
+    def find_perception_pipeline(self) -> PerceptionPipeline:
+        """
+        :return: The closest perception pipeline above this node.
+        :raises NotInPerceptionPipeline: If this node belongs to no perception pipeline.
+        """
+        pipeline = self.find_upwards(
+            predicate=lambda node: isinstance(node, PerceptionPipeline)
+        )
+        if pipeline is None:
+            raise NotInPerceptionPipeline(node_name=self.name)
+        return pipeline
+
+    @property
+    def cas(self) -> CAS:
+        """
+        :return: The CAS of this node's pipeline.
+        :raises NoCasInPipeline: If the pipeline read no camera frame yet in its current
+            run.
+        """
+        return self.find_perception_pipeline().cas
+
+
+# %% reading cameras
+
+
+@dataclass(eq=False, repr=False, kw_only=True)
+class CameraReaderNode(SucceedsOnObservingTrue, PerceptionStatechartNode):
+    """
+    Reads a frame from the camera of its pipeline into a new CAS on the tick thread and
+    replaces the CAS of its pipeline with it, observing unknown until it read a frame.
+
+    No other camera reader may be able to read its camera at the same time.
+    """
+
+    def set_up(self) -> None:
+        """
+        Differs from :meth:`PerceptionStatechartNode.set_up` in checking that no other
+        camera reader of the statechart can read this node's camera at the same time.
+
+        :raises CameraReadAtTheSameTime: If one can.
+        """
+        super().set_up()
+        camera_name = self.find_perception_pipeline().camera_name
+        for other in self.statechart.get_nodes_by_type(node_type=CameraReaderNode):
+            if other is not self and other.can_read_at_the_same_time_as(reader=self):
+                raise CameraReadAtTheSameTime(
+                    camera_name=camera_name, reader_names=(self.name, other.name)
+                )
+
+    def can_read_at_the_same_time_as(self, *, reader: CameraReaderNode) -> bool:
+        """
+        :param reader: Another camera reader of this node's statechart.
+        :return: Whether `reader` reads the camera of this node and can run while this
+            node does, which only their closest common node running its children in
+            turn rules out.
+        """
+        if (
+            reader.find_perception_pipeline().camera_name
+            != self.find_perception_pipeline().camera_name
+        ):
+            return False
+        closest_common_node = next(
+            (node for node in self.path if node in reader.path), None
+        )
+        return not isinstance(
+            closest_common_node, ControlStructureNodeRunningItsChildrenInTurn
+        )
+
+    def on_tick(self) -> ObservationStateValue:
+        """
+        Read a new frame from the camera of this node's pipeline into a new CAS and
+        replace the pipeline's CAS with it once there is one.
+        """
+        pipeline = self.find_perception_pipeline()
+        read = pipeline.find_camera_interface().read_new_frame(world=self.context.world)
+        if isinstance(read, FrameNotRead):
+            return ObservationStateValue.UNKNOWN
+        pipeline.replace_cas(cas=read)
+        return ObservationStateValue.TRUE
+
+
+# %% annotators
+
+
+@dataclass(eq=False, repr=False, kw_only=True)
+class AnnotatorNode(
+    SucceedsOnObservingTrue, FailsOnObservingFalse, PerceptionStatechartNode, ABC
+):
+    """
+    Annotates the CAS of its pipeline once when it is ticked, on the tick thread,
+    reading and writing nothing but that CAS.
+
+    It succeeds or fails as :meth:`annotate` says; an error it raises is raised out of
+    the tick.
+    """
+
+    @abstractmethod
+    def annotate(self, *, cas: CAS) -> bool:
+        """
+        Reads from `cas` and adds what this annotator finds to it.
+
+        :param cas: The CAS to annotate.
+        :return: Whether the annotation succeeded, which this node observes. Finding
+            nothing to annotate, such as no matching object hypotheses, is a success;
+            :obj:`False` makes this node fail.
+        """
+
+    @staticmethod
+    def outcome_observation(*, succeeded: bool) -> ObservationStateValue:
+        """
+        :param succeeded: What :meth:`annotate` returned.
+        :return: What an annotator observes once :meth:`annotate` returned that.
+        """
+        if succeeded:
+            return ObservationStateValue.TRUE
+        return ObservationStateValue.FALSE
+
+    def on_tick(self) -> ObservationStateValue:
+        """
+        Annotate the CAS of this node's pipeline and observe whether that succeeded.
+        """
+        return self.outcome_observation(succeeded=self.annotate(cas=self.cas))
+
+
+@dataclass(eq=False, repr=False, kw_only=True)
+class ThreadedAnnotatorNode(AnnotatorNode, ThreadedNode[CAS], ABC):
+    """
+    Annotates the CAS of its start in a thread of its own, observing unknown until that
+    returned, so a slow annotator does not hold up the ticks.
+
+    A restart supersedes a running annotation: it finishes on the CAS of its own start,
+    which a later CAS of its pipeline replaced, and its outcome is discarded.
+    """
+
+    def capture_work_input(self) -> CAS:
+        return self.cas
+
+    def run(self, *, work_input: CAS) -> bool:
+        return self.annotate(cas=work_input)
+
+    def on_tick(self) -> ObservationStateValue:
+        """
+        Observe whether the annotation succeeded, once it returned or raised.
+
+        :raises BaseException: What :meth:`annotate` raised.
+        """
+        if not self.has_finished:
+            return ObservationStateValue.UNKNOWN
+        if self._error is not None:
+            raise self._error
+        return self.outcome_observation(succeeded=self._result)

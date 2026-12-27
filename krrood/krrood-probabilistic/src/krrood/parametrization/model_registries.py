@@ -1,3 +1,9 @@
+"""
+Registries that provide the probabilistic model of each parametrized class.
+"""
+
+from __future__ import annotations
+
 from abc import ABC, abstractmethod
 from dataclasses import dataclass
 
@@ -10,31 +16,31 @@ from krrood.parametrization.parameterizer import (
     UnderspecifiedParameters,
 )
 from krrood.utils import get_class_and_attribute_name
-from probabilistic_model.probabilistic_circuit.causal.causal_circuit import (
+from krrood.probabilistic_models.probabilistic_circuit.causal.causal_circuit import (
     CausalCircuit,
 )
-from probabilistic_model.probabilistic_circuit.relational.causal import (
+from krrood.probabilistic_models.probabilistic_circuit.relational.causal import (
     RelationalCausalCircuit,
 )
-from probabilistic_model.probabilistic_circuit.relational.relational_probabilistic_circuit import (
+from krrood.probabilistic_models.probabilistic_circuit.relational.relational_probabilistic_circuit import (
     GroundingMode,
     RelationalProbabilisticCircuit,
 )
-from probabilistic_model.probabilistic_circuit.groundable_circuit import (
+from krrood.probabilistic_models.probabilistic_circuit.groundable_circuit import (
     GroundableCircuit,
 )
-from probabilistic_model.probabilistic_circuit.probabilistic_circuit_representation import (
+from krrood.probabilistic_models.probabilistic_circuit.probabilistic_circuit_representation import (
     RepresentationType,
 )
-from probabilistic_model.probabilistic_circuit.rx.helper import fully_factorized
-from probabilistic_model.probabilistic_circuit.tensorized.factories import (
+from krrood.probabilistic_models.probabilistic_circuit.rx.helper import fully_factorized
+from krrood.probabilistic_models.probabilistic_circuit.tensorized.factories import (
     uniform_measure_of_event,
 )
-from probabilistic_model.probabilistic_circuit.tensorized.layered_probabilistic_circuit import (
+from krrood.probabilistic_models.probabilistic_circuit.tensorized.layered_probabilistic_circuit import (
     LayeredProbabilisticCircuit,
 )
-from probabilistic_model.exceptions import UnboundedEventError
-from probabilistic_model.probabilistic_model import ProbabilisticModel
+from krrood.probabilistic_models.exceptions import UnboundedEventError
+from krrood.probabilistic_models.probabilistic_model import ProbabilisticModel
 
 
 @dataclass(kw_only=True)
@@ -118,28 +124,12 @@ class DictRegistry(ModelRegistry):
 @dataclass(kw_only=True)
 class RelationalCircuitRegistry(ModelRegistry):
     """
-    A registry that grounds a RelationalProbabilisticCircuit for the queried statement
-    and aligns its variable names to the UnderspecifiedParameters convention before
-    returning. The grounding comes back in the circuit type the relational circuit was
-    fitted in, and a causal query is wrapped in that same type.
+    A registry that grounds a relational circuit for the queried statement, with
+    :attr:`grounding_mode`, in the circuit type it was fitted in.
 
-    Only supports :class:`~krrood.parametrization.parameterizer.UnderspecifiedParameters`
-    (i.e. a ``Match``, directly or wrapped by ``distribution_of(...)``): grounding needs
-    the full match statement, which ``average``'s/``probability_of``'s lighter
-    parameter classes don't carry -- resolving one of those raises
-    :class:`~krrood.parametrization.exceptions.RelationalCircuitRegistryRequiresMatch`
-    rather than failing on a missing attribute.
-
-    Every query grounds the same way, with :attr:`grounding_mode`: undetermined
-    aggregation latents are always retained, never integrated out. Whether the query
-    also declares a ``cause`` marker only decides what happens to the grounded circuit
-    afterward -- a postprocessing step, not a different way of grounding. A causal
-    query is wrapped as a verified
-    :class:`~probabilistic_model.probabilistic_circuit.causal.causal_circuit.CausalCircuit`
-    registering the marked variables; any accompanying ``causes_effect``/``confounder``
-    markers are read later, by ``ProbabilisticBackend``, once it has this
-    ``CausalCircuit`` in hand. A non-causal query gets the grounded circuit back
-    unchanged, retained latents included.
+    A query marking a cause gets
+    a verified :class:`~krrood.probabilistic_models.probabilistic_circuit.causal.causal_circuit.CausalCircuit`.
+    It resolves only :class:`~krrood.parametrization.parameterizer.UnderspecifiedParameters`.
     """
 
     relational_probabilistic_circuit: RelationalProbabilisticCircuit
@@ -152,7 +142,7 @@ class RelationalCircuitRegistry(ModelRegistry):
     How undetermined aggregation latents are represented during grounding.
 
     See
-    :class:`~probabilistic_model.probabilistic_circuit.relational.relational_probabilistic_circuit.GroundingMode`.
+    :class:`~krrood.probabilistic_models.probabilistic_circuit.relational.relational_probabilistic_circuit.GroundingMode`.
     """
 
     def get_model(self, *, parameters: ModelQueryParameters) -> ProbabilisticModel:
@@ -161,7 +151,7 @@ class RelationalCircuitRegistry(ModelRegistry):
         grounded = self._ground_and_rename(parameters=parameters)
         if not parameters.search_cause_variables:
             return grounded
-        return self._as_causal_circuit(grounded=grounded, parameters=parameters)
+        return self._to_causal_circuit(grounded=grounded, parameters=parameters)
 
     def _ground_and_rename(
         self, *, parameters: UnderspecifiedParameters
@@ -174,7 +164,7 @@ class RelationalCircuitRegistry(ModelRegistry):
         :return: The grounded, renamed circuit.
         """
         grounded = self.relational_probabilistic_circuit.ground(
-            parameters.statement, self.grounding_mode
+            query=parameters.statement, grounding_mode=self.grounding_mode
         )
         class_prefix = self.relational_probabilistic_circuit.class_.__name__
         rename_map = {}
@@ -184,11 +174,11 @@ class RelationalCircuitRegistry(ModelRegistry):
             )
             if qualified_name in parameters.variables:
                 rename_map[circuit_var] = parameters.variables[qualified_name]
-        grounded.update_variables(rename_map)
+        grounded.update_variables(new_variables=rename_map)
         return grounded
 
     @staticmethod
-    def _as_causal_circuit(
+    def _to_causal_circuit(
         *, grounded: RepresentationType, parameters: UnderspecifiedParameters
     ) -> CausalCircuit[RepresentationType]:
         """
@@ -212,9 +202,9 @@ class RelationalCircuitRegistry(ModelRegistry):
         :return: A verified, support-deterministic ``CausalCircuit``.
         """
         return RelationalCausalCircuit().from_grounded_circuit(
-            grounded,
-            parameters.search_cause_variables,
-            list(parameters.effect_variables_from_causes_effect),
+            grounded_circuit=grounded,
+            causal_variables=parameters.search_cause_variables,
+            effect_variables=list(parameters.effect_variables_from_causes_effect),
             adjustment_variables=parameters.adjustment_variables,
             trim_to_registered_variables=True,
         )
@@ -228,7 +218,7 @@ class CausalCircuitRegistry(ModelRegistry):
     ``backdoor_adjustment`` method.
 
     See
-    :class:`~probabilistic_model.probabilistic_circuit.causal.causal_circuit.CausalCircuit`.
+    :class:`~krrood.probabilistic_models.probabilistic_circuit.causal.causal_circuit.CausalCircuit`.
     """
 
     circuits: dict[type, CausalCircuit]

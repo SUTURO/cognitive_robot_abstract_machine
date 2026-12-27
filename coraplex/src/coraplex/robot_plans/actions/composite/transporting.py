@@ -38,7 +38,8 @@ from semantic_digital_twin.semantic_annotations.semantic_annotations import (
     Floor,
     Handle,
 )
-from krrood_spatial_math.spatial_types import Pose, Pose2D
+from krrood_spatial_math.spatial_types import Pose3Dimensional
+from krrood_spatial_math.spatial_types_2_dimensional import Pose2Dimensional
 
 # %% actions running other actions as their steps
 
@@ -62,8 +63,9 @@ class TransportAction(SequentialAction):
     @classmethod
     def from_graspable_by_closest_grasps(
         cls,
+        *,
         graspable: IsGraspable,
-        goal_pose: Pose,
+        goal_pose: Pose3Dimensional,
         arm: Arm,
         context: StatechartContext,
         number_of_grasps: int = GraspsByCloseness.number_of_grasps,
@@ -94,7 +96,7 @@ class TransportAction(SequentialAction):
                 carry=a(CarryAction)(
                     navigate=a(NavigateAction)(
                         planar_goal_pose=variable(
-                            Pose2D,
+                            Pose2Dimensional,
                             domain=ReachabilityLocation(
                                 target_pose=goal_pose,
                                 arm=arm,
@@ -172,9 +174,9 @@ class MoveAndPlaceAction(SequentialAction):
     def from_standing_position(
         cls,
         *,
-        standing_position: Pose2D,
+        standing_position: Pose2Dimensional,
         graspable: IsGraspable,
-        goal_pose: Pose,
+        goal_pose: Pose3Dimensional,
         arm: Arm,
     ) -> Self:
         """
@@ -228,7 +230,8 @@ class MoveAndPickUpAction(SequentialAction):
     @classmethod
     def from_standing_position(
         cls,
-        standing_position: Pose2D,
+        *,
+        standing_position: Pose2Dimensional,
         grasp: GraspCandidate,
         arm: Arm,
         approach_clearance: float = HasApproachClearanceParameter.approach_clearance,
@@ -242,7 +245,7 @@ class MoveAndPickUpAction(SequentialAction):
         :param retreat_distance: How far the gripper retreats with the object.
         :return: The step picking the object up from `standing_position`.
         """
-        object_pose = Pose(reference_frame=grasp.graspable.root)
+        object_pose = Pose3Dimensional(reference_frame=grasp.graspable.root)
         return cls(
             navigate=NavigateAction(planar_goal_pose=standing_position),
             face_and_look_at=FaceAndLookAtAction(
@@ -260,11 +263,11 @@ class MoveAndPickUpAction(SequentialAction):
     @classmethod
     def from_graspable_by_closest_grasps(
         cls,
+        *,
         graspable: IsGraspable,
         arm: Arm,
         context: StatechartContext,
         number_of_grasps: int = GraspsByCloseness.number_of_grasps,
-        *,
         free_floor_clearance: float | None = None,
     ) -> Match:
         """
@@ -281,19 +284,21 @@ class MoveAndPickUpAction(SequentialAction):
             this much further than its radius from obstacles, in meters.
         :return: The pick-up, with the standing pose and the grasp left open.
         """
-        object_pose = Pose(reference_frame=graspable.root)
+        object_pose = Pose3Dimensional(reference_frame=graspable.root)
         reachable = ReachabilityLocation(
             target_pose=object_pose, arm=arm, context=context
         )
         standing_position = variable(
-            Pose2D,
+            Pose2Dimensional,
             domain=(
                 reachable
                 if free_floor_clearance is None
                 else NavigableLocation(
                     location=reachable,
                     context=context,
-                    floors=context.world.get_semantic_annotations_by_type(Floor),
+                    floors=context.world.get_semantic_annotations_by_type(
+                        semantic_annotation_type=Floor
+                    ),
                     obstacle_clearance=free_floor_clearance,
                 )
             ),
@@ -347,7 +352,7 @@ class MoveAndOpenAction(SequentialAction):
 
     @classmethod
     def from_standing_position(
-        cls, standing_position: Pose2D, grasp: GraspCandidate, arm: Arm
+        cls, *, standing_position: Pose2Dimensional, grasp: GraspCandidate, arm: Arm
     ) -> Self:
         """
         :param standing_position: Where the robot stands while opening.
@@ -355,7 +360,7 @@ class MoveAndOpenAction(SequentialAction):
         :param arm: The arm to open with.
         :return: The step opening the container from `standing_position`.
         """
-        handle_pose = Pose(reference_frame=grasp.graspable.root)
+        handle_pose = Pose3Dimensional(reference_frame=grasp.graspable.root)
         return cls(
             navigate=NavigateAction(planar_goal_pose=standing_position),
             face_and_look_at=FaceAndLookAtAction(
@@ -368,6 +373,7 @@ class MoveAndOpenAction(SequentialAction):
     @classmethod
     def from_handle_by_closest_grasps(
         cls,
+        *,
         handle: Handle,
         arm: Arm,
         context: StatechartContext,
@@ -386,9 +392,9 @@ class MoveAndOpenAction(SequentialAction):
             pose are tried from there.
         :return: The opening, with the standing pose and the grasp left open.
         """
-        handle_pose = Pose(reference_frame=handle.root)
+        handle_pose = Pose3Dimensional(reference_frame=handle.root)
         standing_position = variable(
-            Pose2D,
+            Pose2Dimensional,
             domain=ReachabilityLocation(
                 target_pose=handle_pose,
                 arm=arm,

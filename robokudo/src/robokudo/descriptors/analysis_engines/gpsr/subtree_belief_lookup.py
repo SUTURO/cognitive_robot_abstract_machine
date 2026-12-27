@@ -25,6 +25,6 @@ class Subtree(robokudo.analysis_engine.SubtreeInterface):
         :param name: Name of this subtree.
         :return: The sequence that answers the query from the belief state.
         """
-        sequence = py_trees.composites.Sequence("subtree_belief_lookup", memory=True)
-        sequence.add_child(BeliefStateLookupAnnotator())
+        sequence = py_trees.composites.Sequence(name="subtree_belief_lookup", memory=True)
+        sequence.add_child(child=BeliefStateLookupAnnotator())
         return sequence

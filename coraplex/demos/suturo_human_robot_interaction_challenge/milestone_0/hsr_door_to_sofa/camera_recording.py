@@ -292,10 +292,10 @@ class RecordedDoorToSofaDemonstration(OneLookDoorToSofaDemonstration):
         As :meth:`OneLookDoorToSofaDemonstration.build_scene`, fixed below a root named like
         the frame RoboKudo reports poses in, as the real robot's world is.
         """
-        world = World.create_with_root_body(str(RecordedFrame.MAP))
+        world = World.create_with_root_body(root_body_name=str(RecordedFrame.MAP))
         scene = super().build_scene()
         world.merge_world(
-            scene, root_connection=FixedConnection(parent=world.root, child=scene.root)
+            other=scene, root_connection=FixedConnection(parent=world.root, child=scene.root)
         )
         return world
 
@@ -309,12 +309,12 @@ class RecordedDoorToSofaDemonstration(OneLookDoorToSofaDemonstration):
             recording=self.recording,
             node=self.ros_node,
             world=world,
-            robot=world.get_semantic_annotations_by_type(self.used_robot)[0],
+            robot=world.get_semantic_annotations_by_type(semantic_annotation_type=self.used_robot)[0],
         )
         self.replay.start()
         return world
 
-    def build_context_extensions(self, world: World) -> list[ContextExtension]:
+    def build_context_extensions(self, *, world: World) -> list[ContextExtension]:
         """
         As :meth:`OneLookDoorToSofaDemonstration.build_context_extensions`, with the
         perception answered by RoboKudo.

@@ -6,6 +6,7 @@ arm.
 from __future__ import annotations
 
 # %% Imports
+from robokudo.annotators.gpsr.waving import HumanWavingAnnotatorDescriptor
 import pytest
 from py_trees.common import Status
 from robokudo.annotators.gpsr.human_activity_annotator import HumanGesture
@@ -22,7 +23,7 @@ def waving_annotator() -> HumanWavingAnnotator:
     """
     :return: A waving annotator with its own default parameters.
     """
-    return HumanWavingAnnotator(descriptor=HumanWavingAnnotator.Descriptor())
+    return HumanWavingAnnotator(descriptor=HumanWavingAnnotatorDescriptor())
 
 
 def offset_above(

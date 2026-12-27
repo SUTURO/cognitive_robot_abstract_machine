@@ -5,6 +5,9 @@ Removal of hypotheses outside of a configured area.
 from __future__ import annotations
 
 # %% Imports
+from dataclasses import dataclass, field
+from robokudo.datastructures.annotator_descriptor import AnnotatorDescriptor
+from robokudo.datastructures.annotator_parameters import AnnotatorParameters
 import py_trees
 from robokudo.annotators.gpsr.exceptions import InvalidAreaPose
 from robokudo.types.annotation import PoseAnnotation, PositionAnnotation
@@ -15,55 +18,69 @@ import robokudo.annotators.core
 
 
 # %% area filter
-class FilterObjectsByArea(robokudo.annotators.core.BaseAnnotator):
+@dataclass(kw_only=True)
+class FilterObjectsByAreaParameters(AnnotatorParameters):
+    """
+    Bounds of the area.
+    """
+    minimum_x: float = -1.0
+    """
+    Lower bound of the area along x, in meters.
+    """
+    minimum_y: float = -3.0
+    """
+    Lower bound of the area along y, in meters.
+    """
+    minimum_z: float = -float('inf')
+    """
+    Lower bound of the area along z, in meters.
+    """
+    maximum_x: float = 11.0
+    """
+    Upper bound of the area along x, in meters.
+    """
+    maximum_y: float = 10.0
+    """
+    Upper bound of the area along y, in meters.
+    """
+    maximum_z: float = float('inf')
+    """
+    Upper bound of the area along z, in meters.
+    """
+    frame: str = 'map'
+    """
+    Frame of the bounds, poses are transformed to the world for ``map``.
+    """
+
+
+@dataclass(kw_only=True)
+class FilterObjectsByAreaDescriptor(AnnotatorDescriptor[FilterObjectsByAreaParameters]):
+    """
+    Configuration of the area filter.
+    """
+    parameters: FilterObjectsByAreaParameters = field(
+        default_factory=FilterObjectsByAreaParameters.from_defaults
+    )
+    """
+    The settings of :class:`FilterObjectsByArea`, starting from the application defaults.
+    """
+
+
+class FilterObjectsByArea(robokudo.annotators.core.BaseAnnotator[FilterObjectsByAreaDescriptor]):
     """
     Removes every hypothesis with a pose or position outside of the configured area.
     """
 
-    class Descriptor(robokudo.annotators.core.BaseAnnotator.Descriptor):
-        """
-        Configuration of the area filter.
-        """
-
-        class Parameters:
-            """
-            Bounds of the area.
-            """
-
-            def __init__(self) -> None:
-                """
-                Start with the default area in the map frame.
-                """
-                self.minimum_x: float = -1.0
-                """Lower bound of the area along x, in meters."""
-                self.minimum_y: float = -3.0
-                """Lower bound of the area along y, in meters."""
-                self.minimum_z: float = -float("inf")
-                """Lower bound of the area along z, in meters."""
-                self.maximum_x: float = 11.0
-                """Upper bound of the area along x, in meters."""
-                self.maximum_y: float = 10.0
-                """Upper bound of the area along y, in meters."""
-                self.maximum_z: float = float("inf")
-                """Upper bound of the area along z, in meters."""
-                self.frame: str = "map"
-                """Frame of the bounds, poses are transformed to the world for ``map``."""
-
-        parameters = Parameters()
-        """
-        Default parameters on the class. Each descriptor instance gets its own copy.
-        """
-
     def __init__(
         self,
         name: str = "FilterObjectsByArea",
-        descriptor: FilterObjectsByArea.Descriptor | None = None,
+        descriptor: FilterObjectsByAreaDescriptor | None = None,
     ) -> None:
         """
         :param name: Name of this annotator in the tree.
         :param descriptor: Configuration of this annotator.
         """
-        super().__init__(name, descriptor)
+        super().__init__(name=name, descriptor=descriptor)
         self.rk_logger.debug("%s.__init__()" % self.get_class_name())
 
     def update(self) -> py_trees.common.Status:
@@ -75,7 +92,7 @@ class FilterObjectsByArea(robokudo.annotators.core.BaseAnnotator):
         """
         cas = self.get_cas()
         hypotheses = cas.filter_annotations_by_type(
-            robokudo.types.scene.ObjectHypothesis
+            type_to_include=robokudo.types.scene.ObjectHypothesis
         )
 
         for hypothesis in hypotheses:

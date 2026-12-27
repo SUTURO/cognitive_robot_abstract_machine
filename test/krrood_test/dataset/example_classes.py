@@ -38,16 +38,16 @@ import logging
 logger = logging.getLogger(__name__)
 
 try:
-    from random_events.interval import Bound, SimpleInterval
-    from krrood.parametrization.feature_extraction.aggregations import (
-        AggregationStatistic,
+    from krrood.random_events.interval import Bound, SimpleInterval
+    from krrood.parametrization.feature_extraction.feature_definition import (
+        FeatureDefinition,
         aggregation_statistic,
     )
 except ImportError as e:
     # Was added to allow this to work on Windows which random_events does not support.
     logger.debug(f"Could not import random_events: {e}")
 
-    class AggregationStatistic(MockedClass, Generic[T]): ...
+    class FeatureDefinition(MockedClass, Generic[T]): ...
 
     aggregation_statistic = lambda *args: lambda *args2: args2
     Bound = NoneType
@@ -158,8 +158,8 @@ class KRROODPosition5D(KRROODPosition4D):
 
 
 @dataclass(kw_only=True)
-class Node(Symbol):
-    parent: Optional[Node] = None
+class TreeNode(Symbol):
+    parent: Optional[TreeNode] = None
 
 
 @dataclass(kw_only=True)
@@ -709,7 +709,7 @@ class GenericJSONWrapper:
 @dataclass(kw_only=True)
 class HolderOfSimpleInterval:
     """
-    Its sole field's type, :class:`random_events.interval.SimpleInterval`, lives in a
+    Its sole field's type, :class:`krrood.random_events.interval.SimpleInterval`, lives in a
     package nothing else in this module references, which is exactly what is needed to
     reproduce a bug where ``WrappedTable.create_custom_type`` mapped a
     ``SubclassJSONSerializer`` field to JSON without importing that field type's own
@@ -718,7 +718,7 @@ class HolderOfSimpleInterval:
 
     bounds: SimpleInterval = field(
         default_factory=lambda: SimpleInterval.from_data(
-            0.0, 1.0, Bound.CLOSED, Bound.CLOSED
+            lower=0.0, upper=1.0, left=Bound.CLOSED, right=Bound.CLOSED
         )
     )
 
@@ -931,7 +931,7 @@ TSceneObjectHolder = TypingTypeVar("TSceneObjectHolder", bound=object)
 
 
 @dataclass(kw_only=True, eq=False)
-class SceneObjectAggregationBase(AggregationStatistic[TSceneObjectHolder]):
+class SceneObjectAggregationBase(FeatureDefinition[TSceneObjectHolder]):
     """
     Abstract base providing shared aggregation statistics over a
     ``objects: List[SceneObject]`` field.
@@ -1025,7 +1025,7 @@ class SceneBuilding:
 
 
 @dataclass(kw_only=True, eq=False)
-class SceneFloorAggregations(AggregationStatistic[SceneFloor]):
+class SceneFloorAggregations(FeatureDefinition[SceneFloor]):
     """
     Aggregation statistics for :class:`SceneFloor` over its ``rooms`` field.
     """
@@ -1040,7 +1040,7 @@ class SceneFloorAggregations(AggregationStatistic[SceneFloor]):
 
 
 @dataclass(kw_only=True, eq=False)
-class SceneBuildingAggregations(AggregationStatistic[SceneBuilding]):
+class SceneBuildingAggregations(FeatureDefinition[SceneBuilding]):
     """
     Aggregation statistics for :class:`SceneBuilding` over its ``floors`` field.
     """
@@ -1094,7 +1094,7 @@ class PickingRobot:
 
 
 @dataclass(kw_only=True, eq=False)
-class PickingRobotAggregations(AggregationStatistic[PickingRobot]):
+class PickingRobotAggregations(FeatureDefinition[PickingRobot]):
     """
     Aggregation statistics for :class:`PickingRobot` over its ``attempts`` field.
     """
@@ -1150,7 +1150,7 @@ class StationedPickingRobot:
 
 
 @dataclass(kw_only=True, eq=False)
-class StationedPickingRobotAggregations(AggregationStatistic[StationedPickingRobot]):
+class StationedPickingRobotAggregations(FeatureDefinition[StationedPickingRobot]):
     """
     Aggregation statistics for :class:`StationedPickingRobot` over its ``attempts``
     field.
@@ -1189,3 +1189,58 @@ class ActionWithMissingAggregationsMixin:
     """
 
     domain_object: Cabinet
+
+
+@dataclass(kw_only=True)
+class PouredDrop:
+    """
+    One drop of a pour, which may land outside the cup.
+    """
+
+    spilled: int
+    """
+    Whether the drop landed outside the cup.
+    """
+
+
+@dataclass(kw_only=True)
+class ConfoundedPour:
+    """
+    A pour whose speed and spilled drops share a cause, for the tests of learning a
+    causal structure that allows hidden confounders.
+    """
+
+    nozzle: int
+    """
+    Which nozzle is fitted, which drives the speed and nothing else.
+    """
+
+    tremor: int
+    """
+    Whether the hand trembles, which drives the speed and every drop.
+    """
+
+    speed: int
+    """
+    Whether the pour is fast.
+    """
+
+    drops: List[PouredDrop] = field(default_factory=list)
+    """
+    The drops of the pour.
+    """
+
+
+@dataclass(kw_only=True, eq=False)
+class ConfoundedPourAggregations(FeatureDefinition[ConfoundedPour]):
+    """
+    Aggregation statistics for :class:`ConfoundedPour` over its ``drops`` field.
+    """
+
+    @aggregation_statistic(variable(ConfoundedPour).drops)
+    def drop_count(self) -> int:
+        """
+        Number of drops.
+        """
+        [result] = count(variable(PouredDrop, self.drops)).tolist()
+        return result

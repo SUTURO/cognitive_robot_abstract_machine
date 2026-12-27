@@ -1,21 +1,8 @@
 """
-This module states what a task's success condition says, in the Entity Query Language.
-
-A condition is an EQL expression and nothing else: EQL's own conjunction, disjunction,
-negation and quantifiers compose it, and what a task suite brings of its own -- the
-relations it states of the objects a scene provides, and the values it measures over them
--- enters as subclasses of :class:`~krrood.entity_query_language.predicate.Predicate` and
-:class:`~krrood.entity_query_language.predicate.SymbolicFunction`. So a survey supplies a
-vocabulary to EQL rather than a formula language of its own.
-
-Each relation and each measured value states either a condition over a finite domain or
-one on a continuous quantity, since the two pose different questions for a
-:mod:`random_events` representation: the discrete ones are always exactly representable
-and the open question is what a formula over them costs, whereas the continuous ones are
-exactly representable only when they bound a variable per axis.
-
-Nothing here is specific to one task suite. Which names a suite states its conditions
-under is supplied by the suite's own :class:`PredicateVocabulary`.
+States a task's success condition as an Entity Query Language expression. A task suite
+brings its relations and measured values as subclasses of
+:class:`~krrood.entity_query_language.predicate.Predicate` and
+:class:`~krrood.entity_query_language.predicate.SymbolicFunction`, named by its :class:`PredicateVocabulary`.
 """
 
 from __future__ import annotations
@@ -54,7 +41,7 @@ from krrood.exceptions import DataclassException
 # %% conditions that are stated but never checked
 
 
-@dataclass
+@dataclass(kw_only=True)
 class ConditionIsNotObservable(DataclassException):
     """
     Raised when a condition read from a suite's source is asked for its truth.
@@ -84,7 +71,7 @@ class ConditionIsNotObservable(DataclassException):
 # %% the objects a condition is stated about
 
 
-@dataclass(frozen=True)
+@dataclass(frozen=True, kw_only=True)
 class SceneObject:
     """
     An object a scene provides, identified by the source text a task names it with.
@@ -101,7 +88,7 @@ class SceneObject:
     """
 
     @classmethod
-    def written_as(cls, source_text: str) -> Literal:
+    def written_as(cls, *, source_text: str) -> Literal:
         """
         :param source_text: The objects as the task writes them.
         :return: The EQL literal standing for them.
@@ -120,7 +107,7 @@ class SceneObject:
         return Variable(_type_=cls, _domain_=())
 
     @staticmethod
-    def named_by(objects: Variable) -> str:
+    def named_by(*, objects: Variable) -> str:
         """
         :param objects: The EQL variable a condition is stated of.
         :return: The objects it stands for, as the task writes them, which is the
@@ -137,7 +124,7 @@ class SceneObject:
 class PredicateKind(enum.Enum):
     """
     What kind of condition a name is stated under, and therefore which question a
-    :mod:`random_events` representation of it has to answer.
+    :mod:`krrood.random_events` representation of it has to answer.
     """
 
     DISCRETE = "a condition over a finite domain of states or relations"
@@ -159,7 +146,7 @@ class PredicateKind(enum.Enum):
     """
 
     def relation_stated_of(
-        self, stated_under: str, objects: Variable
+        self, *, stated_under: str, objects: Variable
     ) -> SymbolicExpression:
         """
         :param stated_under: The dotted name the task states the relation under.
@@ -173,7 +160,7 @@ class PredicateKind(enum.Enum):
         }[self](stated_under=stated_under, objects=objects)
 
     def value_measured_over(
-        self, stated_under: str, objects: Variable
+        self, *, stated_under: str, objects: Variable
     ) -> SymbolicExpression:
         """
         :param stated_under: The dotted name the task takes the measure under.
@@ -190,7 +177,7 @@ class PredicateKind(enum.Enum):
 # %% the relations a task states
 
 
-@dataclass(eq=False)
+@dataclass(eq=False, kw_only=True)
 class StatedRelation(Predicate, ABC):
     """
     A relation a task's success condition states of the objects a scene provides.
@@ -234,7 +221,7 @@ class StatedRelation(Predicate, ABC):
         )
 
 
-@dataclass(eq=False)
+@dataclass(eq=False, kw_only=True)
 class DiscreteRelation(StatedRelation):
     """
     A relation over a finite domain of states, such as a containment or a contact.
@@ -246,7 +233,7 @@ class DiscreteRelation(StatedRelation):
     """
 
 
-@dataclass(eq=False)
+@dataclass(eq=False, kw_only=True)
 class ContinuousRelation(StatedRelation):
     """
     A relation defined by a threshold on a continuous quantity, which the task states by
@@ -260,7 +247,7 @@ class ContinuousRelation(StatedRelation):
     """
 
 
-@dataclass(eq=False)
+@dataclass(eq=False, kw_only=True)
 class UnclassifiedRelation(StatedRelation):
     """
     A relation whose kind the suite's vocabulary does not establish.
@@ -275,7 +262,7 @@ class UnclassifiedRelation(StatedRelation):
 # %% the values a task measures and compares
 
 
-@dataclass(eq=False)
+@dataclass(eq=False, kw_only=True)
 class MeasuredValue(SymbolicFunction, ABC):
     """
     A value a task's condition measures over the objects a scene provides, in order to
@@ -318,7 +305,7 @@ class MeasuredValue(SymbolicFunction, ABC):
         )
 
 
-@dataclass(eq=False)
+@dataclass(eq=False, kw_only=True)
 class DiscreteValue(MeasuredValue):
     """
     A value drawn from a finite domain, such as a mode or a state a task compares by
@@ -331,7 +318,7 @@ class DiscreteValue(MeasuredValue):
     """
 
 
-@dataclass(eq=False)
+@dataclass(eq=False, kw_only=True)
 class ContinuousValue(MeasuredValue):
     """
     A real quantity, such as a distance or a displacement a task bounds.
@@ -344,7 +331,7 @@ class ContinuousValue(MeasuredValue):
     """
 
 
-@dataclass(eq=False)
+@dataclass(eq=False, kw_only=True)
 class UnclassifiedValue(MeasuredValue):
     """
     A value whose kind the suite's vocabulary does not establish.
@@ -359,7 +346,7 @@ class UnclassifiedValue(MeasuredValue):
 # %% a condition the survey did not read
 
 
-@dataclass(eq=False)
+@dataclass(eq=False, kw_only=True)
 class UnreadCondition(Predicate):
     """
     A part of a success condition the survey did not read.
@@ -374,7 +361,7 @@ class UnreadCondition(Predicate):
     """
 
     @classmethod
-    def found(cls, description: str) -> SymbolicExpression:
+    def found(cls, *, description: str) -> SymbolicExpression:
         """
         :param description: What was found in place of a condition the survey recognises.
         :return: The EQL condition standing for the part that was not read.
@@ -425,7 +412,7 @@ class ConstantCondition(enum.Enum):
         return Literal(_value_=self.value, _name__=self.name.lower())
 
     @classmethod
-    def stated_by(cls, expression: SymbolicExpression) -> ConstantCondition | None:
+    def stated_by(cls, *, expression: SymbolicExpression) -> ConstantCondition | None:
         """
         :param expression: An EQL condition.
         :return: The outcome it states outright, or ``None`` when it depends on a scene.
@@ -440,7 +427,7 @@ class ConstantCondition(enum.Enum):
 # %% the propositions a condition states
 
 
-@dataclass(frozen=True)
+@dataclass(frozen=True, kw_only=True)
 class StatedProposition(ABC):
     """
     One indivisible statement a task's condition makes about a scene.
@@ -456,23 +443,23 @@ class StatedProposition(ABC):
     """
 
     @classmethod
-    def stated_by(cls, expression: SymbolicExpression) -> StatedProposition | None:
+    def stated_by(cls, *, expression: SymbolicExpression) -> StatedProposition | None:
         """
         :param expression: A node of an EQL condition.
         :return: The proposition it states, or ``None`` when it composes others rather than
             stating one of its own.
         """
         if isinstance(expression, Comparator) and MeasuredComparison.measure_of(
-            expression
+            comparison=expression
         ):
             return MeasuredComparison(expression=expression)
-        if cls.applies(expression, StatedRelation):
+        if cls.applies(expression=expression, applied=StatedRelation):
             return AssertedRelation(expression=expression)
         return None
 
     @staticmethod
     def applies(
-        expression: SymbolicExpression, applied: type[Predicate | SymbolicFunction]
+        *, expression: SymbolicExpression, applied: type[Predicate | SymbolicFunction]
     ) -> bool:
         """
         EQL represents a predicate or a symbolic function applied to variables as an
@@ -520,7 +507,7 @@ class StatedProposition(ABC):
         """
 
 
-@dataclass(frozen=True)
+@dataclass(frozen=True, kw_only=True)
 class AssertedRelation(StatedProposition):
     """
     A relation the condition states of named objects.
@@ -536,7 +523,7 @@ class AssertedRelation(StatedProposition):
 
     @property
     def stated_of(self) -> str:
-        return SceneObject.named_by(self.expression._kwargs_["objects"])
+        return SceneObject.named_by(objects=self.expression._kwargs_["objects"])
 
     @property
     def variable_name(self) -> str:
@@ -547,20 +534,20 @@ class AssertedRelation(StatedProposition):
         return f"{self.stated_under}{self.stated_of}"
 
 
-@dataclass(frozen=True)
+@dataclass(frozen=True, kw_only=True)
 class MeasuredComparison(StatedProposition):
     """
     A value the condition measures over named objects and compares against a bound.
     """
 
     @staticmethod
-    def measure_of(comparison: Comparator) -> InstantiatedVariable | None:
+    def measure_of(*, comparison: Comparator) -> InstantiatedVariable | None:
         """
         :param comparison: A comparison a condition states.
         :return: The measured value it compares, or ``None`` when it compares none.
         """
         for operand in (comparison.left, comparison.right):
-            if StatedProposition.applies(operand, MeasuredValue):
+            if StatedProposition.applies(expression=operand, applied=MeasuredValue):
                 return operand
         return None
 
@@ -569,7 +556,7 @@ class MeasuredComparison(StatedProposition):
         """
         :return: The measured value the comparison bounds.
         """
-        return self.measure_of(self.expression)
+        return self.measure_of(comparison=self.expression)
 
     @property
     def bound(self) -> Any:
@@ -593,7 +580,7 @@ class MeasuredComparison(StatedProposition):
 
     @property
     def stated_of(self) -> str:
-        return SceneObject.named_by(self.measure._kwargs_["objects"])
+        return SceneObject.named_by(objects=self.measure._kwargs_["objects"])
 
     @property
     def variable_name(self) -> str:
@@ -639,7 +626,7 @@ class ConditionKind(enum.Enum):
     """
 
     @classmethod
-    def of(cls, kinds: set[PredicateKind]) -> ConditionKind:
+    def from_proposition_kinds(cls, *, kinds: set[PredicateKind]) -> ConditionKind:
         """
         :param kinds: Kinds of the propositions a condition states.
         :return: The kind of the condition as a whole.
@@ -655,7 +642,7 @@ class ConditionKind(enum.Enum):
         return cls.UNDETERMINED
 
 
-@dataclass(frozen=True)
+@dataclass(frozen=True, kw_only=True)
 class StatedTaskCondition:
     """
     The success condition one task states, as an EQL expression.
@@ -683,7 +670,7 @@ class StatedTaskCondition:
         :return: Every proposition the condition states, each once however many times
             the condition states it.
         """
-        stated = (StatedProposition.stated_by(node) for node in self.nodes())
+        stated = (StatedProposition.stated_by(expression=node) for node in self.nodes())
         return [proposition for proposition in stated if proposition is not None]
 
     def quantifications(self) -> list[QuantifiedConditional]:
@@ -703,7 +690,7 @@ class StatedTaskCondition:
         return [
             node._kwargs_["description"]._value_
             for node in self.nodes()
-            if StatedProposition.applies(node, UnreadCondition)
+            if StatedProposition.applies(expression=node, applied=UnreadCondition)
         ]
 
     def is_fully_read(self) -> bool:
@@ -717,12 +704,12 @@ class StatedTaskCondition:
         """
         :return: The kind of set the condition as a whole describes.
         """
-        return ConditionKind.of(
-            {proposition.kind for proposition in self.propositions()}
+        return ConditionKind.from_proposition_kinds(
+            kinds={proposition.kind for proposition in self.propositions()}
         )
 
 
-@dataclass(frozen=True)
+@dataclass(frozen=True, kw_only=True)
 class PredicateNameRule:
     """
     Assigns a kind to every name carrying a given marker.
@@ -741,7 +728,7 @@ class PredicateNameRule:
     Kind assigned to names carrying the marker.
     """
 
-    def applies_to(self, name: str) -> bool:
+    def applies_to(self, *, name: str) -> bool:
         """
         :param name: Dotted name to test.
         :return: Whether this rule assigns that name its kind.
@@ -749,7 +736,7 @@ class PredicateNameRule:
         return self.marker in name
 
 
-@dataclass
+@dataclass(kw_only=True)
 class PredicateVocabulary:
     """
     Classifies the names a suite's success conditions are stated under.
@@ -771,7 +758,7 @@ class PredicateVocabulary:
     order once no exact name matched.
     """
 
-    def classify(self, name: str) -> PredicateKind:
+    def classify(self, *, name: str) -> PredicateKind:
         """
         :param name: Dotted name to classify.
         :return: The kind the name states, or :attr:`PredicateKind.UNCLASSIFIED` when
@@ -780,12 +767,12 @@ class PredicateVocabulary:
         if name in self.exact_kinds:
             return self.exact_kinds[name]
         for rule in self.name_rules:
-            if rule.applies_to(name):
+            if rule.applies_to(name=name):
                 return rule.kind
         return PredicateKind.UNCLASSIFIED
 
     def classify_comparison(
-        self, measure_name: str, compared_values: tuple[object, ...]
+        self, *, measure_name: str, compared_values: tuple[object, ...]
     ) -> PredicateKind:
         """
         What a comparison bounds is settled by the value it is compared against rather than
@@ -802,4 +789,4 @@ class PredicateVocabulary:
                 return PredicateKind.DISCRETE
             if isinstance(value, (int, float)):
                 return PredicateKind.CONTINUOUS
-        return self.classify(measure_name)
+        return self.classify(name=measure_name)

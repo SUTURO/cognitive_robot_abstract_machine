@@ -19,7 +19,7 @@ from coraplex.sofa_demonstrations import SofaScanningDemonstration
 from cramph.context import StatechartContext
 from cramph.node import StatechartNode
 from cramph.statechart import Statechart
-from krrood_spatial_math.spatial_types import Pose
+from krrood_spatial_math.spatial_types import Pose3Dimensional
 from semantic_digital_twin.datastructures.definitions import TorsoState
 from semantic_digital_twin.robots.hsrb import HSRB
 from semantic_digital_twin.world import World
@@ -59,6 +59,7 @@ class RecordingScanningDemonstration(SofaScanningDemonstration):
 
     def execute_statechart(
         self,
+        *,
         world: World,
         build_statechart: Callable[[StatechartContext], Statechart],
     ) -> None:
@@ -110,7 +111,7 @@ def test_pumas_drives_between_two_runs(monkeypatch):
         The robot that would be driven.
         """
 
-        def drive_to(self, *, goal: Pose) -> None:
+        def drive_to(self, *, goal: Pose3Dimensional) -> None:
             """
             Record the drive.
 

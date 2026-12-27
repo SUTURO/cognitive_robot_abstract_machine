@@ -3,7 +3,7 @@ This module provides functions and dataclass definitions for conducting scalabil
 experiments with the product algebra of the random_events package.
 
 It measures how the algebraic operations on
-:class:`~random_events.product_algebra.Event` (union, intersection, difference,
+:class:`~krrood.random_events.product_algebra.Event` (union, intersection, difference,
 complement, simplify and make_disjoint) scale along three independent factors: the
 number of variables involved, the domain size of the symbolic variables involved, and
 the number of simple sets an event is composed of.
@@ -30,21 +30,19 @@ from experiments.experiment_definitions import (
     MeanAndStandardDeviation,
     TypstRenderer,
 )
-from random_events.interval import Bound, Interval, SimpleInterval, closed
-from random_events.product_algebra import Event, SimpleEvent
-from random_events.set import Set
-from random_events.sigma_algebra import AbstractCompositeSet
-from random_events.variable import Continuous, Symbolic, Variable
+from krrood.random_events.interval import Bound, Interval, SimpleInterval, closed
+from krrood.random_events.product_algebra import Event, SimpleEvent
+from krrood.random_events.set import Set
+from krrood.random_events.sigma_algebra import AbstractCompositeSet
+from krrood.random_events.variable import Continuous, Symbolic, Variable
 
 
 class ProductAlgebraOperation(enum.Enum):
     """
-    The product algebra operations measured by this experiment.
+    The product algebra operations this experiment measures.
 
-    Every member's value is the actual :class:`~random_events.product_algebra.Event`
-    method that performs the operation. Binary operations (union, intersection,
-    difference) take a second event as argument; unary operations (complement, simplify,
-    make_disjoint) take none, see :attr:`is_binary`.
+    Every member's value is the :class:`~krrood.random_events.product_algebra.Event` method that performs it, which takes
+    a second event if :attr:`is_binary`.
     """
 
     UNION = enum.member(Event.union_with)
@@ -77,7 +75,7 @@ class ProductAlgebraOperation(enum.Enum):
         return len(inspect.signature(self.value).parameters) == 2
 
 
-@dataclass
+@dataclass(kw_only=True)
 class RandomEventFactory:
     """
     Generates random events over a mix of symbolic and continuous variables for the
@@ -104,7 +102,7 @@ class RandomEventFactory:
 
     continuous_variable_bounds: SimpleInterval = field(
         default_factory=lambda: SimpleInterval.from_data(
-            0.0, 100.0, Bound.CLOSED, Bound.CLOSED
+            lower=0.0, upper=100.0, left=Bound.CLOSED, right=Bound.CLOSED
         )
     )
     """
@@ -123,14 +121,14 @@ class RandomEventFactory:
                 variables.append(
                     Symbolic(
                         name=f"symbolic_variable_{index}",
-                        domain=Set.from_iterable(range(self.domain_size)),
+                        domain=Set.from_iterable(iterable=range(self.domain_size)),
                     )
                 )
             else:
                 variables.append(Continuous(name=f"continuous_variable_{index}"))
         return variables
 
-    def make_event(self, variables: list[Variable]) -> Event:
+    def make_event(self, *, variables: list[Variable]) -> Event:
         """
         Create a random event over the given variables.
 
@@ -139,10 +137,13 @@ class RandomEventFactory:
             events.
         """
         return Event.from_simple_sets(
-            *[self._make_simple_event(variables) for _ in range(self.number_of_simple_sets)]
+            *[
+                self._make_simple_event(variables=variables)
+                for _ in range(self.number_of_simple_sets)
+            ]
         )
 
-    def _make_simple_event(self, variables: list[Variable]) -> SimpleEvent:
+    def _make_simple_event(self, *, variables: list[Variable]) -> SimpleEvent:
         """
         :param variables: The variables the simple event is defined over.
         :return: A simple event that assigns every symbolic variable a random,
@@ -151,7 +152,7 @@ class RandomEventFactory:
         """
         assignment = {
             variable: (
-                self._make_symbolic_value(variable)
+                self._make_symbolic_value(variable=variable)
                 if isinstance(variable, Symbolic)
                 else self._make_continuous_value()
             )
@@ -159,7 +160,7 @@ class RandomEventFactory:
         }
         return SimpleEvent.from_data(assignment)
 
-    def _make_symbolic_value(self, variable: Symbolic) -> list[int]:
+    def _make_symbolic_value(self, *, variable: Symbolic) -> list[int]:
         """
         :param variable: The symbolic variable to sample a value for.
         :return: A random, non-empty subset of the variable's domain elements.
@@ -179,7 +180,7 @@ class RandomEventFactory:
         return closed(lower, upper)
 
 
-@dataclass
+@dataclass(kw_only=True)
 class ProductAlgebraScalabilityExperimentResult(ExperimentResult):
     """
     Raw measurements from a single pass over all product algebra operations.
@@ -268,7 +269,8 @@ class ProductAlgebraScalabilityExperimentResult(ExperimentResult):
     def total_duration(self) -> float:
         """:return: Sum of every operation's duration for this run."""
         return sum(
-            getattr(self, operation.duration_field) for operation in ProductAlgebraOperation
+            getattr(self, operation.duration_field)
+            for operation in ProductAlgebraOperation
         )
 
     @property
@@ -281,7 +283,7 @@ class ProductAlgebraScalabilityExperimentResult(ExperimentResult):
         )
 
 
-@dataclass
+@dataclass(kw_only=True)
 class ProductAlgebraScalabilityAggregateResult(ExperimentResult):
     """
     Aggregated statistics over multiple product algebra measurement runs at a fixed
@@ -388,11 +390,10 @@ class ProductAlgebraScalabilityAggregateResult(ExperimentResult):
     """
 
 
-@dataclass
+@dataclass(kw_only=True)
 class CompositeSetOperationMeasurement:
     """
-    Wall-clock duration and resulting simple set count of a single algebraic
-    operation.
+    Wall-clock duration and resulting simple set count of a single algebraic operation.
     """
 
     duration: float
@@ -407,7 +408,7 @@ class CompositeSetOperationMeasurement:
 
 
 def time_composite_set_operation(
-    operation: Callable[[], AbstractCompositeSet]
+    operation: Callable[[], AbstractCompositeSet],
 ) -> CompositeSetOperationMeasurement:
     """
     Measure the wall-clock duration and resulting simple set count of an operation.
@@ -418,7 +419,9 @@ def time_composite_set_operation(
     begin = time.perf_counter()
     result = operation()
     duration = time.perf_counter() - begin
-    return CompositeSetOperationMeasurement(round(duration, 6), len(result.simple_sets))
+    return CompositeSetOperationMeasurement(
+        duration=round(duration, 6), resulting_simple_sets=len(result.simple_sets)
+    )
 
 
 def product_algebra_scalability_experiment(
@@ -434,16 +437,22 @@ def product_algebra_scalability_experiment(
     :param number_of_simple_sets: Number of simple sets requested for each event.
     :return: Timing and structural measurements for this single run.
     """
-    factory = RandomEventFactory(number_of_variables, domain_size, number_of_simple_sets)
+    factory = RandomEventFactory(
+        number_of_variables=number_of_variables,
+        domain_size=domain_size,
+        number_of_simple_sets=number_of_simple_sets,
+    )
     variables = factory.make_variables()
-    event_a = factory.make_event(variables)
-    event_b = factory.make_event(variables)
+    event_a = factory.make_event(variables=variables)
+    event_b = factory.make_event(variables=variables)
 
     measurements = {}
     for operation in ProductAlgebraOperation:
-        arguments = (event_a, event_b) if operation.is_binary else (event_a,)
+        operation_on_event_a = functools.partial(operation.value, event_a)
         measurement = time_composite_set_operation(
-            functools.partial(operation.value, *arguments)
+            functools.partial(operation_on_event_a, other=event_b)
+            if operation.is_binary
+            else operation_on_event_a
         )
         measurements[operation.duration_field] = measurement.duration
         measurements[operation.resulting_simple_sets_field] = (
@@ -489,7 +498,7 @@ def run_scalability_experiment(
         :return: Mean and standard deviation of that field across :data:`results`.
         """
         return MeanAndStandardDeviation.from_measurements(
-            [getattr(result, attribute) for result in results]
+            measurements=[getattr(result, attribute) for result in results]
         )
 
     return ProductAlgebraScalabilityAggregateResult(
@@ -534,14 +543,20 @@ class ScalabilityFactor(enum.Enum):
 
     def __init__(self, x_attribute: str, label: str, color: str):
         self.x_attribute = x_attribute
-        """Name of the configuration field that this factor varies."""
+        """
+        Name of the configuration field that this factor varies.
+        """
         self.label = label
-        """Human-readable name of this factor, used as its legend entry."""
+        """
+        Human-readable name of this factor, used as its legend entry.
+        """
         self.color = color
-        """Plot color used for this factor's line and markers."""
+        """
+        Plot color used for this factor's line and markers.
+        """
 
 
-@dataclass
+@dataclass(kw_only=True)
 class ScalabilitySweep:
     """
     Aggregate results produced by varying a single factor, ready to be summarized
@@ -580,20 +595,22 @@ class ScalabilitySweep:
         return [row.total_resulting_simple_sets for row in self.rows]
 
 
-@dataclass
+@dataclass(kw_only=True)
 class ScalabilitySummaryPlot:
     """
     Renders every scalability sweep into a single summary figure.
     """
 
     marker_size_range: SimpleInterval = field(
-        default_factory=lambda: SimpleInterval.from_data(8, 40, Bound.CLOSED, Bound.CLOSED)
+        default_factory=lambda: SimpleInterval.from_data(
+            lower=8, upper=40, left=Bound.CLOSED, right=Bound.CLOSED
+        )
     )
     """
     Minimum and maximum marker diameter (px) used to encode resulting simple set counts.
     """
 
-    def render(self, sweeps: list[ScalabilitySweep]) -> go.Figure:
+    def render(self, *, sweeps: list[ScalabilitySweep]) -> go.Figure:
         """
         Summarize every scalability sweep in a single figure.
 
@@ -661,7 +678,10 @@ class ScalabilitySummaryPlot:
         return fig
 
 
-def main():
+def main() -> None:
+    """
+    Print how the event operations scale in variables, domain size and simple sets.
+    """
     baseline_number_of_variables = 3
     baseline_domain_size = 4
     baseline_number_of_simple_sets = 5
@@ -671,9 +691,11 @@ def main():
     simple_set_counts = [1, 2, 5, 10, 20, 30, 40, 50, 65, 80, 100]
 
     variable_table = ExperimentsTable(
-        [
+        experiments=[
             run_scalability_experiment(
-                number_of_variables, baseline_domain_size, baseline_number_of_simple_sets
+                number_of_variables,
+                baseline_domain_size,
+                baseline_number_of_simple_sets,
             )
             for number_of_variables in tqdm.tqdm(
                 variable_counts, desc="Number of Variables"
@@ -681,17 +703,21 @@ def main():
         ]
     )
     domain_size_table = ExperimentsTable(
-        [
+        experiments=[
             run_scalability_experiment(
-                baseline_number_of_variables, domain_size, baseline_number_of_simple_sets
+                baseline_number_of_variables,
+                domain_size,
+                baseline_number_of_simple_sets,
             )
             for domain_size in tqdm.tqdm(domain_sizes, desc="Domain Size")
         ]
     )
     simple_set_table = ExperimentsTable(
-        [
+        experiments=[
             run_scalability_experiment(
-                baseline_number_of_variables, baseline_domain_size, number_of_simple_sets
+                baseline_number_of_variables,
+                baseline_domain_size,
+                number_of_simple_sets,
             )
             for number_of_simple_sets in tqdm.tqdm(
                 simple_set_counts, desc="Number of Simple Sets"
@@ -700,8 +726,8 @@ def main():
     )
 
     print(
-        TypstRenderer(variable_table).render_figure(
-            "Product algebra operation timings and resulting simple set counts as "
+        TypstRenderer(experiments_table=variable_table).render_figure(
+            caption="Product algebra operation timings and resulting simple set counts as "
             "the number of variables varies, with domain size and simple sets per "
             "event held fixed at their baseline values. Each row aggregates several "
             "independently sampled event pairs to report mean and standard "
@@ -710,8 +736,8 @@ def main():
     )
     print()
     print(
-        TypstRenderer(domain_size_table).render_figure(
-            "Product algebra operation timings and resulting simple set counts as "
+        TypstRenderer(experiments_table=domain_size_table).render_figure(
+            caption="Product algebra operation timings and resulting simple set counts as "
             "the symbolic domain size varies, with the number of variables and "
             "simple sets per event held fixed at their baseline values. Each row "
             "aggregates several independently sampled event pairs to report mean "
@@ -720,8 +746,8 @@ def main():
     )
     print()
     print(
-        TypstRenderer(simple_set_table).render_figure(
-            "Product algebra operation timings and resulting simple set counts as "
+        TypstRenderer(experiments_table=simple_set_table).render_figure(
+            caption="Product algebra operation timings and resulting simple set counts as "
             "the number of simple sets per event varies, with the number of "
             "variables and domain size held fixed at their baseline values. Each "
             "row aggregates several independently sampled event pairs to report "
@@ -730,11 +756,15 @@ def main():
     )
 
     sweeps = [
-        ScalabilitySweep(ScalabilityFactor.NUMBER_OF_VARIABLES, variable_table),
-        ScalabilitySweep(ScalabilityFactor.DOMAIN_SIZE, domain_size_table),
-        ScalabilitySweep(ScalabilityFactor.NUMBER_OF_SIMPLE_SETS, simple_set_table),
+        ScalabilitySweep(
+            factor=ScalabilityFactor.NUMBER_OF_VARIABLES, table=variable_table
+        ),
+        ScalabilitySweep(factor=ScalabilityFactor.DOMAIN_SIZE, table=domain_size_table),
+        ScalabilitySweep(
+            factor=ScalabilityFactor.NUMBER_OF_SIMPLE_SETS, table=simple_set_table
+        ),
     ]
-    ScalabilitySummaryPlot().render(sweeps).show()
+    ScalabilitySummaryPlot().render(sweeps=sweeps).show()
 
 
 if __name__ == "__main__":

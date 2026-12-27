@@ -16,6 +16,7 @@ import pytest
 from rclpy.action import ActionClient
 from rclpy.node import Node
 from robokudo_msgs.action import Query
+from typing_extensions import Iterator
 
 from robokudo.analysis_engine_process import (
     AnalysisEngineModule,
@@ -176,11 +177,14 @@ def test_start_timeout_reports_that_the_engine_did_not_start() -> None:
 
 
 @pytest.fixture
-def query_analysis_engine() -> AnalysisEngineProcess:
+def query_analysis_engine() -> Iterator[AnalysisEngineProcess]:
     """
-    A small analysis engine that answers queries, without windows.
+    A small analysis engine that answers queries, without windows, stopped after the
+    test.
     """
-    return AnalysisEngineProcess(analysis_engine="query", shows_views=False)
+    engine = AnalysisEngineProcess(analysis_engine="query", shows_views=False)
+    yield engine
+    engine.stop()
 
 
 def test_started_analysis_engine_exposes_the_action_server(
@@ -192,10 +196,9 @@ def test_started_analysis_engine_exposes_the_action_server(
     query_analysis_engine.start()
     client = ActionClient(node, Query, "robokudo/query")
 
-    assert client.wait_for_server(timeout_sec=0)
+    assert client.wait_for_server(timeout_sec=10)
 
     client.destroy()
-    query_analysis_engine.stop()
 
 
 def test_stopped_analysis_engine_process_has_ended(

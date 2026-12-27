@@ -8,7 +8,6 @@ from __future__ import annotations
 from concurrent.futures import ThreadPoolExecutor
 from contextlib import closing
 from dataclasses import dataclass, field
-from math import ceil
 from queue import Queue
 from threading import Event
 
@@ -79,13 +78,34 @@ class SpeechRecognizer:
         :raises NothingHeard: When no speech starts within *timeout*.
         :raises MicrophoneStopped: When the microphone stops delivering audio.
         """
-        timeout_block_count = ceil(timeout / self.block_duration)
+        with closing(self.hear_utterances_until_quiet(timeout=timeout)) as transcripts:
+            for transcript in transcripts:
+                return transcript
+        raise NothingHeard(timeout=timeout)
+
+    def hear_utterances_until_quiet(self, *, timeout: float) -> Iterator[Transcript]:
+        """
+        Listen on one microphone stream until nobody starts speaking within *timeout*
+        seconds of audio after the start or the last utterance, or until the caller
+        stops iterating. Audio that arrives while an utterance is transcribed is kept.
+
+        :param timeout: Seconds of audio without speech starting after which listening
+            ends.
+        :return: The text of every utterance, in spoken order, each as soon as its pause
+            has been heard.
+        :raises MicrophoneStopped: When the microphone stops delivering audio.
+        """
+        timeout_block_count = timeout / self.block_duration
         with closing(self._listen()) as searches:
-            for block_count, search in enumerate(searches, start=1):
+            block_count = 0
+            for search in searches:
+                block_count += 1
                 if search.utterance is not None:
-                    return self.transcriber.transcribe(recording=search.utterance)
+                    yield self.transcriber.transcribe(recording=search.utterance)
+                    block_count = 0
+                    continue
                 if block_count >= timeout_block_count and not search.holds_speech:
-                    raise NothingHeard(timeout=timeout)
+                    return
 
     def hear_utterances(
         self, *, stop_requested: Event | None = None

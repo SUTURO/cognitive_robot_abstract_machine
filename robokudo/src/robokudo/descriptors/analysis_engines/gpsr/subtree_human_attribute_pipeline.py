@@ -5,6 +5,8 @@ The GPSR subtree that describes every detected person with a vision language mod
 from __future__ import annotations
 
 # %% Imports
+from robokudo.annotators.human_and_pose import HumanAndPoseDescriptor
+from robokudo.annotators.gpsr.vision_language_annotator import VisionLanguageAnnotatorDescriptor
 from py_trees.composites import Sequence
 
 from robokudo.analysis_engine import SubtreeInterface
@@ -52,16 +54,16 @@ class Subtree(SubtreeInterface):
         """
         :return: The sequence that describes every person and answers with the descriptions.
         """
-        human_descriptor = HumanAndPoseAnnotator.Descriptor()
+        human_descriptor = HumanAndPoseDescriptor()
         human_descriptor.parameters.global_with_depth = True
 
-        vision_language_descriptor = VisionLanguageAnnotator.Descriptor()
+        vision_language_descriptor = VisionLanguageAnnotatorDescriptor()
         if self.question is not None:
             vision_language_descriptor.parameters.question = self.question
         if self.system_prompt is not None:
             vision_language_descriptor.parameters.system_prompt = self.system_prompt
 
-        sequence = Sequence("subtree_human_attribute_pipeline", memory=True)
+        sequence = Sequence(name="subtree_human_attribute_pipeline", memory=True)
         sequence.add_children(
             [
                 HumanAndPoseAnnotator(descriptor=human_descriptor),

@@ -1,153 +1,89 @@
 """
 Driving a real robot's base with the Pumas navigation of the lab, which plans its path
-on the laser map.
+on the laser map: as an action that turns the base once Pumas arrived, and as the plan
+transformation that has Pumas drive wherever a plan navigates.
+
+.. note:: Importing this module needs ``geometry_msgs``, ``std_msgs`` and ``rclpy``.
 """
 
 from __future__ import annotations
 
-import time
-from dataclasses import dataclass, field
-from datetime import timedelta
-from enum import StrEnum
-
-import numpy as np
-from geometry_msgs.msg import PoseStamped
-from rclpy.node import Node
-from rclpy.publisher import Publisher
-
-from coraplex.exceptions import NavigationGoalNotHeard, NavigationTimedOut
-from krrood_spatial_math.spatial_types import Pose
-from semantic_digital_twin.adapters.ros.semdt_to_ros2_converters import (
-    PoseToRos2StampedConverter,
-)
-from semantic_digital_twin.adapters.ros.tfwrapper import TFWrapper
-from semantic_digital_twin.robots.robot_parts import AbstractRobot
-
-# %% the Pumas interface
+from dataclasses import dataclass
 
 
-class PumasTopic(StrEnum):
+from coraplex.plans.executors import RealRobotPlanExecutor
+from coraplex.plans.plan_transformation import PlanTransformation
+from coraplex.robot_plans.actions.base import SequentialAction
+from coraplex.robot_plans.actions.core.navigation import NavigateAction
+from coraplex.robot_plans.mixins import HasPlanarGoalPoseParameter
+from cramph.node import StatechartNode
+from giskardpy.motion_statechart.ros2_nodes.pumas_navigation import PumasNavigation
+from giskardpy.motion_statechart.tasks.cartesian_tasks import CartesianOrientation
+from semantic_digital_twin.world_description.kinematic_chain import KinematicChain
+
+# %% the Pumas action
+
+
+@dataclass(eq=False, repr=False, kw_only=True)
+class PumasNavigateAction(SequentialAction, HasPlanarGoalPoseParameter):
     """
-    The topics the Pumas navigation of the lab listens on.
+    Has the Pumas navigation of the lab drive the robot's base to the position of
+    :attr:`planar_goal_pose`, around the obstacles on its laser map, and then has
+    Giskard turn the base on the spot until it faces the way :attr:`planar_goal_pose`
+    does.
     """
 
-    GOAL = "/move_base_simple/goal"
-    """
-    Where to drive to, a pose in the map frame; RViz's *2D Goal Pose* tool sends there.
-    """
+    def create_steps(self) -> list[StatechartNode]:
+        goal = self.robot.mobile_base.pose_facing(heading=self.planar_goal_pose)
+        return [
+            PumasNavigation(goal_position=goal.position, drive=self.robot.drive),
+            CartesianOrientation(
+                kinematic_chain=KinematicChain(
+                    root=self.world.root, tip=self.robot.drive.child
+                ),
+                goal_orientation=goal.rotation_matrix,
+            ),
+        ]
 
 
-# %% driving with Pumas
+# %% navigating with Pumas
 
 
-@dataclass
-class PumasNavigation:
+@dataclass(kw_only=True)
+class NavigateWithPumas(PlanTransformation[NavigateAction]):
     """
-    Sends a pose to the running Pumas navigation and waits until the robot's base stands
-    there, as tf reports it.
+    Puts a :class:`PumasNavigateAction` to the same pose in the place of every
+    :class:`~coraplex.robot_plans.actions.core.navigation.NavigateAction` of a plan, so
+    that Pumas drives the base instead of Giskard.
 
-    Pumas reports no outcome, so arriving is judged by :attr:`position_threshold` and
-    :attr:`orientation_threshold` alone.
-    """
-
-    node: Node
-    """
-    The spun node the goal is published and tf is listened to through.
+    The arrival tolerance of the navigation is given up for the
+    :attr:`~PumasNavigation.position_threshold` of :class:`PumasNavigation` and the
+    threshold of the turn on the spot.
     """
 
-    robot: AbstractRobot
-    """
-    The robot whose base is driven.
-    """
+    def is_applicable(self, *, plan_node: NavigateAction) -> bool:
+        return True
 
-    position_threshold: float = 0.3
-    """
-    How far the base may stand from the goal, in meters, to count as arrived.
-    """
+    def apply(self, *, plan_node: NavigateAction) -> None:
+        plan_node.statechart.replace(
+            node=plan_node,
+            replacement=PumasNavigateAction(
+                planar_goal_pose=plan_node.planar_goal_pose
+            ),
+        )
 
-    orientation_threshold: float = 0.1
-    """
-    How far the base may be turned away from the goal, in radians, to count as arrived.
-    """
 
-    timeout: timedelta = timedelta(minutes=3)
+@dataclass(kw_only=True)
+class PumasPlanExecutor(RealRobotPlanExecutor):
     """
-    How long the base may take to arrive, and the goal topic to be listened to.
-    """
-
-    polling_period: timedelta = timedelta(seconds=0.1)
-    """
-    How often the base pose is looked up while waiting.
-    """
-
-    goal_publisher: Publisher = field(init=False)
-    """
-    Publishes the goals on :attr:`PumasTopic.GOAL`.
-    """
-
-    tf: TFWrapper = field(init=False)
-    """
-    Looks up where the base stands.
+    Performs plans on the real robot with Pumas driving the base:
+    :attr:`plan_adaptations` is extended by :class:`NavigateWithPumas`.
     """
 
     def __post_init__(self) -> None:
         """
-        Create :attr:`goal_publisher` and :attr:`tf` on :attr:`node`.
+        Add :class:`NavigateWithPumas` to :attr:`plan_adaptations` before the executor
+        is set up.
         """
-        self.goal_publisher = self.node.create_publisher(
-            PoseStamped, PumasTopic.GOAL, 1
-        )
-        self.tf = TFWrapper(node=self.node)
-
-    def drive_to(self, goal: Pose) -> None:
-        """
-        Have Pumas drive the base to ``goal`` and wait until it stands there.
-
-        :param goal: Where the base should stand, in the root frame of the robot's
-            world, which is the map frame Pumas plans in.
-        :raises NavigationGoalNotHeard: If Pumas does not listen within :attr:`timeout`.
-        :raises NavigationTimedOut: If the base does not arrive within :attr:`timeout`.
-        """
-        world = self.robot._world
-        map_frame = str(world.root.name.name)
-        deadline = time.monotonic() + self.timeout.total_seconds()
-        while self.goal_publisher.get_subscription_count() == 0:
-            if time.monotonic() >= deadline:
-                raise NavigationGoalNotHeard(topic=PumasTopic.GOAL)
-            time.sleep(self.polling_period.total_seconds())
-
-        map_T_goal = world.transform(goal, world.root)
-        message = PoseToRos2StampedConverter.convert(map_T_goal)
-        message.header.frame_id = map_frame
-        message.header.stamp = self.node.get_clock().now().to_msg()
-        self.goal_publisher.publish(message)
-
-        deadline = time.monotonic() + self.timeout.total_seconds()
-        while True:
-            map_T_base = self.tf.lookup_transform(
-                map_frame, str(self.robot.root.name.name)
-            ).transform
-            base_pose = Pose.from_xyz_quaternion(
-                map_T_base.translation.x,
-                map_T_base.translation.y,
-                map_T_base.translation.z,
-                map_T_base.rotation.x,
-                map_T_base.rotation.y,
-                map_T_base.rotation.z,
-                map_T_base.rotation.w,
-                reference_frame=world.root,
-            )
-            distance = np.hypot(
-                float(base_pose.x) - float(map_T_goal.x),
-                float(base_pose.y) - float(map_T_goal.y),
-            )
-            yaw_difference = float(base_pose.yaw) - float(map_T_goal.yaw)
-            yaw_error = abs(np.arctan2(np.sin(yaw_difference), np.cos(yaw_difference)))
-            if (
-                distance <= self.position_threshold
-                and yaw_error <= self.orientation_threshold
-            ):
-                return
-            if time.monotonic() >= deadline:
-                raise NavigationTimedOut(goal=map_T_goal, timeout=self.timeout)
-            time.sleep(self.polling_period.total_seconds())
+        self.plan_adaptations = [*self.plan_adaptations, NavigateWithPumas()]
+        super().__post_init__()

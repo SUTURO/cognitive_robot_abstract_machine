@@ -5,6 +5,9 @@ Storage of the face images of persons without a face classification.
 from __future__ import annotations
 
 # %% Imports
+from dataclasses import dataclass, field
+from robokudo.datastructures.annotator_descriptor import AnnotatorDescriptor
+from robokudo.datastructures.annotator_parameters import AnnotatorParameters
 from timeit import default_timer
 from PIL import Image
 import py_trees
@@ -33,43 +36,47 @@ os.environ["QT_API"] = "pyqt5"
 
 
 # %% face storage
-class StoreFaces(robokudo.annotators.core.ThreadedAnnotator):
+@dataclass(kw_only=True)
+class StoreFacesParameters(AnnotatorParameters):
+    """
+    Destination and crop settings for face images.
+    """
+    face_directory: Path | None = None
+    """
+    Directory where face images are stored.
+    """
+    padding: int = 0
+    """
+    Padding around each stored face image, in pixels.
+    """
+
+
+@dataclass(kw_only=True)
+class StoreFacesDescriptor(AnnotatorDescriptor[StoreFacesParameters]):
+    """
+    Configuration of face image storage.
+    """
+    parameters: StoreFacesParameters = field(
+        default_factory=StoreFacesParameters.from_defaults
+    )
+    """
+    The settings of :class:`StoreFaces`, starting from the application defaults.
+    """
+
+
+class StoreFaces(robokudo.annotators.core.ThreadedAnnotator[StoreFacesDescriptor]):
     """
     Stores images of persons without a face classification.
     """
 
-    class Descriptor(robokudo.annotators.core.BaseAnnotator.Descriptor):
-        """
-        Configuration of face image storage.
-        """
-
-        class Parameters:
-            """
-            Destination and crop settings for face images.
-            """
-
-            def __init__(self) -> None:
-                """
-                Start without a face directory and without padding.
-                """
-                self.face_directory: Path | None = None
-                """Directory where face images are stored."""
-                self.padding: int = 0
-                """Padding around each stored face image, in pixels."""
-
-        parameters = Parameters()
-        """
-        Default parameters on the class. Each descriptor instance gets its own copy.
-        """
-
     def __init__(
-        self, name: str = "StoreFaces", descriptor: StoreFaces.Descriptor | None = None
+        self, name: str = "StoreFaces", descriptor: StoreFacesDescriptor | None = None
     ) -> None:
         """
         :param name: Name of this annotator in the tree.
         :param descriptor: Configuration of this annotator.
         """
-        super().__init__(name, descriptor)
+        super().__init__(name=name, descriptor=descriptor)
         self.rk_logger.debug("%s.__init__()" % self.get_class_name())
 
     @robokudo.utils.error_handling.catch_and_raise_to_blackboard
@@ -87,7 +94,7 @@ class StoreFaces(robokudo.annotators.core.ThreadedAnnotator):
         start_timer = default_timer()
 
         human_hypotheses = self.get_cas().filter_annotations_by_type(
-            robokudo.types.scene.HumanHypothesis
+            type_to_include=robokudo.types.scene.HumanHypothesis
         )
 
         for human_hypothesis in human_hypotheses:
@@ -99,7 +106,7 @@ class StoreFaces(robokudo.annotators.core.ThreadedAnnotator):
                     # The region of the face, its position is the top left corner
                     region = annotation.roi.roi
 
-                    color_image = self.get_cas().get(CASViews.COLOR_IMAGE)
+                    color_image = self.get_cas().get(view_name=CASViews.COLOR_IMAGE)
                     padding = self.descriptor.parameters.padding
                     left = region.pos.x - padding
                     right = region.pos.x + region.width + padding

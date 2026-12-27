@@ -35,12 +35,12 @@ from cramph.data_types import LifeCycleValue
 from cramph.node import StatechartNode
 from krrood.entity_query_language.factories import a, entity, variable
 from krrood_spatial_math.spatial_types import (
-    HomogeneousTransformationMatrix,
-    Point3,
-    Pose,
-    Pose2D,
-    Vector3,
+    HomogeneousTransformationMatrix3Dimensional,
+    Point3Dimensional,
+    Pose3Dimensional,
+    Vector3Dimensional,
 )
+from krrood_spatial_math.spatial_types_2_dimensional import Pose2Dimensional
 from semantic_digital_twin.robots.robot_parts import Camera
 from semantic_digital_twin.reasoning.predicates import (
     OverFloorPlan,
@@ -106,7 +106,8 @@ class SearchAction(SequentialAction):
     @classmethod
     def looking_around(
         cls,
-        target_location: Pose,
+        *,
+        target_location: Pose3Dimensional,
         object_semantic_annotation: type[SemanticAnnotation],
         context: StatechartContext,
         cross_arm_length: float = 0.5,
@@ -130,7 +131,7 @@ class SearchAction(SequentialAction):
         reference_frame = target_location.reference_frame
         half_extent = cross_arm_length + detection_margin
         detection_box = VolumetricBoundingBox(
-            origin=HomogeneousTransformationMatrix.from_point_rotation_matrix(
+            origin=HomogeneousTransformationMatrix3Dimensional.from_point_rotation_matrix(
                 point=target_location.position, reference_frame=reference_frame
             ),
             min_x=-half_extent,
@@ -150,7 +151,7 @@ class SearchAction(SequentialAction):
         return cls(
             navigate=a(NavigateAction)(
                 planar_goal_pose=variable(
-                    Pose2D,
+                    Pose2Dimensional,
                     domain=VisibilityLocation(
                         target_pose=target_location, context=context
                     ),
@@ -159,10 +160,10 @@ class SearchAction(SequentialAction):
             looks=[
                 LookAtAndDetectAction(
                     look_at=LookAtAction(
-                        look_target=Pose.from_xyz_rpy(
-                            target_location.x + x_offset,
-                            target_location.y + y_offset,
-                            target_location.z,
+                        look_target=Pose3Dimensional.from_xyz_rpy(
+                            x=target_location.x + x_offset,
+                            y=target_location.y + y_offset,
+                            z=target_location.z,
                             reference_frame=reference_frame,
                         )
                     ),
@@ -192,7 +193,7 @@ class DifferentDirectionLocation(LocationFilter):
     Includes every pose if that action did not drive.
     """
 
-    target: Point3
+    target: Point3Dimensional
     """
     The point looked at from both places.
     """
@@ -208,14 +209,14 @@ class DifferentDirectionLocation(LocationFilter):
     where the base stood in the earlier action.
     """
 
-    def build_candidate_test(self) -> Callable[[Pose2D], bool]:
+    def build_candidate_test(self) -> Callable[[Pose2Dimensional], bool]:
         earlier_position = self._earlier_standing_position()
         if earlier_position is None:
             return lambda candidate: True
         target = self.target.to_np()[:2]
         earlier_direction = earlier_position - target
 
-        def is_in_another_direction(candidate: Pose2D) -> bool:
+        def is_in_another_direction(candidate: Pose2Dimensional) -> bool:
             """
             :param candidate: A pose of :attr:`location`.
             :return: Whether it stands at least :attr:`minimum_angle` around the target
@@ -320,19 +321,19 @@ class SearchSurfaceAction(SequentialAction, HasCameraParameter):
             if self.surface.supporting_surface is None
             else self.surface.supporting_surface.area
         )
-        return top.as_bounding_box_collection_in_frame(self.world.root).bounding_box()
+        return top.bounding_box_collection_in_frame(reference_frame=self.world.root).bounding_box()
 
     @property
-    def target_above_the_middle(self) -> Pose:
+    def target_above_the_middle(self) -> Pose3Dimensional:
         """
         :return: The place :attr:`look_height` above the middle of :attr:`top_box` that
             the robot is to see from where it stands.
         """
         top = self.top_box
-        return Pose.from_xyz_rpy(
-            float(top.center.x),
-            float(top.center.y),
-            top.max_z + self.look_height,
+        return Pose3Dimensional.from_xyz_rpy(
+            x=float(top.center.x),
+            y=float(top.center.y),
+            z=top.max_z + self.look_height,
             reference_frame=self.world.root,
         )
 
@@ -344,7 +345,7 @@ class SearchSurfaceAction(SequentialAction, HasCameraParameter):
         """
         top = self.top_box
         return VolumetricBoundingBox(
-            origin=HomogeneousTransformationMatrix(reference_frame=self.world.root),
+            origin=HomogeneousTransformationMatrix3Dimensional(reference_frame=self.world.root),
             min_x=top.min_x - self.detection_margin,
             min_y=top.min_y - self.detection_margin,
             min_z=top.max_z - self.detection_margin,
@@ -402,13 +403,13 @@ class SearchSurfaceAction(SequentialAction, HasCameraParameter):
         """
         return a(PathPlanningNavigateAction)(
             planar_goal_pose=variable(
-                Pose2D,
+                Pose2Dimensional,
                 domain=ClearViewLocation(
                     location=self._standing_poses(target=self.target_above_the_middle),
                     context=self.context,
                     camera=camera,
                     joint_state=self.robot.get_torso().get_joint_state_by_type(
-                        torso_move.torso_state
+                        state_type=torso_move.torso_state
                     ),
                     targets=[look.look_at.look_target.position for look in self.looks],
                     viewed_region=self.detection_box,
@@ -417,7 +418,7 @@ class SearchSurfaceAction(SequentialAction, HasCameraParameter):
             obstacle_clearance=self.obstacle_clearance,
         )
 
-    def _standing_poses(self, *, target: Pose) -> Location:
+    def _standing_poses(self, *, target: Pose3Dimensional) -> Location:
         """
         :param target: The place the robot looks at.
         :return: The poses on :attr:`floors` from which the target is seen: from another
@@ -444,7 +445,7 @@ class SearchSurfaceAction(SequentialAction, HasCameraParameter):
             earlier_action=self.earlier_action,
         )
 
-    def _look_targets(self, *, camera: Camera) -> list[Pose]:
+    def _look_targets(self, *, camera: Camera) -> list[Pose3Dimensional]:
         """
         :param camera: The camera the robot looks with.
         :return: The places above the middle line along the longer side of
@@ -467,10 +468,10 @@ class SearchSurfaceAction(SequentialAction, HasCameraParameter):
             position = (lower + upper) / 2
             position[along] += (stand_off + half_depth) * np.tan(angle)
             look_targets.append(
-                Pose.from_xyz_rpy(
-                    float(position[0]),
-                    float(position[1]),
-                    top.max_z + self.look_height,
+                Pose3Dimensional.from_xyz_rpy(
+                    x=float(position[0]),
+                    y=float(position[1]),
+                    z=top.max_z + self.look_height,
                     reference_frame=self.world.root,
                 )
             )
@@ -600,7 +601,7 @@ class SearchRoomAction(SequentialAction, HasCameraParameter):
                 variable=compute_euclidean_planar_distance(
                     body1=furniture.root,
                     body2=self.robot.root,
-                    ignore_dimension=Vector3.Z(),
+                    ignore_dimension=Vector3Dimensional.Z(),
                 )
             )
         )

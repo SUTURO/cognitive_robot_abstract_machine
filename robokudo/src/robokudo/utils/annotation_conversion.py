@@ -12,32 +12,37 @@ from __future__ import annotations
 import logging
 from abc import ABC, abstractmethod
 
+import rclpy.time
 from builtin_interfaces.msg import Time
-from geometry_msgs.msg import Vector3, PoseStamped
-from typing_extensions import TYPE_CHECKING, TypeVar, Generic
-
+from geometry_msgs.msg import PoseStamped, Vector3
 from robokudo_msgs.msg import ShapeSize
-from robokudo.utils.annotator_helper import transform_pose_from_camera_to_world
-from robokudo.defs import PACKAGE_NAME
+from typing_extensions import TYPE_CHECKING, Generic, TypeVar
+
 from robokudo.types.annotation import (
-    PoseAnnotation,
-    StampedPoseAnnotation,
     Classification,
-    PositionAnnotation,
-    SemanticColor,
-    LocationAnnotation,
-    Sphere,
     Cuboid,
     Cylinder,
+    LocationAnnotation,
+    PoseAnnotation,
+    PositionAnnotation,
+    SemanticColor,
     Shape,
+    Sphere,
+    StampedPoseAnnotation,
     StampedPositionAnnotation,
 )
-from robokudo.types.cv import BoundingBox3D
+from robokudo.types.cloth_edges import ClothEdge, ClothEdgeAnnotation
 from robokudo.types.core import Annotation
+from robokudo.types.cv import BoundingBox3D
+from robokudo.types.tshirt_keypoints import TShirtKeypointAnnotation
+from robokudo.utils.annotator_helper import transform_pose_from_camera_to_world
 
 if TYPE_CHECKING:
     from robokudo_msgs.msg import ObjectDesignator
+
     from robokudo.cas import CAS
+
+logger = logging.getLogger(__name__)
 
 T = TypeVar("T", bound=Annotation)
 S = TypeVar("S", bound=Shape)
@@ -49,7 +54,9 @@ class Annotation2AnnotationConverter(ABC, Generic[T]):
     """
 
     @abstractmethod
-    def can_convert(self, annotation: Annotation, target_annotation_type: type) -> bool:
+    def can_convert(
+        self, *, annotation: Annotation, target_annotation_type: type
+    ) -> bool:
         """
         Checks whether the converter can convert the given annotation to the given
         target annotation type.
@@ -63,7 +70,7 @@ class Annotation2AnnotationConverter(ABC, Generic[T]):
         pass
 
     @abstractmethod
-    def convert(self, annotation: T, cas: CAS | None = None) -> Annotation:
+    def convert(self, *, annotation: T, cas: CAS | None = None) -> Annotation:
         """
         Converts the given annotation to the given target annotation type.
 
@@ -83,7 +90,7 @@ class Annotation2ODConverter(ABC, Generic[T]):
     """
 
     @abstractmethod
-    def can_convert(self, annotation: Annotation) -> bool:
+    def can_convert(self, *, annotation: Annotation) -> bool:
         """
         Checks whether the converter can convert the given annotation to an object
         designator.
@@ -95,7 +102,7 @@ class Annotation2ODConverter(ABC, Generic[T]):
 
     @abstractmethod
     def convert(
-        self, annotation: T, cas: CAS, object_designator: ObjectDesignator
+        self, *, annotation: T, cas: CAS, object_designator: ObjectDesignator
     ) -> None:
         """
         Converts the data of the given annotation to data in the given object
@@ -126,14 +133,16 @@ class PoseAnnotationToStampedPoseAnnotationConverter(
     `StampedPoseAnnotation`.
     """
 
-    def can_convert(self, annotation: Annotation, target_annotation_type: type) -> bool:
+    def can_convert(
+        self, *, annotation: Annotation, target_annotation_type: type
+    ) -> bool:
         return (
             isinstance(annotation, PoseAnnotation)
             and target_annotation_type == StampedPoseAnnotation
         )
 
     def convert(
-        self, annotation: PoseAnnotation, cas: CAS | None = None
+        self, *, annotation: PoseAnnotation, cas: CAS | None = None
     ) -> StampedPoseAnnotation:
         spa = StampedPoseAnnotation()
         spa.source = annotation.source
@@ -151,14 +160,16 @@ class PositionAnnotationToStampedPoseAnnotationConverter(
     `StampedPoseAnnotation`.
     """
 
-    def can_convert(self, annotation: Annotation, target_annotation_type: type) -> bool:
+    def can_convert(
+        self, *, annotation: Annotation, target_annotation_type: type
+    ) -> bool:
         return (
             isinstance(annotation, PositionAnnotation)
             and target_annotation_type == StampedPoseAnnotation
         )
 
     def convert(
-        self, annotation: PositionAnnotation, cas: CAS | None = None
+        self, *, annotation: PositionAnnotation, cas: CAS | None = None
     ) -> StampedPoseAnnotation:
         spa = StampedPoseAnnotation()
         spa.source = annotation.source
@@ -178,11 +189,15 @@ class SemanticColor2ODConverter(Annotation2ODConverter[SemanticColor]):
     to `ObjectDesignator` data.
     """
 
-    def can_convert(self, annotation: Annotation) -> bool:
+    def can_convert(self, *, annotation: Annotation) -> bool:
         return isinstance(annotation, SemanticColor)
 
     def convert(
-        self, annotation: SemanticColor, cas: CAS, object_designator: ObjectDesignator
+        self,
+        *,
+        annotation: SemanticColor,
+        cas: CAS,
+        object_designator: ObjectDesignator,
     ) -> None:
         object_designator.color.append(annotation.color)
 
@@ -193,11 +208,15 @@ class Classification2ODConverter(Annotation2ODConverter[Classification]):
     annotation to `ObjectDesignator` data.
     """
 
-    def can_convert(self, annotation: Annotation) -> bool:
+    def can_convert(self, *, annotation: Annotation) -> bool:
         return isinstance(annotation, Classification)
 
     def convert(
-        self, annotation: Classification, cas: CAS, object_designator: ObjectDesignator
+        self,
+        *,
+        annotation: Classification,
+        cas: CAS,
+        object_designator: ObjectDesignator,
     ) -> None:
         object_designator.type = annotation.classname
 
@@ -234,11 +253,12 @@ class StampedPose2ODConverter(Annotation2ODConverter[StampedPoseAnnotation]):
     `ObjectDesignator` data.
     """
 
-    def can_convert(self, annotation: Annotation) -> bool:
+    def can_convert(self, *, annotation: Annotation) -> bool:
         return isinstance(annotation, StampedPoseAnnotation)
 
     def convert(
         self,
+        *,
         annotation: StampedPoseAnnotation,
         cas: CAS,
         object_designator: ObjectDesignator,
@@ -270,11 +290,15 @@ class Pose2ODConverter(Annotation2ODConverter[PoseAnnotation]):
         self.pose_converter = PoseAnnotationToStampedPoseAnnotationConverter()
         self.stamped_pose_converter = StampedPose2ODConverter()
 
-    def can_convert(self, annotation: Annotation) -> bool:
+    def can_convert(self, *, annotation: Annotation) -> bool:
         return isinstance(annotation, PoseAnnotation)
 
     def convert(
-        self, annotation: PoseAnnotation, cas: CAS, object_designator: ObjectDesignator
+        self,
+        *,
+        annotation: PoseAnnotation,
+        cas: CAS,
+        object_designator: ObjectDesignator,
     ) -> None:
         """
         Converts the data of the given annotation to data in the given object
@@ -297,7 +321,7 @@ class Pose2ODConverter(Annotation2ODConverter[PoseAnnotation]):
             pose_annotation = transform_pose_from_camera_to_world(cas, annotation)
 
         # First, convert the PoseAnnotation to a StampedPose
-        spa = self.pose_converter.convert(pose_annotation)
+        spa = self.pose_converter.convert(annotation=pose_annotation)
         # Fill the missing header information
         spa.timestamp = Time(
             sec=int(observation.timestamp_nanoseconds // 1_000_000_000),
@@ -313,7 +337,9 @@ class Pose2ODConverter(Annotation2ODConverter[PoseAnnotation]):
                 spa.frame = str(world_T_camera.reference_frame.name)
 
         # Second, do the actual conversion and place info in ObjectDesignator
-        self.stamped_pose_converter.convert(spa, cas, object_designator)
+        self.stamped_pose_converter.convert(
+            annotation=spa, cas=cas, object_designator=object_designator
+        )
 
 
 class Position2ODConverter(Annotation2ODConverter[PositionAnnotation]):
@@ -322,11 +348,12 @@ class Position2ODConverter(Annotation2ODConverter[PositionAnnotation]):
     `ObjectDesignator` data.
     """
 
-    def can_convert(self, annotation: Annotation) -> bool:
+    def can_convert(self, *, annotation: Annotation) -> bool:
         return isinstance(annotation, PositionAnnotation)
 
     def convert(
         self,
+        *,
         annotation: PositionAnnotation,
         cas: CAS,
         object_designator: ObjectDesignator,
@@ -389,11 +416,12 @@ class StampedPosition2ODConverter(Annotation2ODConverter[StampedPositionAnnotati
     `StampedPositionAnnotation` to `ObjectDesignator` data.
     """
 
-    def can_convert(self, annotation: Annotation) -> bool:
+    def can_convert(self, *, annotation: Annotation) -> bool:
         return isinstance(annotation, StampedPositionAnnotation)
 
     def convert(
         self,
+        *,
         annotation: StampedPositionAnnotation,
         cas: CAS,
         object_designator: ObjectDesignator,
@@ -450,11 +478,15 @@ class BoundingBox3DForShapeSizeConverter(Annotation2ODConverter[BoundingBox3D]):
     `robokudo.types.cv.BoundingBox3D` to `ObjectDesignator` data.
     """
 
-    def can_convert(self, annotation: Annotation) -> bool:
+    def can_convert(self, *, annotation: Annotation) -> bool:
         return isinstance(annotation, BoundingBox3D)
 
     def convert(
-        self, annotation: BoundingBox3D, cas: CAS, object_designator: ObjectDesignator
+        self,
+        *,
+        annotation: BoundingBox3D,
+        cas: CAS,
+        object_designator: ObjectDesignator,
     ) -> None:
         # TODO A (new!) Annotator should infer semantic size.
         #  Find a good decision criteria for size. This should be a semantic label! (small, large etc.)
@@ -475,11 +507,11 @@ class Shape2ODConverter(Annotation2ODConverter[Shape]):
     `ObjectDesignator` data.
     """
 
-    def can_convert(self, annotation: Annotation) -> bool:
+    def can_convert(self, *, annotation: Annotation) -> bool:
         return isinstance(annotation, Shape)
 
     def convert(
-        self, annotation: Shape, cas: CAS, object_designator: ObjectDesignator
+        self, *, annotation: Shape, cas: CAS, object_designator: ObjectDesignator
     ) -> None:
         object_designator.shape.append(annotation.shape_name)
 
@@ -493,13 +525,15 @@ class Cuboid2ODConverter(Annotation2ODConverter[Cuboid]):
     def __init__(self) -> None:
         self.shape_converter = Shape2ODConverter()
 
-    def can_convert(self, annotation: Annotation) -> bool:
+    def can_convert(self, *, annotation: Annotation) -> bool:
         return isinstance(annotation, Cuboid)
 
     def convert(
-        self, annotation: Cuboid, cas: CAS, object_designator: ObjectDesignator
+        self, *, annotation: Cuboid, cas: CAS, object_designator: ObjectDesignator
     ) -> None:
-        self.shape_converter.convert(annotation, cas, object_designator)
+        self.shape_converter.convert(
+            annotation=annotation, cas=cas, object_designator=object_designator
+        )
 
 
 class Cylinder2ODConverter(Annotation2ODConverter[Cylinder]):
@@ -511,13 +545,15 @@ class Cylinder2ODConverter(Annotation2ODConverter[Cylinder]):
     def __init__(self) -> None:
         self.shape_converter = Shape2ODConverter()
 
-    def can_convert(self, annotation: Annotation) -> bool:
+    def can_convert(self, *, annotation: Annotation) -> bool:
         return isinstance(annotation, Cylinder)
 
     def convert(
-        self, annotation: Cylinder, cas: CAS, object_designator: ObjectDesignator
+        self, *, annotation: Cylinder, cas: CAS, object_designator: ObjectDesignator
     ) -> None:
-        self.shape_converter.convert(annotation, cas, object_designator)
+        self.shape_converter.convert(
+            annotation=annotation, cas=cas, object_designator=object_designator
+        )
 
 
 class Sphere2ODConverter(Annotation2ODConverter[Sphere]):
@@ -529,21 +565,22 @@ class Sphere2ODConverter(Annotation2ODConverter[Sphere]):
     def __init__(self) -> None:
         self.shape_converter = Shape2ODConverter()
 
-    def can_convert(self, annotation: Annotation) -> bool:
+    def can_convert(self, *, annotation: Annotation) -> bool:
         return isinstance(annotation, Sphere)
 
     def convert(
-        self, annotation: Sphere, cas: CAS, object_designator: ObjectDesignator
+        self, *, annotation: Sphere, cas: CAS, object_designator: ObjectDesignator
     ) -> None:
         size = ShapeSize(radius=annotation.geometry.radius)
 
-        rk_logger = logging.getLogger(PACKAGE_NAME)
-        rk_logger.info(
-            "The center point of the Sphere annotation is currently not converted to OD."
+        logger.info(
+            "The center point of the Sphere annotation is currently not converted to the object designator."
         )
 
         object_designator.shape_size.append(size)
-        self.shape_converter.convert(annotation, cas, object_designator)
+        self.shape_converter.convert(
+            annotation=annotation, cas=cas, object_designator=object_designator
+        )
 
 
 class Location2ODConverter(Annotation2ODConverter[LocationAnnotation]):
@@ -552,11 +589,12 @@ class Location2ODConverter(Annotation2ODConverter[LocationAnnotation]):
     `ObjectDesignator` data.
     """
 
-    def can_convert(self, annotation: Annotation) -> bool:
+    def can_convert(self, *, annotation: Annotation) -> bool:
         return isinstance(annotation, LocationAnnotation)
 
     def convert(
         self,
+        *,
         annotation: LocationAnnotation,
         cas: CAS,
         object_designator: ObjectDesignator,
@@ -565,3 +603,85 @@ class Location2ODConverter(Annotation2ODConverter[LocationAnnotation]):
             object_designator.location = str(annotation.region.name)
             return
         object_designator.location = annotation.name
+
+
+class TShirtKeypoints2ODConverter(Annotation2ODConverter[TShirtKeypointAnnotation]):
+    """
+    Converts the keypoints found on a T-shirt to `ObjectDesignator` data: each keypoint
+    becomes a pose without rotation, its source names the keypoint, and an attribute
+    states how sure the detector is of it.
+    """
+
+    def can_convert(self, *, annotation: Annotation) -> bool:
+        return isinstance(annotation, TShirtKeypointAnnotation)
+
+    def convert(
+        self,
+        *,
+        annotation: TShirtKeypointAnnotation,
+        cas: CAS,
+        object_designator: ObjectDesignator,
+    ) -> None:
+        timestamp = rclpy.time.Time(
+            nanoseconds=cas.require_camera_observation().timestamp_nanoseconds
+        ).to_msg()
+        for detected in annotation.keypoints:
+            x, y, z = detected.position.point.to_np()[:3]
+            pose = PoseStamped()
+            pose.header.frame_id = str(detected.position.point.reference_frame.name)
+            pose.header.stamp = timestamp
+            pose.pose.position.x = float(x)
+            pose.pose.position.y = float(y)
+            pose.pose.position.z = float(z)
+            object_designator.pose.append(pose)
+            object_designator.pose_source.append(detected.position.keypoint.value)
+            object_designator.attribute.append(
+                f"{detected.position.keypoint.value} confidence "
+                f"{detected.position.confidence:.3f}"
+            )
+
+
+class ClothEdges2ODConverter(Annotation2ODConverter[ClothEdgeAnnotation]):
+    """
+    Converts the visible edges of a cloth to `ObjectDesignator` data: each becomes a
+    pose at its grasp point, whose x-axis points square to the edge into the cloth and
+    whose z-axis points up from the surface, and an attribute states its size.
+    """
+
+    def can_convert(self, *, annotation: Annotation) -> bool:
+        return isinstance(annotation, ClothEdgeAnnotation)
+
+    def convert(
+        self,
+        *,
+        annotation: ClothEdgeAnnotation,
+        cas: CAS,
+        object_designator: ObjectDesignator,
+    ) -> None:
+        timestamp = rclpy.time.Time(
+            nanoseconds=cas.require_camera_observation().timestamp_nanoseconds
+        ).to_msg()
+        for edge in annotation.edges:
+            if edge.is_hidden:
+                continue
+            quaternion = edge.approach_rotation().as_quat()
+            pose = PoseStamped()
+            pose.header.frame_id = str(edge.grasp_point.reference_frame.name)
+            pose.header.stamp = timestamp
+            (
+                pose.pose.position.x,
+                pose.pose.position.y,
+                pose.pose.position.z,
+            ) = (float(value) for value in edge.grasp_point.to_np()[:3])
+            (
+                pose.pose.orientation.x,
+                pose.pose.orientation.y,
+                pose.pose.orientation.z,
+                pose.pose.orientation.w,
+            ) = (float(value) for value in quaternion)
+            object_designator.pose.append(pose)
+            object_designator.pose_source.append(ClothEdge.__name__)
+            object_designator.attribute.append(
+                f"{ClothEdge.__name__} length {edge.length:.3f} "
+                f"thickness {edge.thickness:.3f}"
+            )

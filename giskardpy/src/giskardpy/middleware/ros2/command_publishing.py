@@ -23,6 +23,7 @@ from std_msgs.msg import Float64MultiArray
 from krrood.patterns.subclass_safe_generic import SubClassSafeGeneric
 from semantic_digital_twin.adapters.ros import background_node
 from giskardpy.middleware.ros2.exceptions import UnknownMinimumVelocityJointError
+from giskardpy.motion_statechart.context import ExternalDriveControl
 from semantic_digital_twin.world import World
 from semantic_digital_twin.world_description.connections import (
     ActiveConnection1DOF,
@@ -203,7 +204,7 @@ class StateVelocityReader:
         """
         Resolve where the degrees of freedom live in the state data.
         """
-        self.columns = self.world.state.column_indices(self.degrees_of_freedom)
+        self.columns = self.world.state.column_indices(dofs=self.degrees_of_freedom)
         self.model_version = self.world.get_world_model_manager().version
 
 
@@ -448,17 +449,21 @@ class JointGroupVelocityCommandPublisher(CommandPublisher):
     """
 
     def __post_init__(self):
+        """
+        Creates the publisher on :attr:`command_topic`, gives the degrees of freedom of
+        :attr:`connections` a hardware interface and prepares the commands and their reader.
+        """
         self.command_publisher = background_node.get_node().create_publisher(
             self.command_format.message_type(), self.command_topic, 10
         )
         with self.world.modify_world():
             self.world.set_dofs_has_hardware_interface(
-                [
+                dofs=[
                     dof
                     for connection in self.connections
                     for dof in connection.active_dofs
                 ],
-                True,
+                value=True,
             )
         self.commands = JointVelocityCommand.for_connections(
             connections=self.connections, minimum_velocities=self.minimum_velocities
@@ -494,6 +499,9 @@ class DriveVelocityCommandPublisher(CommandPublisher):
     """
     Publishes the velocity of a drive connection as a twist, expressed in the frame of
     the body the drive moves.
+
+    While :attr:`external_drive_control` releases the drive to another controller,
+    :meth:`publish` sends a single stop and then nothing.
     """
 
     world: World
@@ -526,9 +534,23 @@ class DriveVelocityCommandPublisher(CommandPublisher):
     Message format the controller on ``command_topic`` consumes.
     """
 
+    external_drive_control: ExternalDriveControl = field(
+        default_factory=ExternalDriveControl
+    )
+    """
+    Says when another controller moves :attr:`connection`. Left at its default, no
+    other controller ever does.
+    """
+
     velocity_reader: StateVelocityReader = field(init=False)
     """
     Reads the commanded velocities of the drivable axes, rotation last.
+    """
+
+    stopped_for_release: bool = field(init=False, default=False)
+    """
+    Whether the stop for the current release of :attr:`connection` to another
+    controller was sent.
     """
 
     twist: Twist = field(init=False, default_factory=Twist)
@@ -543,12 +565,16 @@ class DriveVelocityCommandPublisher(CommandPublisher):
     """
 
     def __post_init__(self):
+        """
+        Creates the publisher on :attr:`command_topic`, gives the degrees of freedom of
+        :attr:`connection` a hardware interface and prepares the reader of their velocities.
+        """
         self.velocity_publisher = background_node.get_node().create_publisher(
             self.command_format.message_type(), self.command_topic, 10
         )
         with self.world.modify_world():
             self.world.set_dofs_has_hardware_interface(
-                self.connection.active_dofs, True
+                dofs=self.connection.active_dofs, value=True
             )
         self.velocity_reader = StateVelocityReader(
             world=self.world,
@@ -570,6 +596,12 @@ class DriveVelocityCommandPublisher(CommandPublisher):
         return [self.connection.x_velocity]
 
     def publish(self) -> None:
+        if self.connection in self.external_drive_control.released_drives:
+            if not self.stopped_for_release:
+                self.stop()
+                self.stopped_for_release = True
+            return
+        self.stopped_for_release = False
         velocities = self.velocity_reader.velocities()
         linear_velocities = self.minimum_linear_velocity.enforce_on_vector(
             velocities=velocities[:-1]

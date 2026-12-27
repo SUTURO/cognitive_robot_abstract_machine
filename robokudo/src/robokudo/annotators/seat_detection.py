@@ -138,7 +138,7 @@ class SeatDetection:
             (
                 classification.confidence
                 for classification in CAS.filter_by_type(
-                    Classification, hypothesis.annotations
+                    type_to_include=Classification, input_list=hypothesis.annotations
                 )
                 if classification.classname in self.seat_class_names
             ),
@@ -156,7 +156,7 @@ class SeatDetection:
         """
         return [
             hypothesis
-            for hypothesis in cas.filter_annotations_by_type(ObjectHypothesis)
+            for hypothesis in cas.filter_annotations_by_type(type_to_include=ObjectHypothesis)
             if not isinstance(hypothesis, HumanHypothesis)
             and self.classified_as(hypothesis, class_names)
         ]
@@ -171,7 +171,7 @@ class SeatDetection:
         return any(
             classification.classname in class_names
             for classification in CAS.filter_by_type(
-                Classification, hypothesis.annotations
+                type_to_include=Classification, input_list=hypothesis.annotations
             )
         )
 

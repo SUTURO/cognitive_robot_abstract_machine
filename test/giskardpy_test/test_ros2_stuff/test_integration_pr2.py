@@ -4,8 +4,9 @@ Integration tests of Giskard controlling the PR2.
 
 from __future__ import division
 
-import asyncio
+from concurrent.futures import ThreadPoolExecutor
 from dataclasses import dataclass, field
+from datetime import timedelta
 from time import sleep
 
 import numpy as np
@@ -16,36 +17,46 @@ from giskardpy.middleware.ros2.robot_interface_config import (
 )
 from giskardpy.middleware.ros2.server_config import GiskardServerConfig
 from giskardpy.middleware.ros2.giskard import Giskard
-from semantic_digital_twin.adapters.ros.ros_graph import wait_for_future_to_complete
 from giskardpy.middleware.ros2.giskard_tester import GiskardTester
-from cramph.exceptions import EmptyStatechartError
+from cramph.data_types import Framework
+from cramph.exceptions import EmptyStatechartError, StatechartRunCancelledError
 from giskardpy.motion_statechart.graph_node import EndMotion
 from cramph.monitors import CountSeconds
 from cramph.statechart import Statechart
+from giskardpy.motion_statechart.monitors.monitors import LocalMinimumReached
 from giskardpy.motion_statechart.tasks.cartesian_tasks import (
     CartesianPose,
+    CartesianPosition,
 )
+from giskardpy.motion_statechart.tasks.collision_avoidance import (
+    ExternalCollisionAvoidance,
+    LinearBufferZoneScaling,
+    UpdateTemporaryCollisionRules,
+)
+from semantic_digital_twin.collision_checking.collision_detector import ClosestPoints
+from semantic_digital_twin.collision_checking.collision_rules import (
+    AvoidCollisionBetweenGroups,
+)
+from semantic_digital_twin.world import World
+from semantic_digital_twin.world_description.world_entity import Body
 from giskardpy.motion_statechart.tasks.joint_tasks import (
     JointPositionList,
     JointState,
 )
 from giskardpy.qp.qp_controller_config import QPControllerConfig
-from giskardpy.middleware.ros2.exceptions import (
-    ClientDisconnectedError,
-    ExecutionCanceledException,
-    WorldModelModifiedDuringMotionError,
-)
+from giskardpy.middleware.ros2.exceptions import WorldModelModifiedDuringMotionError
 from krrood.symbolic_math import symbolic_math as sm
 from semantic_digital_twin.robots.pr2 import PR2Joint
-from krrood_spatial_math.spatial_types import HomogeneousTransformationMatrix
-from semantic_digital_twin.world_description.connections import (
-    RevoluteConnection,
+from krrood_spatial_math.spatial_types import (
+    HomogeneousTransformationMatrix3Dimensional,
+    Point3Dimensional,
 )
+from semantic_digital_twin.world_description.connections import ScrewAxisConnection
 from semantic_digital_twin.world_description.world_entity import (
     KinematicStructureEntity,
 )
 
-from .test_client_presence import wait_until
+from ...krrood_synchronization_test.dataset.waiting import wait_until
 from semantic_digital_twin.robots.pr2 import PR2
 from semantic_digital_twin.specifications.worlds import WorldSpecification
 from semantic_digital_twin.specifications.robots import RobotSpecification
@@ -70,21 +81,25 @@ class PR2Tester(GiskardTester):
 
     def __post_init__(self):
         super().__post_init__()
-        self.right_tip = self.api.world.get_kinematic_structure_entity_by_name(
-            "r_gripper_tool_frame"
+        self.right_tip = self.client_world.get_kinematic_structure_entity_by_name(
+            name="r_gripper_tool_frame"
         )
-        self.base_footprint = self.api.world.get_kinematic_structure_entity_by_name(
-            "base_footprint"
+        self.base_footprint = self.client_world.get_kinematic_structure_entity_by_name(
+            name="base_footprint"
         )
-        self.map = self.api.world.get_kinematic_structure_entity_by_name("map")
+        self.map = self.client_world.get_kinematic_structure_entity_by_name(name="map")
 
     def setup_giskard(self) -> Giskard:
         return Giskard(
             world_source=WorldSpecification(
-                robots=[RobotSpecification.specify_real_robot(PR2)]
+                robots=[
+                    RobotSpecification.specify_real_robot(semantic_annotation_type=PR2)
+                ]
             ),
             robot_interface_config=StandAloneRobotInterfaceConfig(),
             server_config=GiskardServerConfig(),
+            publishes_visualization_markers=False,
+            existing_tf_waiting_time=0,
             qp_controller_config=QPControllerConfig(
                 target_frequency=20,
             ),
@@ -143,7 +158,9 @@ class TestJointGoals:
         statechart.add_node(
             node=(
                 joint_goal := JointPositionList(
-                    goal_state=JointState.from_str_dict(js, giskard.api.world),
+                    goal_state=JointState.from_str_dict(
+                        mapping=js, world=giskard.client_world
+                    ),
                 )
             )
         )
@@ -152,12 +169,12 @@ class TestJointGoals:
         giskard.api.execute()
         sleep(0.1)
         for joint, goal in js.items():
-            connection = giskard.api.world.get_connection_by_name(joint)
-            actual = giskard.api.world.state[connection.dof.id].position
+            connection = giskard.client_world.get_connection_by_name(name=joint)
+            actual = giskard.client_world.state[connection.dof.id].position
             if (
-                isinstance(connection, RevoluteConnection)
-                and not connection.dof.has_position_limits()
-            ):
+                isinstance(connection, ScrewAxisConnection)
+                and connection.behaves_like_a_revolute_connection
+            ) and not connection.dof.has_position_limits():
                 assert sm.shortest_angular_distance(actual, goal).to_np()[0] < 0.01
             else:
                 assert np.isclose(
@@ -176,7 +193,7 @@ class TestCartGoals:
         """
         A pose goal of the PR2's right gripper runs through the ROS 2 interface.
         """
-        tip_goal = HomogeneousTransformationMatrix.from_xyz_quaternion(
+        tip_goal = HomogeneousTransformationMatrix3Dimensional.from_xyz_quaternion(
             pos_x=-0.2, reference_frame=giskard.right_tip
         )
 
@@ -208,16 +225,16 @@ def test_bodies_added_relative_to_the_gripper_are_placed_there_on_the_server(
     """
     r_tip = pocky_pose_setup.right_tip
     poses_relative_to_r_tip = {
-        "box": HomogeneousTransformationMatrix.from_xyz_rpy(
+        "box": HomogeneousTransformationMatrix3Dimensional.from_xyz_rpy(
             x=0.08, reference_frame=r_tip
         ),
-        "b1": HomogeneousTransformationMatrix.from_xyz_rpy(
+        "b1": HomogeneousTransformationMatrix3Dimensional.from_xyz_rpy(
             x=0.2, reference_frame=r_tip
         ),
-        "bl": HomogeneousTransformationMatrix.from_xyz_rpy(
+        "bl": HomogeneousTransformationMatrix3Dimensional.from_xyz_rpy(
             x=0.15, y=0.04, reference_frame=r_tip
         ),
-        "br": HomogeneousTransformationMatrix.from_xyz_rpy(
+        "br": HomogeneousTransformationMatrix3Dimensional.from_xyz_rpy(
             x=0.15, y=-0.04, reference_frame=r_tip
         ),
     }
@@ -239,20 +256,113 @@ def test_bodies_added_relative_to_the_gripper_are_placed_there_on_the_server(
 
     server_world = pocky_pose_setup.world
     server_r_tip = server_world.get_kinematic_structure_entity_by_name(
-        "r_gripper_tool_frame"
+        name="r_gripper_tool_frame"
     )
     for name, pose in poses_relative_to_r_tip.items():
-        body = server_world.get_kinematic_structure_entity_by_name(name)
-        r_tip_T_body = server_world.compute_forward_kinematics(server_r_tip, body)
+        body = server_world.get_kinematic_structure_entity_by_name(name=name)
+        r_tip_T_body = server_world.compute_forward_kinematics(
+            root=server_r_tip, tip=body
+        )
         assert np.allclose(r_tip_T_body.position, pose.position, atol=1e-4)
+
+
+# %% collision avoidance through the action server
+
+
+def _closest_contact_with(*, world: World, body: Body) -> ClosestPoints:
+    """
+    :param world: A world holding the PR2 and `body`.
+    :param body: The body whose contact with the robot is measured.
+    :return: The closest contact between any body of the robot and `body`.
+    """
+    robot = world.get_semantic_annotations_by_type(semantic_annotation_type=PR2)[0]
+    world.collision_manager.put_temporary_rules_in_force(
+        rules=[
+            AvoidCollisionBetweenGroups(
+                buffer_zone_distance=1.0,
+                violated_distance=0.0,
+                body_group_a=robot.bodies_with_collision,
+                body_group_b=[body],
+            )
+        ]
+    )
+    contacts = world.collision_manager.compute_collisions().contacts
+    return min(
+        (contact for contact in contacts if body in (contact.body_a, contact.body_b)),
+        key=lambda contact: contact.distance,
+    )
+
+
+def test_buffer_zone_scaling_sent_to_the_server_shrinks_the_buffer_zone_near_the_goal(
+    pocky_pose_setup: PR2Tester,
+) -> None:
+    """
+    A scaled collision avoidance goal whose goal point lies in a body the client added
+    reaches the server, which resolves that body in its own world and lets the gripper
+    come closer to it than the configured buffer zone.
+    """
+    giskard = pocky_pose_setup
+    giskard.add_box_to_world(
+        name="wall",
+        size=(0.1, 0.4, 0.4),
+        pose=HomogeneousTransformationMatrix3Dimensional.from_xyz_rpy(
+            x=0.3, reference_frame=giskard.right_tip
+        ),
+    )
+    world = giskard.client_world
+    wall = world.get_kinematic_structure_entity_by_name(name="wall")
+    robot = world.get_semantic_annotations_by_type(semantic_annotation_type=PR2)[0]
+    scaling = LinearBufferZoneScaling(
+        goal_point=Point3Dimensional(reference_frame=wall), full_scale_goal_distance=0.5
+    )
+    buffer_zone_distance = 0.1
+    statechart = Statechart(context=giskard.api.context)
+    statechart.add_nodes(
+        nodes=[
+            UpdateTemporaryCollisionRules(
+                temporary_rules=[
+                    AvoidCollisionBetweenGroups(
+                        buffer_zone_distance=buffer_zone_distance,
+                        violated_distance=0.0,
+                        body_group_a=robot.bodies_with_collision,
+                        body_group_b=[wall],
+                    )
+                ]
+            ),
+            CartesianPosition(
+                kinematic_chain=KinematicChain(
+                    root=giskard.base_footprint, tip=giskard.right_tip
+                ),
+                goal_point=scaling.goal_point,
+            ),
+            ExternalCollisionAvoidance(robot=robot, buffer_zone_scaling=scaling),
+            local_minimum := LocalMinimumReached(),
+        ]
+    )
+    statechart.add_node(node=EndMotion.when_true(node=local_minimum))
+    giskard.api.compile(statechart=statechart)
+
+    giskard.api.execute()
+    giskard.wait_for_cycles()
+
+    contact = _closest_contact_with(world=world, body=wall)
+    factor = scaling.scale_factor(
+        world=world,
+        root_P_contact_point=Point3Dimensional.from_iterable(
+            data=contact.root_P_point_on_body_a[:3], reference_frame=world.root
+        ),
+    ).evaluate()[0]
+    assert 0 < contact.distance < buffer_zone_distance / 2
+    assert contact.distance == pytest.approx(factor * buffer_zone_distance, abs=5e-3)
 
 
 # %% action server events
 
 
-class TestActionServerEvents:
+class TestRunEvents:
     """
-    How the action server answers goals that cannot be executed.
+    How a run with Giskard ends when its statechart cannot be run to its end, or is
+    stopped before.
     """
 
     def test_wrong_params1(self, *, giskard: PR2Tester) -> None:
@@ -260,7 +370,7 @@ class TestActionServerEvents:
         statechart.add_node(
             node=(
                 joint_goal := JointPositionList(
-                    goal_state=HomogeneousTransformationMatrix(),
+                    goal_state=HomogeneousTransformationMatrix3Dimensional(),
                 )
             )
         )
@@ -274,7 +384,7 @@ class TestActionServerEvents:
             node=(
                 joint_goal := JointPositionList(
                     goal_state=JointState.from_str_dict(
-                        giskard.better_pose_left, world=giskard.api.world
+                        mapping=giskard.better_pose_left, world=giskard.client_world
                     ),
                 )
             )
@@ -283,10 +393,9 @@ class TestActionServerEvents:
         giskard.api.compile(statechart=statechart)
         giskard.api.execute()
 
-    @pytest.mark.asyncio
-    async def test_cancel_with_new_goal(self, *, giskard: PR2Tester) -> None:
+    def test_a_cancelled_run_lets_the_next_one_run(self, *, giskard: PR2Tester) -> None:
         """
-        A goal sent while another still runs replaces it.
+        A run cancelled while its motion goes on frees Giskard for the next one.
         """
         statechart = Statechart(context=giskard.api.context)
         statechart.add_node(
@@ -294,17 +403,17 @@ class TestActionServerEvents:
                 kinematic_chain=KinematicChain(
                     root=giskard.map, tip=giskard.base_footprint
                 ),
-                goal_pose=HomogeneousTransformationMatrix.from_xyz_rpy(
+                goal_pose=HomogeneousTransformationMatrix3Dimensional.from_xyz_rpy(
                     x=100, reference_frame=giskard.base_footprint
                 ),
             )
         )
-
         giskard.api.compile(statechart=statechart)
-        goal_accepted_future = giskard.api.execute_async()
-        wait_for_future_to_complete(goal_accepted_future)
-
-        await asyncio.sleep(2)
+        with ThreadPoolExecutor(max_workers=1) as pool:
+            run = pool.submit(giskard.api.execute)
+            assert wait_until(condition=lambda: giskard.giskard.motion_server.is_busy)
+            giskard.api.initiator.cancel()
+            assert type(run.exception(timeout=30)) is StatechartRunCancelledError
 
         statechart = Statechart(context=giskard.api.context)
         statechart.add_node(
@@ -313,24 +422,23 @@ class TestActionServerEvents:
                     kinematic_chain=KinematicChain(
                         root=giskard.map, tip=giskard.base_footprint
                     ),
-                    goal_pose=HomogeneousTransformationMatrix.from_xyz_rpy(
+                    goal_pose=HomogeneousTransformationMatrix3Dimensional.from_xyz_rpy(
                         y=1, reference_frame=giskard.base_footprint
                     ),
                 )
             )
         )
         statechart.add_node(node=EndMotion.when_true(node=cart_goal))
-
         giskard.api.compile(statechart=statechart)
-        goal_accepted_future = giskard.api.execute_async()
-        wait_for_future_to_complete(goal_accepted_future)
 
-        await giskard.api.get_result()
+        giskard.api.execute()
 
-    @pytest.mark.asyncio
-    async def test_interrupt(self, *, giskard: PR2Tester) -> None:
+        assert statechart.is_ended()
+
+    def test_a_cancelled_run_stops_the_motion(self, *, giskard: PR2Tester) -> None:
         """
-        Cancelling a running goal ends it with an :class:`ExecutionCanceledException`.
+        Cancelling a run ends it with a :class:`StatechartRunCancelledError`, and
+        Giskard takes part in no run any more.
         """
         statechart = Statechart(context=giskard.api.context)
         statechart.add_node(
@@ -338,32 +446,33 @@ class TestActionServerEvents:
                 kinematic_chain=KinematicChain(
                     root=giskard.map, tip=giskard.base_footprint
                 ),
-                goal_pose=HomogeneousTransformationMatrix.from_xyz_rpy(
+                goal_pose=HomogeneousTransformationMatrix3Dimensional.from_xyz_rpy(
                     x=0.5, reference_frame=giskard.base_footprint
                 ),
             )
         )
-
         giskard.api.compile(statechart=statechart)
-        goal_accepted_future = giskard.api.execute_async()
-        wait_for_future_to_complete(goal_accepted_future)
 
-        await asyncio.sleep(2)
-        wait_for_future_to_complete(giskard.api.cancel_goal_async())
+        with ThreadPoolExecutor(max_workers=1) as pool:
+            run = pool.submit(giskard.api.execute)
+            assert wait_until(condition=lambda: giskard.giskard.motion_server.is_busy)
+            giskard.api.initiator.cancel()
 
-        with pytest.raises(ExecutionCanceledException):
-            await giskard.api.get_result()
+            assert type(run.exception(timeout=30)) is StatechartRunCancelledError
+        assert wait_until(
+            condition=lambda: not giskard.giskard.motion_server.is_busy,
+            timeout=timedelta(seconds=30),
+        )
 
-    @pytest.mark.asyncio
-    async def test_a_goal_whose_client_stops_announcing_itself_is_aborted(
+    def test_a_run_whose_client_stops_announcing_itself_is_stopped(
         self, *, giskard: PR2Tester
-    ):
+    ) -> None:
         """
-        Nobody is waiting for a motion whose client died, so it is stopped instead of
-        being driven to its end.
+        Nobody is waiting for a motion whose client died, so Giskard stops it instead of
+        driving it to its end.
 
         The motion ends by itself after a while, so that a client that is not noticed
-        leaving fails this test instead of keeping the goal running forever.
+        leaving fails this test instead of keeping the run going forever.
         """
         statechart = Statechart(context=giskard.api.context)
         statechart.add_node(
@@ -371,38 +480,40 @@ class TestActionServerEvents:
                 kinematic_chain=KinematicChain(
                     root=giskard.map, tip=giskard.base_footprint
                 ),
-                goal_pose=HomogeneousTransformationMatrix.from_xyz_rpy(
+                goal_pose=HomogeneousTransformationMatrix3Dimensional.from_xyz_rpy(
                     x=0.5, reference_frame=giskard.base_footprint
                 ),
             )
         )
-        statechart.add_node(node=(give_up := CountSeconds(seconds=30)))
+        statechart.add_node(
+            node=(
+                give_up := CountSeconds(
+                    seconds=30, ticking_framework=Framework.GISKARDPY
+                )
+            )
+        )
         statechart.add_node(node=EndMotion.when_true(node=give_up))
         giskard.api.compile(statechart=statechart)
-        giskard.api.announce_presence()
-        goal_accepted_future = giskard.api.execute_async()
-        wait_for_future_to_complete(goal_accepted_future)
-        client_watchdog = giskard.giskard.motion_server.client_watchdog
-        assert wait_until(
-            lambda: client_watchdog.presence.watched_client == giskard.api.client,
-            timeout=30.0,
-        )
+        client_presence = giskard.api.initiator.presence
 
-        giskard.api.heartbeat_publisher.stop()
+        with ThreadPoolExecutor(max_workers=1) as pool:
+            pool.submit(giskard.api.execute)
+            assert wait_until(condition=lambda: giskard.giskard.motion_server.is_busy)
 
-        with pytest.raises(ClientDisconnectedError) as disconnect:
-            await giskard.api.get_result()
-        assert disconnect.value.client == giskard.api.client
+            client_presence.stop()
 
-    def test_empty_goal(self, *, giskard: PR2Tester):
-        giskard.api.compile(statechart=Statechart(context=giskard.api.context))
+            assert wait_until(
+                condition=lambda: not giskard.giskard.motion_server.is_busy,
+                timeout=timedelta(seconds=25),
+            )
+
+    def test_an_empty_statechart_is_rejected(self, *, giskard: PR2Tester) -> None:
         with pytest.raises(EmptyStatechartError):
-            giskard.api.execute()
+            giskard.api.compile(statechart=Statechart(context=giskard.api.context))
 
-    @pytest.mark.asyncio
-    async def test_world_model_modification_terminates_the_motion(
+    def test_world_model_modification_terminates_the_motion(
         self, *, giskard: PR2Tester
-    ):
+    ) -> None:
         """
         The running motion was compiled against the structure of the world, so a body
         added by another process ends it instead of being applied underneath it.
@@ -413,34 +524,35 @@ class TestActionServerEvents:
                 kinematic_chain=KinematicChain(
                     root=giskard.map, tip=giskard.base_footprint
                 ),
-                goal_pose=HomogeneousTransformationMatrix.from_xyz_rpy(
+                goal_pose=HomogeneousTransformationMatrix3Dimensional.from_xyz_rpy(
                     x=0.5, reference_frame=giskard.base_footprint
                 ),
             )
         )
 
         giskard.api.compile(statechart=statechart)
-        goal_accepted_future = giskard.api.execute_async()
-        wait_for_future_to_complete(goal_accepted_future)
 
-        await asyncio.sleep(1)
+        with ThreadPoolExecutor(max_workers=1) as pool:
+            run = pool.submit(giskard.api.execute)
+            assert wait_until(condition=lambda: giskard.giskard.motion_server.is_busy)
+            sleep(1)
 
-        giskard.add_box_to_world(
-            name="box",
-            size=(0.05, 0.01, 0.15),
-            pose=HomogeneousTransformationMatrix.from_xyz_rpy(
-                z=0.06, reference_frame=giskard.right_tip
-            ),
-            parent_link=giskard.right_tip,
-        )
+            giskard.add_box_to_world(
+                name="box",
+                size=(0.05, 0.01, 0.15),
+                pose=HomogeneousTransformationMatrix3Dimensional.from_xyz_rpy(
+                    z=0.06, reference_frame=giskard.right_tip
+                ),
+                parent_link=giskard.right_tip,
+            )
 
-        with pytest.raises(WorldModelModifiedDuringMotionError):
-            await giskard.api.get_result()
-
-        await asyncio.sleep(1)
+            assert (
+                type(run.exception(timeout=30)) is WorldModelModifiedDuringMotionError
+            )
+        sleep(1)
 
         # the modification is applied once the motion is over
-        assert giskard.api.world.get_kinematic_structure_entity_by_name("box")
+        assert giskard.client_world.get_kinematic_structure_entity_by_name(name="box")
         assert giskard.giskard.executor.context.world.get_kinematic_structure_entity_by_name(
-            "box"
+            name="box"
         )

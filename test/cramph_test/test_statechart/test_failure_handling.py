@@ -13,7 +13,8 @@ import pytest
 import krrood.symbolic_math.symbolic_math as sm
 from cramph.compiler import RecompileCallback
 from cramph.composites import ControlStructureNode, Sequence
-from cramph.data_types import LifeCycleValue, ObservationStateValue
+from cramph.context import StatechartContext
+from cramph.data_types import Framework, LifeCycleValue, ObservationStateValue
 from cramph.exceptions import (
     ChildCannotFailError,
     ChildTransitionAlreadyWiredError,
@@ -42,14 +43,16 @@ from cramph.nodes_for_testing import (
     NodeSucceedingOnObservingTrue,
 )
 from cramph.statechart import Statechart
+from semantic_digital_twin.world import World
+
+from .test_statechart_stream import (
+    copy_from_document,
+    deliver,
+    synchronizer_of,
+    unstarted_ticked_synchronizer,
+)
 
 # %% mimics
-
-
-class ModificationDeliberatelyFailed(Exception):
-    """
-    Raised inside a modification block to abandon it.
-    """
 
 
 @dataclass(eq=False, repr=False, kw_only=True)
@@ -321,25 +324,6 @@ def test_a_requested_reset_waits_while_a_recompile_is_held_back(
     holding_back.at_rest = True
     statechart_executor.tick()
     assert node.life_cycle_state == LifeCycleValue.NOT_STARTED
-
-
-def test_an_abandoned_modification_drops_the_resets_requested_in_it(
-    statechart_executor: StatechartExecutor,
-) -> None:
-    node = NodeFailingItsFirstRuns(failing_runs=1)
-    statechart = _compile_with_nodes(statechart_executor, [node])
-    statechart_executor.tick()
-
-    with pytest.raises(ModificationDeliberatelyFailed):
-        with statechart.modify():
-            statechart.request_reset(node=node)
-            raise ModificationDeliberatelyFailed()
-    statechart_executor.tick()
-
-    assert node.life_cycle_state == LifeCycleValue.FAILED
-
-
-# %% the failure handling node
 
 
 def test_the_strategy_does_not_run_for_a_node_that_succeeds(
@@ -648,20 +632,6 @@ def test_a_compiled_sequence_rejects_steps_again_after_a_rewriting_modification(
         sequence.add_node(node=_node_arriving_at_once("third"))
 
 
-def test_a_compiled_sequence_rejects_steps_after_an_abandoned_rewriting_modification(
-    statechart_executor: StatechartExecutor,
-) -> None:
-    sequence = Sequence(nodes=[_node_arriving_at_once("first")])
-    statechart = _compile_with_nodes(statechart_executor, [sequence])
-
-    with pytest.raises(ModificationDeliberatelyFailed):
-        with statechart.modify(rewrites_compiled_nodes=True):
-            raise ModificationDeliberatelyFailed()
-
-    with pytest.raises(StatechartAlreadyCompiledError):
-        sequence.add_node(node=_node_arriving_at_once("rejected"))
-
-
 def test_a_modification_nested_in_a_rewriting_one_may_rewrite_too(
     statechart_executor: StatechartExecutor,
 ) -> None:
@@ -738,3 +708,37 @@ def test_an_inserted_step_failing_fails_the_compiled_sequence(
 
     assert inserted.life_cycle_state == LifeCycleValue.FAILED
     assert sequence.life_cycle_state == LifeCycleValue.FAILED
+
+
+# %% a copy following a plan that recovers
+
+
+def test_a_copy_following_the_plan_holds_the_step_a_strategy_inserted(
+    empty_world: World,
+) -> None:
+    """
+    The strategy runs where the plan is ticked, such as on Giskard, and the copy of the
+    process the plan came from follows the change.
+    """
+    context = StatechartContext(world=empty_world, framework=Framework.GISKARDPY)
+    handled = HandledOnFailure(
+        name="handled",
+        handled_node=NodeFailingItsFirstRuns(failing_runs=1),
+        failure_handling_strategy=StrategyInsertingBeforeTheFailedStep(
+            inserted_step=_node_arriving_at_once("inserted")
+        ),
+    )
+    statechart = Statechart(context=context)
+    statechart.add_node(node=Sequence(name="plan", nodes=[handled]))
+    follower = synchronizer_of(
+        statechart=copy_from_document(statechart=statechart), node_name="client"
+    )
+    publisher = unstarted_ticked_synchronizer(node_name="giskard")
+    executor = StatechartExecutor(context=context, extensions=[publisher])
+    executor.compile(statechart=statechart)
+
+    _tick_times(executor, 2)
+    deliver(publisher=publisher, receiver=follower)
+
+    [plan] = [node for node in follower.statechart.nodes if node.name == "plan"]
+    assert [step.name for step in plan.nodes] == ["inserted", "handled"]

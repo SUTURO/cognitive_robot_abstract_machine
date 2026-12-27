@@ -5,6 +5,9 @@ Keypoint rules for raised arms and waving hands.
 from __future__ import annotations
 
 # %% Imports
+from dataclasses import dataclass, field
+from robokudo.datastructures.annotator_descriptor import AnnotatorDescriptor
+from robokudo.datastructures.annotator_parameters import AnnotatorParameters
 import copy
 from timeit import default_timer
 
@@ -29,7 +32,46 @@ if TYPE_CHECKING:
 # %% waving and arm raising rule
 
 
-class HumanWavingAnnotator(BaseAnnotator):
+@dataclass(kw_only=True)
+class HumanWavingAnnotatorParameters(AnnotatorParameters):
+    """
+    Thresholds of the waving and arm raising rule.
+    """
+    raise_on_failure: bool = False
+    """
+    Whether a failure raises an error.
+    """
+    keypoint_confidence_threshold: float = 0.7
+    """
+    Confidence a wrist keypoint has to exceed for the rule to trust it.
+    """
+    check_activity: bool = False
+    """
+    Whether only the persons the CLIP activity annotator found without
+    gesture are decided.
+    """
+    waving_decision_factor: float = 0.2
+    """
+    Share of the vertical distance between eye and shoulder by which a wrist
+    has to be above eye level to wave, or above shoulder level to raise the
+    arm.
+    """
+
+
+@dataclass(kw_only=True)
+class HumanWavingAnnotatorDescriptor(AnnotatorDescriptor[HumanWavingAnnotatorParameters]):
+    """
+    Configuration of the waving and arm raising rule.
+    """
+    parameters: HumanWavingAnnotatorParameters = field(
+        default_factory=HumanWavingAnnotatorParameters.from_defaults
+    )
+    """
+    The settings of :class:`HumanWavingAnnotator`, starting from the application defaults.
+    """
+
+
+class HumanWavingAnnotator(BaseAnnotator[HumanWavingAnnotatorDescriptor]):
     """
     Annotates every person whose image keypoints show a raised arm or a waving hand.
 
@@ -38,58 +80,16 @@ class HumanWavingAnnotator(BaseAnnotator):
     of the person is checked first.
     """
 
-    class Descriptor(BaseAnnotator.Descriptor):
-        """
-        Configuration of the waving and arm raising rule.
-        """
-
-        class Parameters:
-            """
-            Thresholds of the waving and arm raising rule.
-            """
-
-            def __init__(self) -> None:
-                """
-                Start with the default thresholds of the raising and waving rules.
-                """
-                self.raise_on_failure: bool = False
-                """
-                Whether a failure raises an error.
-                """
-                self.keypoint_confidence_threshold: float = 0.7
-                """
-                Confidence a wrist keypoint has to exceed for the rule to trust it.
-                """
-                self.check_activity: bool = False
-                """
-                Whether only the persons the CLIP activity annotator found without
-                gesture are decided.
-                """
-
-                self.waving_decision_factor: float = 0.2
-                """
-                Share of the vertical distance between eye and shoulder by which a wrist
-                has to be above eye level to wave, or above shoulder level to raise the
-                arm.
-                """
-
-        parameters = (
-            Parameters()
-        )  # overwrite the parameters explicitly to enable auto-completion
-        """
-        Default parameters on the class. Each descriptor instance gets its own copy.
-        """
-
     def __init__(
         self,
         name: str = "HumanWavingAnnotator",
-        descriptor: HumanWavingAnnotator.Descriptor | None = None,
+        descriptor: HumanWavingAnnotatorDescriptor | None = None,
     ) -> None:
         """
         :param name: Name of this annotator in the tree.
         :param descriptor: Configuration of this annotator.
         """
-        super().__init__(name, descriptor)
+        super().__init__(name=name, descriptor=descriptor)
         self.color: np.ndarray | None = None
         """
         The color image of the last update.
@@ -109,10 +109,10 @@ class HumanWavingAnnotator(BaseAnnotator):
         """
         start_timer = default_timer()
 
-        self.color = self.get_cas().get(CASViews.COLOR_IMAGE)
-        self.cloud = self.get_cas().get(CASViews.CLOUD)
+        self.color = self.get_cas().get(view_name=CASViews.COLOR_IMAGE)
+        self.cloud = self.get_cas().get(view_name=CASViews.CLOUD)
 
-        human_hypotheses = self.get_cas().filter_annotations_by_type(HumanHypothesis)
+        human_hypotheses = self.get_cas().filter_annotations_by_type(type_to_include=HumanHypothesis)
 
         if self.descriptor.parameters.check_activity:
             human_hypotheses = [
@@ -135,7 +135,7 @@ class HumanWavingAnnotator(BaseAnnotator):
 
         for human_hypothesis in human_hypotheses:
             keypoint_annotations = CAS.filter_by_type(
-                KeypointAnnotation, human_hypothesis.annotations
+                type_to_include=KeypointAnnotation, input_list=human_hypothesis.annotations
             )
             image_keypoint_annotations = [
                 annotation
@@ -166,8 +166,8 @@ class HumanWavingAnnotator(BaseAnnotator):
                 activity.source = self.get_class_name()
                 human_hypothesis.annotations.append(activity)
 
-        self.get_annotator_output_struct().set_geometries(visualization_geometries)
-        self.get_annotator_output_struct().set_image(copy.deepcopy(self.color))
+        self.get_annotator_output_struct().set_geometries(geometries=visualization_geometries)
+        self.get_annotator_output_struct().set_image(img=copy.deepcopy(self.color))
 
         end_timer = default_timer()
         self.feedback_message = f"Processing took {(end_timer - start_timer):.4f}s"

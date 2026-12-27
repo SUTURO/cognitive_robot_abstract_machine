@@ -9,7 +9,9 @@ import numpy as np
 import pytest
 from py_trees.common import Status
 from robokudo.annotators.clip_annotator import CLIPAnnotator
-from robokudo.annotators.cluster_pose_bb import ClusterPoseBBAnnotator
+from robokudo.annotators.cluster_pose_bounding_box import (
+    ClusterPoseBoundingBoxAnnotator,
+)
 from robokudo.annotators.gpsr.belief_state import BeliefEntry, EntityType
 from robokudo.annotators.gpsr.generate_all_annotations import GenerateAllQueryResult
 from robokudo.annotators.gpsr.type_mapping_annotator import TypeMappingAnnotator
@@ -21,7 +23,9 @@ from robokudo.types.annotation import (
     SemanticColor,
 )
 from robokudo.types.cv import BoundingBox3D
-from krrood_spatial_math.spatial_types import HomogeneousTransformationMatrix
+from krrood_spatial_math.spatial_types import (
+    HomogeneousTransformationMatrix3Dimensional,
+)
 from typing_extensions import TYPE_CHECKING
 
 from ._gpsr_scene import GpsrScene
@@ -38,7 +42,7 @@ def tilted_camera_scene() -> GpsrScene:
         component of its orientation differs from the others.
     """
     return GpsrScene(
-        world_T_camera=HomogeneousTransformationMatrix.from_xyz_rpy(
+        world_T_camera=HomogeneousTransformationMatrix3Dimensional.from_xyz_rpy(
             roll=0.3, pitch=0.5, yaw=0.9
         )
     )
@@ -186,7 +190,7 @@ def test_position_is_answered_in_the_map() -> None:
     Position is answered in the map.
     """
     scene = GpsrScene(
-        world_T_camera=HomogeneousTransformationMatrix.from_xyz_rpy(x=3.0, y=1.0)
+        world_T_camera=HomogeneousTransformationMatrix3Dimensional.from_xyz_rpy(x=3.0, y=1.0)
     )
     annotator = GenerateAllQueryResult()
     scene.place_in_pipeline(annotator)
@@ -210,7 +214,7 @@ def test_pose_is_answered_in_the_map() -> None:
     Pose is answered in the map.
     """
     scene = GpsrScene(
-        world_T_camera=HomogeneousTransformationMatrix.from_xyz_rpy(x=3.0, y=1.0)
+        world_T_camera=HomogeneousTransformationMatrix3Dimensional.from_xyz_rpy(x=3.0, y=1.0)
     )
     annotator = GenerateAllQueryResult()
     scene.place_in_pipeline(annotator)
@@ -218,7 +222,7 @@ def test_pose_is_answered_in_the_map() -> None:
         PoseAnnotation(
             translation=[1.0, 0.0, 2.0],
             rotation=[0.0, 0.0, 1.0, 0.0],
-            source=ClusterPoseBBAnnotator.__name__,
+            source=ClusterPoseBoundingBoxAnnotator.__name__,
         )
     )
 
@@ -229,7 +233,7 @@ def test_pose_is_answered_in_the_map() -> None:
     position = pose.pose.position
     assert (position.x, position.y, position.z) == pytest.approx((4.0, 1.0, 2.0))
     assert pose.header.frame_id == "map"
-    assert list(object_designator.pose_source) == [ClusterPoseBBAnnotator.__name__]
+    assert list(object_designator.pose_source) == [ClusterPoseBoundingBoxAnnotator.__name__]
 
 
 def test_position_is_answered_with_the_orientation_of_the_camera() -> None:
@@ -257,14 +261,14 @@ def test_pose_orientation_is_answered_in_the_map() -> None:
     scene = tilted_camera_scene()
     annotator = GenerateAllQueryResult()
     scene.place_in_pipeline(annotator)
-    camera_T_object = HomogeneousTransformationMatrix.from_xyz_quaternion(
+    camera_T_object = HomogeneousTransformationMatrix3Dimensional.from_xyz_quaternion(
         pos_x=1.0, pos_z=2.0, quat_z=1.0, quat_w=0.0
     )
     scene.add_object(
         PoseAnnotation(
             translation=[1.0, 0.0, 2.0],
             rotation=[0.0, 0.0, 1.0, 0.0],
-            source=ClusterPoseBBAnnotator.__name__,
+            source=ClusterPoseBoundingBoxAnnotator.__name__,
         )
     )
 

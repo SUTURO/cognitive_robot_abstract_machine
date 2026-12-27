@@ -12,29 +12,63 @@ This module provides an annotator for:
    Depth values are expected to be in millimeters.
 """
 
+# %% Imports
 from __future__ import annotations
 
-# %% Imports
+import logging
+from dataclasses import dataclass, field
 from enum import StrEnum
 from timeit import default_timer
 
 import cv2
 import numpy
 import open3d
+
 from py_trees.common import Status
 from typing_extensions import TYPE_CHECKING
 
 from robokudo.annotators.core import BaseAnnotator
 from robokudo.cas import CASViews
-from robokudo.exceptions import ColorToDepthRatioMissing
+from robokudo.datastructures.annotator_descriptor import AnnotatorDescriptor
+from robokudo.datastructures.annotator_parameters import AnnotatorParameters
 from robokudo.io.camera_model_adapters import Open3DCameraModelAdapter
 from robokudo.utils.cv_helper import get_scaled_color_image_for_depth_image
 
 if TYPE_CHECKING:
     import numpy.typing as npt
 
+logger = logging.getLogger(__name__)
 
-class ImagePreprocessorAnnotator(BaseAnnotator):
+
+# %% ImagePreprocessor parameters
+
+
+@dataclass(kw_only=True)
+class ImagePreprocessorParameters(AnnotatorParameters):
+    """Parameters for configuring preprocessing."""
+
+    depth_truncation: float = 9.0
+    """Maximum depth distance in meters, points beyond are discarded from cloud creation"""
+
+
+# %% ImagePreprocessor descriptor
+
+
+@dataclass(kw_only=True)
+class ImagePreprocessorDescriptor(AnnotatorDescriptor[ImagePreprocessorParameters]):
+    """Declarative configuration of :class:`ImagePreprocessorAnnotator`."""
+
+    parameters: ImagePreprocessorParameters = field(
+        default_factory=ImagePreprocessorParameters.from_defaults
+    )
+    """Effective settings initialized from application and annotator defaults."""
+
+
+# %% ImagePreprocessor annotator
+
+
+@dataclass(kw_only=True, eq=False)
+class ImagePreprocessorAnnotator(BaseAnnotator[ImagePreprocessorDescriptor]):
     """
     RGB-D image preprocessor and point cloud generator.
 
@@ -49,6 +83,15 @@ class ImagePreprocessorAnnotator(BaseAnnotator):
        Requires properly configured camera intrinsics and color-to-depth ratio.
     """
 
+    color: npt.NDArray | None = field(default=None, init=False, repr=False)
+    """Optional color image currently being worked with"""
+
+    depth: npt.NDArray | None = field(default=None, init=False, repr=False)
+    """Optional depth image currently being worked with"""
+
+    display_mode: ImagePreprocessorAnnotator.ViewMode = field(init=False, repr=False)
+    """The display mode to use (color or depth)"""
+
     class ViewMode(StrEnum):
         """
         Visualization mode enumeration.
@@ -57,53 +100,12 @@ class ImagePreprocessorAnnotator(BaseAnnotator):
         COLOR = "color"
         DEPTH = "depth"
 
-    class Descriptor(BaseAnnotator.Descriptor):
-        """
-        Configuration descriptor for image preprocessing.
-        """
-
-        class Parameters:
-            """
-            Parameters for configuring preprocessing.
-            """
-
-            def __init__(self) -> None:
-                self.depth_trunc: float = 9.0
-                """
-                Maximum depth distance in meters, points beyond are discarded from cloud creation
-                """
-
-        # Overwrite the parameters explicitly to enable auto-completion
-        parameters = Parameters()
-
-    def __init__(
-        self,
-        name: str = "ImagePreprocessor",
-        descriptor: ImagePreprocessorAnnotator.Descriptor | None = None,
-    ) -> None:
-        """
-        Initialize the image preprocessor.
-
-        :param name: Name of this annotator instance
-        :param descriptor: Configuration descriptor
-        """
-        super().__init__(name, descriptor)
+    def __post_init__(self) -> None:
+        """Initialize annotator resources after :meth:`robokudo.annotators.core.BaseAnnotator.__post_init__`."""
+        super().__post_init__()
         self.rk_logger.debug("%s.__init__()" % self.__class__.__name__)
 
-        self.color: npt.NDArray | None = None
-        """
-        Optional color image currently being worked with
-        """
-
-        self.depth: npt.NDArray | None = None
-        """
-        Optional depth image currently being worked with
-        """
-
         self.display_mode: ImagePreprocessorAnnotator.ViewMode = self.ViewMode.COLOR
-        """
-        The display mode to use (color or depth)
-        """
 
     def update(self) -> Status:
         """
@@ -122,8 +124,8 @@ class ImagePreprocessorAnnotator(BaseAnnotator):
         """
         start_timer = default_timer()
 
-        self.depth = self.get_cas().get(CASViews.DEPTH_IMAGE)
-        self.color = self.get_cas().get(CASViews.COLOR_IMAGE)
+        self.depth = self.get_cas().get(view_name=CASViews.DEPTH_IMAGE)
+        self.color = self.get_cas().get(view_name=CASViews.COLOR_IMAGE)
         cas = self.get_cas()
         color_to_depth_ratio = cas.color_to_depth_ratio
         pointcloud_camera_model = (
@@ -133,13 +135,13 @@ class ImagePreprocessorAnnotator(BaseAnnotator):
             )
         )
         self.camera_intrinsics = Open3DCameraModelAdapter.to_intrinsic(
-            pointcloud_camera_model
+            camera_model=pointcloud_camera_model
         )
 
         if self.display_mode is self.ViewMode.DEPTH:
-            self.get_annotator_output_struct().set_image(self.depth)
+            self.get_annotator_output_struct().set_image(img=self.depth)
         else:
-            self.get_annotator_output_struct().set_image(self.color)
+            self.get_annotator_output_struct().set_image(img=self.color)
 
         resized_color = None
         resized_color = get_scaled_color_image_for_depth_image(
@@ -157,7 +159,7 @@ class ImagePreprocessorAnnotator(BaseAnnotator):
             open3d_color_image,
             open3d_depth_image,
             convert_rgb_to_intensity=False,
-            depth_trunc=self.descriptor.parameters.depth_trunc,
+            depth_trunc=self.descriptor.parameters.depth_truncation,
         )
 
         cloud = open3d.geometry.PointCloud.create_from_rgbd_image(
@@ -166,16 +168,16 @@ class ImagePreprocessorAnnotator(BaseAnnotator):
 
         cas.pointcloud_camera_model = pointcloud_camera_model
 
-        self.get_cas().set_ref(CASViews.CLOUD, cloud)
+        self.get_cas().set_ref(view_name=CASViews.CLOUD, value=cloud)
         self.get_annotator_output_struct().set_geometries(
-            cloud
+            geometries=cloud
         )  # the visualizer can only show non-NaN pointclouds
 
         end_timer = default_timer()
         self.feedback_message = f"Processing took {(end_timer - start_timer):.4f}s"
         return Status.SUCCESS
 
-    def key_callback(self, key: int) -> None:
+    def key_callback(self, *, key: int) -> None:
         """
         Handle keyboard input for view mode switching.
 

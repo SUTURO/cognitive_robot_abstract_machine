@@ -30,7 +30,10 @@ from cramph.composites import Parallel, Sequence
 from cramph.statechart import Statechart
 from giskardpy.motion_statechart.tasks.drive_tasks import StraightLineBaseGoal
 from giskardpy.motion_statechart.tasks.joint_tasks import JointPositionList
-from krrood_spatial_math.spatial_types import HomogeneousTransformationMatrix, Pose2D
+from krrood_spatial_math.spatial_types import (
+    HomogeneousTransformationMatrix3Dimensional,
+)
+from krrood_spatial_math.spatial_types_2_dimensional import Pose2Dimensional
 from semantic_digital_twin.collision_checking.collision_rules import (
     AllowCollisionBetweenGroups,
 )
@@ -86,8 +89,8 @@ class KitchenNavigationDemonstration(RobotDemonstration):
     Whether the events of this run are segmented; there is nothing to segment here.
     """
 
-    robot_start: HomogeneousTransformationMatrix = field(
-        default_factory=lambda: HomogeneousTransformationMatrix.from_xyz_rpy(x=0, y=0)
+    robot_start: HomogeneousTransformationMatrix3Dimensional = field(
+        default_factory=lambda: HomogeneousTransformationMatrix3Dimensional.from_xyz_rpy(x=0, y=0)
     )
     """
     Where the HSR stands before the plan begins.
@@ -135,8 +138,8 @@ class KitchenNavigationDemonstration(RobotDemonstration):
             odometry_T_robot_start=self.robot_start,
         )
 
-    def is_scene_populated(self, world: World) -> bool:
-        return world.is_kinematic_structure_entity_in_world_by_name("sofa")
+    def is_scene_populated(self, *, world: World) -> bool:
+        return world.is_kinematic_structure_entity_in_world_by_name(name="sofa")
 
     def acquire_world(self) -> World:
         """
@@ -144,36 +147,36 @@ class KitchenNavigationDemonstration(RobotDemonstration):
         whole HSR may touch the kitchen's floors.
         """
         world = super().acquire_world()
-        [robot] = world.get_semantic_annotations_by_type(self.used_robot)
+        [robot] = world.get_semantic_annotations_by_type(semantic_annotation_type=self.used_robot)
         with world.modify_world():
             world.collision_manager.add_ignore_collision_rule(
-                AllowCollisionBetweenGroups(
+                rule=AllowCollisionBetweenGroups(
                     body_group_a=robot.bodies_with_collision,
                     body_group_b=[
                         floor.root
-                        for floor in world.get_semantic_annotations_by_type(Floor)
+                        for floor in world.get_semantic_annotations_by_type(semantic_annotation_type=Floor)
                     ],
                 )
             )
         return world
 
-    def build_context_extensions(self, world: World) -> list[ContextExtension]:
+    def build_context_extensions(self, *, world: World) -> list[ContextExtension]:
         return [
             RobotAccess(
-                robot=world.get_semantic_annotations_by_type(self.used_robot)[0]
+                robot=world.get_semantic_annotations_by_type(semantic_annotation_type=self.used_robot)[0]
             )
         ]
 
-    def build_statechart(self, context: StatechartContext) -> Statechart:
+    def build_statechart(self, *, context: StatechartContext) -> Statechart:
         robot = context.require_extension(extension_type=RobotAccess).robot
-        goal = Pose2D.from_xy_yaw(
+        goal = Pose2Dimensional.from_xy_yaw(
             x=self.goal_x,
             y=self.goal_y,
             yaw=self.goal_yaw,
             reference_frame=context.world.root,
         )
         head_forward = JointState(
-            connections=[context.world.get_connection_by_name(HSRBJoint.HEAD_PAN)],
+            connections=[context.world.get_connection_by_name(name=HSRBJoint.HEAD_PAN)],
             target_values=[0.0],
         )
         statechart = Statechart(context=context)
@@ -193,7 +196,7 @@ class KitchenNavigationDemonstration(RobotDemonstration):
                     PathPlanningNavigateAction(
                         start=goal,
                         obstacle_clearance=self.obstacle_clearance,
-                        planar_goal_pose=Pose2D.from_xy_yaw(
+                        planar_goal_pose=Pose2Dimensional.from_xy_yaw(
                             x=self.second_goal_x,
                             y=self.second_goal_y,
                             yaw=self.goal_yaw,

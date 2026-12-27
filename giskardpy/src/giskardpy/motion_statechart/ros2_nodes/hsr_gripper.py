@@ -8,21 +8,18 @@ serves.
 from __future__ import annotations
 
 import logging
-from dataclasses import dataclass, field
+from dataclasses import dataclass
 
 from builtin_interfaces.msg import Duration
 from control_msgs.action import FollowJointTrajectory
-from rclpy.task import Future
 from trajectory_msgs.msg import JointTrajectoryPoint
 
-from cramph.data_types import ObservationStateValue
 from cramph.node import StatechartNode
 from giskardpy.motion_statechart.ros2_nodes.action_servers import ActionServerTask
 from giskardpy.motion_statechart.tasks.gripper import (
     MoveFingers,
     MovesGripperToConfiguration,
 )
-from krrood.patterns.called_positionally import called_positionally
 from semantic_digital_twin.datastructures.robots.gripper_configuration import (
     GripperConfiguration,
 )
@@ -39,12 +36,7 @@ logger = logging.getLogger(__name__)
 
 @dataclass(eq=False, repr=False, kw_only=True)
 class HSRBGripperTrajectoryTask(
-    ActionServerTask[
-        FollowJointTrajectory,
-        FollowJointTrajectory.Goal,
-        FollowJointTrajectory.Result,
-        FollowJointTrajectory.Feedback,
-    ],
+    ActionServerTask[FollowJointTrajectory],
     MovesGripperToConfiguration,
 ):
     """
@@ -52,12 +44,6 @@ class HSRBGripperTrajectoryTask(
     ``control_msgs/FollowJointTrajectory`` action of its gripper controller.
     """
 
-    message_type: type[FollowJointTrajectory] = field(
-        default=FollowJointTrajectory, kw_only=True
-    )
-    """
-    The ROS2 action interface type.
-    """
 
     target_position: float
     """
@@ -67,16 +53,6 @@ class HSRBGripperTrajectoryTask(
     movement_duration: float = 1.0
     """
     How long the hand takes to reach :attr:`target_position`, in seconds.
-    """
-
-    _goal_accepted: bool = field(init=False, default=False)
-    """
-    Whether the server accepted the goal last sent.
-    """
-
-    _done: bool = field(init=False, default=False)
-    """
-    Whether the server answered the goal last sent, by rejecting it or with a result.
     """
 
     @classmethod
@@ -99,10 +75,10 @@ class HSRBGripperTrajectoryTask(
                 finger_stall_minimum_time=finger_stall_minimum_time,
                 tolerate_finger_stall=tolerate_finger_stall,
             )
-        hand_motor = end_effector._world.get_connection_by_name(HSRBJoint.HAND_MOTOR)
+        hand_motor = end_effector._world.get_connection_by_name(name=HSRBJoint.HAND_MOTOR)
         return cls(
             action_topic=HSRBActionServer.GRIPPER_TRAJECTORY.value,
-            target_position=configuration.joint_state.target_value(hand_motor),
+            target_position=configuration.joint_state.target_value(connection=hand_motor),
         )
 
     def build_action_goal(self) -> None:
@@ -118,50 +94,18 @@ class HSRBGripperTrajectoryTask(
                 ),
             )
         ]
-        self._goal_accepted = False
-        self._done = False
 
-    @called_positionally
-    def goal_response_callback(self, future: Future) -> None:
+    def is_goal_reached(self, *, result: FollowJointTrajectory.Result) -> bool:
         """
-        Differs from :meth:`ActionServerTask.goal_response_callback` in recording
-        whether the server accepted the goal.
+        :return: Whether the server reported the hand at the goal, or held short of it by
+            what the hand closed on.
         """
-        goal_handle = future.result()
-        if not goal_handle.accepted:
-            logger.error("HSRB hand goal rejected by its trajectory server")
-            self._done = True
-            return
-        self._goal_accepted = True
-        result_future = goal_handle.get_result_async()
-        result_future.add_done_callback(self.result_callback)
-
-    @called_positionally
-    def result_callback(self, future: Future) -> None:
-        """
-        Differs from :meth:`ActionServerTask.result_callback` in marking the goal as
-        answered.
-        """
-        super().result_callback(future=future)
-        self._done = True
-        logger.info(
-            f"HSRB hand trajectory finished with error code "
-            f"{self._result.result.error_code}"
-        )
-
-    def on_tick(self) -> ObservationStateValue:
-        """
-        :return: ``TRUE`` once the server reported the hand at the goal or held short of
-            it by what it closed on, ``FALSE`` once it rejected the goal or reported any
-            other error, and ``UNKNOWN`` until it answered.
-        """
-        if not self._done:
-            return ObservationStateValue.UNKNOWN
-        if not self._goal_accepted:
-            return ObservationStateValue.FALSE
-        if self._result.result.error_code in (
+        reached = result.error_code in (
             FollowJointTrajectory.Result.SUCCESSFUL,
             FollowJointTrajectory.Result.GOAL_TOLERANCE_VIOLATED,
-        ):
-            return ObservationStateValue.TRUE
-        return ObservationStateValue.FALSE
+        )
+        if not reached:
+            logger.error(
+                f"HSRB hand trajectory failed with error code {result.error_code}"
+            )
+        return reached

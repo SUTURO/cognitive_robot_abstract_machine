@@ -5,6 +5,8 @@ The GPSR subtree that detects, classifies and stores faces.
 from __future__ import annotations
 
 # %% Imports
+from robokudo.annotators.gpsr.face_classification import FaceClassificationDescriptor
+from robokudo.annotators.gpsr.store_unknown_faces import StoreFacesDescriptor
 import os
 from pathlib import Path
 import py_trees
@@ -45,7 +47,7 @@ class Subtree(robokudo.analysis_engine.SubtreeInterface):
         :param name: Name of this subtree.
         :return: The sequence of the face route.
         """
-        face_classification_descriptor = FaceClassification.Descriptor()
+        face_classification_descriptor = FaceClassificationDescriptor()
         face_directory = self.face_directory
         if face_directory is None:
             face_directory = Path.home() / ".local" / "share" / "robokudo" / "faces"
@@ -62,13 +64,13 @@ class Subtree(robokudo.analysis_engine.SubtreeInterface):
         face_classification_descriptor.parameters.file_names = file_names
         face_classification_descriptor.parameters.labels = labels
 
-        store_faces_descriptor = StoreFaces.Descriptor()
+        store_faces_descriptor = StoreFacesDescriptor()
         store_faces_descriptor.parameters.face_directory = face_directory
         store_faces_descriptor.parameters.padding = 5
 
         face_classifier = FaceClassification(descriptor=face_classification_descriptor)
 
-        sequence = py_trees.composites.Sequence("subtree_faces", memory=True)
+        sequence = py_trees.composites.Sequence(name="subtree_faces", memory=True)
         sequence.add_children(
             [
                 FaceDetector(),

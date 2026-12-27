@@ -33,7 +33,7 @@ class MarkedRegionImage:
     """
 
     region: Rect = field(
-        default_factory=lambda: Rect.from_corner_points(100, 50, 400, 450)
+        default_factory=lambda: Rect.from_corner_points(x1=100, y1=50, x2=400, y2=450)
     )
     """
     The region to be marked.

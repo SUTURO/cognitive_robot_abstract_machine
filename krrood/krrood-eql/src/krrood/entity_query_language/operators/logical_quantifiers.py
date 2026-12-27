@@ -10,10 +10,10 @@ from __future__ import annotations
 import uuid
 import weakref
 from abc import ABC, abstractmethod
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from functools import cached_property
 
-from typing_extensions import Iterable
+from typing_extensions import Iterable, Iterator
 
 from krrood.entity_query_language.core.base_expressions import (
     Operand,
@@ -29,6 +29,91 @@ from krrood.entity_query_language.query.query import Query
 from krrood.entity_query_language.utils import (
     cartesian_product_while_passing_the_bindings_around,
 )
+
+
+# %% occurrences in a quantifier's enclosing query
+
+
+@dataclass(kw_only=True, frozen=True)
+class ExpressionOccurrence:
+    """
+    One place an expression occurs in the enclosing query of a quantifier, as that query
+    is walked to find the quantifier's outer-visible variables.
+    """
+
+    expression: SymbolicExpression
+    """
+    The expression that occurs.
+    """
+
+    is_inside_quantifier: bool
+    """
+    Whether the occurrence is inside the quantifier whose outer-visible variables are
+    being found.
+    """
+
+    variables_of_enclosing_quantifiers: tuple[SymbolicExpression, ...] = ()
+    """
+    The variables of the other quantifiers this occurrence is nested in.
+    """
+
+    @property
+    def key(self) -> tuple[uuid.UUID, bool, tuple[uuid.UUID, ...]]:
+        """
+        What tells this occurrence apart from the other occurrences of its expression.
+        """
+        return (
+            self.expression._id_,
+            self.is_inside_quantifier,
+            tuple(
+                variable._id_ for variable in self.variables_of_enclosing_quantifiers
+            ),
+        )
+
+    def depends_on_an_enclosing_quantifier(self) -> bool:
+        """
+        :return: Whether the expression contains the variable of another quantifier it
+            is nested in, which binds that variable itself.
+        """
+        return any(
+            self.expression._contains_(expression=variable)
+            for variable in self.variables_of_enclosing_quantifiers
+        )
+
+    def occurrence_of(
+        self, *, expression: SymbolicExpression, is_inside_quantifier: bool
+    ) -> ExpressionOccurrence:
+        """
+        :param expression: An expression nested directly in this occurrence.
+        :param is_inside_quantifier: Whether it is inside the quantifier being looked
+            at.
+        :return: The occurrence of *expression* there.
+        """
+        variables = self.variables_of_enclosing_quantifiers
+        if isinstance(self.expression, QuantifiedConditional):
+            variables = (*variables, self.expression.variable)
+        return ExpressionOccurrence(
+            expression=expression,
+            is_inside_quantifier=is_inside_quantifier,
+            variables_of_enclosing_quantifiers=variables,
+        )
+
+    def child_occurrences(self) -> list[ExpressionOccurrence]:
+        """
+        :return: The occurrences of the children of the expression, in order. A nested
+            query is a scope of its own, so it has none.
+        """
+        if isinstance(self.expression, Query):
+            return []
+        return [
+            self.occurrence_of(
+                expression=child, is_inside_quantifier=self.is_inside_quantifier
+            )
+            for child in self.expression._children_
+        ]
+
+
+# %% quantifiers
 
 
 @dataclass(kw_only=True, eq=False, repr=False)
@@ -124,31 +209,47 @@ class QuantifiedConditional(LogicalBinaryOperator, ABC):
             return ()
         inside_this_quantifier: dict[uuid.UUID, SymbolicExpression] = {}
         ids_outside_this_quantifier = set()
-        visited_occurrences = set()
-        stack = [(child, False) for child in reversed(scope._children_)]
-        while stack:
-            expression, is_inside = stack.pop()
-            if (expression._id_, is_inside) in visited_occurrences:
-                continue
-            visited_occurrences.add((expression._id_, is_inside))
-            if expression._id_ == self._id_:
-                stack.extend([(self.condition, True), (self.variable, True)])
-                continue
-            if is_inside:
+        for occurrence in self._occurrences_in_(scope=scope):
+            expression = occurrence.expression
+            if occurrence.is_inside_quantifier:
                 inside_this_quantifier.setdefault(expression._id_, expression)
-            else:
+            elif not occurrence.depends_on_an_enclosing_quantifier():
                 ids_outside_this_quantifier.add(expression._id_)
-            # A nested query is a scope of its own, so its variables are not entered.
-            if not isinstance(expression, Query):
-                stack.extend(
-                    (child, is_inside) for child in reversed(expression._children_)
-                )
         return tuple(
             expression
             for expression_id, expression in inside_this_quantifier.items()
             if isinstance(expression, Selectable)
             and expression_id in ids_outside_this_quantifier
         )
+
+    def _occurrences_in_(self, *, scope: Query) -> Iterator[ExpressionOccurrence]:
+        """
+        :param scope: The query enclosing this quantifier.
+        :return: Every occurrence of an expression in *scope*, depth first, apart from
+            this quantifier itself, whose condition and variable are inside it.
+        """
+        visited_keys = set()
+        stack = [
+            ExpressionOccurrence(expression=child, is_inside_quantifier=False)
+            for child in reversed(scope._children_)
+        ]
+        while stack:
+            occurrence = stack.pop()
+            if occurrence.key in visited_keys:
+                continue
+            visited_keys.add(occurrence.key)
+            if occurrence.expression._id_ == self._id_:
+                stack.extend(
+                    ExpressionOccurrence(
+                        expression=expression,
+                        is_inside_quantifier=True,
+                        variables_of_enclosing_quantifiers=occurrence.variables_of_enclosing_quantifiers,
+                    )
+                    for expression in (self.condition, self.variable)
+                )
+                continue
+            yield occurrence
+            stack.extend(reversed(occurrence.child_occurrences()))
 
     def _enclosing_query_(self) -> Query | None:
         """
@@ -311,3 +412,132 @@ class Exists(QuantifiedConditional):
                 child=self.condition, sources=variable_result
             )
         )
+
+
+# %% distinct elements of a collection
+
+
+@dataclass(kw_only=True)
+class QuantifiedElement:
+    """
+    One element that :class:`ExistsDistinctElements` looks for in its collection.
+    """
+
+    variable: Selectable
+    """
+    The variable ranging over the elements of the collection.
+    """
+
+    condition: SymbolicExpression | None
+    """
+    The condition the element satisfies; ``None`` for an element any element of the
+    collection stands for.
+    """
+
+
+@dataclass(kw_only=True)
+class DistinctElementAssignment:
+    """
+    The search for an assignment of distinct elements of a collection to the elements
+    looked for, each to one that satisfies its condition, as a bipartite matching found
+    by augmenting paths.
+    """
+
+    candidate_positions: list[set[int]]
+    """
+    For every element looked for, the positions in the collection of the elements that
+    satisfy its condition.
+    """
+
+    looked_for_by_position: dict[int, int] = field(default_factory=dict)
+    """
+    The element looked for that each assigned position is assigned to, by position.
+    """
+
+    def exists(self) -> bool:
+        """
+        :return: Whether every element looked for can be assigned a distinct position.
+        """
+        return all(
+            self._assign_(looked_for=looked_for, visited_positions=set())
+            for looked_for in range(len(self.candidate_positions))
+        )
+
+    def _assign_(self, *, looked_for: int, visited_positions: set[int]) -> bool:
+        """
+        Assign the element looked for a position, moving elements assigned before to
+        other positions where that frees one.
+
+        :param looked_for: The index of the element looked for.
+        :param visited_positions: The positions tried on this augmenting path.
+        :return: Whether a position was assigned.
+        """
+        for position in self.candidate_positions[looked_for]:
+            if position in visited_positions:
+                continue
+            visited_positions.add(position)
+            holder = self.looked_for_by_position.get(position)
+            if holder is None or self._assign_(
+                looked_for=holder, visited_positions=visited_positions
+            ):
+                self.looked_for_by_position[position] = looked_for
+                return True
+        return False
+
+
+@dataclass(kw_only=True, eq=False, repr=False)
+class ExistsDistinctElements(QuantifiedConditional):
+    """
+    Holds if distinct elements of a collection satisfy, one each, the conditions of the
+    elements looked for.
+
+    The quantified variable is the collection, and the condition is the conjunction of
+    the elements' conditions.
+    """
+
+    elements: list[QuantifiedElement]
+    """
+    The elements looked for, each with a variable over the collection of its own.
+    """
+
+    def _evaluate_for_outer_binding_(
+        self, *, sources: OperationResult
+    ) -> Iterable[OperationResult]:
+        assignment = DistinctElementAssignment(
+            candidate_positions=[
+                self._satisfying_positions_(element=element, sources=sources)
+                for element in self.elements
+            ]
+        )
+        # The witnesses are local to the quantifier; they do not appear in the results.
+        yield self._build_operation_result_with_truth_(
+            truth=assignment.exists(), bindings=sources.bindings
+        )
+
+    def _satisfying_positions_(
+        self, *, element: QuantifiedElement, sources: OperationResult
+    ) -> set[int]:
+        """
+        :param element: An element looked for.
+        :param sources: The bindings, with every outer-visible variable bound.
+        :return: The positions in the collection of the elements that satisfy its
+            condition.
+        """
+        positions = set()
+        for position, element_result in enumerate(
+            self._evaluate_child_as_condition_(child=element.variable, sources=sources)
+        ):
+            if (
+                element_result.is_false
+                or element.variable._id_ not in element_result.bindings
+            ):
+                continue
+            if element.condition is None or any(
+                condition_result.is_true
+                for condition_result in self._evaluate_child_as_condition_(
+                    child=element.condition,
+                    sources=element_result.update(other=sources.bindings),
+                )
+            ):
+                positions.add(position)
+        return positions

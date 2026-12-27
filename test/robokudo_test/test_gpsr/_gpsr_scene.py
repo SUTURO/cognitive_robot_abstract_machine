@@ -5,6 +5,8 @@ the annotators under test read.
 
 from __future__ import annotations
 
+from semantic_digital_twin.world import World
+
 # %% Imports
 import copy
 from dataclasses import dataclass, field
@@ -27,9 +29,9 @@ from semantic_digital_twin.datastructures.camera_resolution import CameraResolut
 from semantic_digital_twin.datastructures.prefixed_name import PrefixedName
 from semantic_digital_twin.robots.robot_parts import Camera
 from krrood_spatial_math.spatial_types import (
-    HomogeneousTransformationMatrix,
-    Point2,
+    HomogeneousTransformationMatrix3Dimensional,
 )
+from krrood_spatial_math.spatial_types_2_dimensional import Point2Dimensional
 from semantic_digital_twin.world_description.world_entity import Body
 from typing_extensions import TYPE_CHECKING, Any
 
@@ -59,8 +61,8 @@ class GpsrScene:
     Resolution of the color image in the CAS.
     """
 
-    world_T_camera: HomogeneousTransformationMatrix | None = field(
-        default_factory=lambda: HomogeneousTransformationMatrix.from_xyz_quaternion(
+    world_T_camera: HomogeneousTransformationMatrix3Dimensional | None = field(
+        default_factory=lambda: HomogeneousTransformationMatrix3Dimensional.from_xyz_quaternion(
             pos_x=0.0,
             pos_y=0.0,
             pos_z=0.0,
@@ -91,12 +93,12 @@ class GpsrScene:
     Acquisition time of the camera image.
     """
 
-    camera_body: Body = field(default_factory=lambda: Body(name=PrefixedName("camera")))
+    camera_body: Body = field(default_factory=lambda: Body(name=PrefixedName(name="camera")))
     """
     The body the camera is mounted on, whose name is the frame of the camera image.
     """
 
-    world_body: Body = field(default_factory=lambda: Body(name=PrefixedName("map")))
+    world_body: Body = field(default_factory=lambda: Body(name=PrefixedName(name="map")))
     """
     The root of the world the camera pose is given in.
     """
@@ -123,7 +125,7 @@ class GpsrScene:
             image_resolution=self.resolution,
             focal_length_x=self.focal_length,
             focal_length_y=self.focal_length,
-            principal_point=Point2(
+            principal_point=Point2Dimensional(
                 x=self.resolution.width / 2.0, y=self.resolution.height / 2.0
             ),
         )
@@ -136,7 +138,7 @@ class GpsrScene:
         camera_model = self.camera_model()
         world_T_camera = None
         if self.world_T_camera is not None:
-            world_T_camera = HomogeneousTransformationMatrix(
+            world_T_camera = HomogeneousTransformationMatrix3Dimensional(
                 data=self.world_T_camera,
                 reference_frame=self.world_body,
                 child_frame=self.camera_body,
@@ -152,22 +154,27 @@ class GpsrScene:
             timestamp_nanoseconds=self.timestamp_nanoseconds,
         )
 
-    def place_in_pipeline(self, annotator: BaseAnnotator) -> CAS:
+    def place_in_pipeline(
+        self, annotator: BaseAnnotator, *, world: World | None = None
+    ) -> CAS:
         """
         Set the annotator up in a pipeline whose CAS holds the scene.
 
         :param annotator: The annotator to set up.
+        :param world: The world the pipeline perceives into, an empty one if None.
         :return: The CAS the annotator reads and writes.
         """
         annotator.setup()
         pipeline = Pipeline("Sequence")
-        pipeline.add_child(annotator)
+        if world is not None:
+            pipeline.world = world
+        pipeline.add_child(child=annotator)
         pipeline.setup()
         self.cas = annotator.get_cas()
-        self.cas.set(CASViews.COLOR_IMAGE, self.color_image())
-        self.cas.set(CASViews.CLOUD, o3d.geometry.PointCloud())
+        self.cas.set(view_name=CASViews.COLOR_IMAGE, value=self.color_image())
+        self.cas.set(view_name=CASViews.CLOUD, value=o3d.geometry.PointCloud())
         if self.query is not None:
-            self.cas.set_ref(CASViews.QUERY, self.query)
+            self.cas.set_ref(view_name=CASViews.QUERY, value=self.query)
         self.cas.camera_observation = self.camera_observation()
         return self.cas
 
@@ -254,7 +261,7 @@ class GpsrScene:
         return [
             activity.type
             for activity in CAS.filter_by_type(
-                ActivityAnnotation, hypothesis.annotations
+                type_to_include=ActivityAnnotation, input_list=hypothesis.annotations
             )
             if source is None or activity.source == source.__name__
         ]
@@ -268,7 +275,7 @@ class GpsrScene:
         return [
             location.name
             for location in CAS.filter_by_type(
-                LocationAnnotation, hypothesis.annotations
+                type_to_include=LocationAnnotation, input_list=hypothesis.annotations
             )
         ]
 

@@ -21,21 +21,54 @@ The module uses:
 
 # %% imports
 
+# %% Imports
 from __future__ import annotations
 
+from dataclasses import dataclass, field
 from timeit import default_timer
 
 import open3d
+
 from py_trees.common import Status
 
 from robokudo.annotators.core import BaseAnnotator
 from robokudo.cas import CAS, CASViews
+from robokudo.datastructures.annotator_descriptor import AnnotatorDescriptor
+from robokudo.datastructures.annotator_parameters import AnnotatorParameters
 from robokudo.types import annotation, scene
 
-# %% position estimation
+# %% ClusterPosition parameters
 
 
-class ClusterPositionAnnotator(BaseAnnotator):
+@dataclass(kw_only=True)
+class ClusterPositionParameters(AnnotatorParameters):
+    """Parameters for configuring position estimation."""
+
+    analysis_scope: type = scene.ObjectHypothesis
+    """Type of data to perform position estimation on(e.g. ObjectHypothesis or CloudAnnotation)"""
+
+    visualizer_point_radius: float = 0.04
+    """Radius of centroid sphere markers in meters."""
+
+
+# %% ClusterPosition descriptor
+
+
+@dataclass(kw_only=True)
+class ClusterPositionDescriptor(AnnotatorDescriptor[ClusterPositionParameters]):
+    """Declarative configuration of :class:`ClusterPositionAnnotator`."""
+
+    parameters: ClusterPositionParameters = field(
+        default_factory=ClusterPositionParameters.from_defaults
+    )
+    """Effective settings initialized from application and annotator defaults."""
+
+
+# %% ClusterPosition annotator
+
+
+@dataclass(kw_only=True, eq=False)
+class ClusterPositionAnnotator(BaseAnnotator[ClusterPositionDescriptor]):
     """
     3D position estimation for object hypotheses.
 
@@ -51,41 +84,6 @@ class ClusterPositionAnnotator(BaseAnnotator):
        Can process either ObjectHypothesis or CloudAnnotation data.
     """
 
-    class Descriptor(BaseAnnotator.Descriptor):
-        """
-        Configuration descriptor for position estimation.
-        """
-
-        class Parameters:
-            """
-            Parameters for configuring position estimation.
-            """
-
-            def __init__(self) -> None:
-                self.analysis_scope: type = scene.ObjectHypothesis
-                """
-                Type of data to perform position estimation on(e.g. ObjectHypothesis or
-                CloudAnnotation)
-                """
-                self.visualizer_point_radius: float = 0.04
-                """
-                Radius of centroid sphere markers in meters.
-                """
-
-    def __init__(
-        self,
-        name: str = "ClusterPositionAnnotator",
-        descriptor: ClusterPositionAnnotator.Descriptor | None = None,
-    ) -> None:
-        """
-        Initialize the position estimator.
-
-        :param name: Name of this annotator instance
-        :param descriptor: Configuration descriptor
-        """
-        super().__init__(name, descriptor)
-        self.rk_logger.debug("%s.__init__()" % self.__class__.__name__)
-
     def update(self) -> Status:
         """
         Annotate and visualize centroids of nonempty object point clouds.
@@ -94,11 +92,11 @@ class ClusterPositionAnnotator(BaseAnnotator):
         """
         start_timer = default_timer()
 
-        cloud = self.get_cas().get(CASViews.CLOUD)
+        cloud = self.get_cas().get(view_name=CASViews.CLOUD)
         centroids_to_visualize: list[open3d.geometry.TriangleMesh] = []
 
         object_hypotheses = self.get_cas().filter_annotations_by_type(
-            scene.ObjectHypothesis
+            type_to_include=scene.ObjectHypothesis
         )
 
         for object_hypothesis in object_hypotheses:
@@ -108,8 +106,8 @@ class ClusterPositionAnnotator(BaseAnnotator):
             if self.descriptor.parameters.analysis_scope == annotation.CloudAnnotation:
                 cloud_annotations: list[annotation.CloudAnnotation] = (
                     CAS.filter_by_type(
-                        annotation.CloudAnnotation,
-                        object_hypothesis.annotations,
+                        type_to_include=annotation.CloudAnnotation,
+                        input_list=object_hypothesis.annotations,
                     )
                 )
                 if len(cloud_annotations) == 0:
@@ -126,10 +124,12 @@ class ClusterPositionAnnotator(BaseAnnotator):
 
             centroid = cluster_cloud.get_center()
 
-            position = self.position_annotation_from_centroid(centroid)
+            position = self.position_annotation_from_centroid(centroid=centroid)
             object_hypothesis.annotations.append(position)
 
-            self.add_centroid_to_visualization(centroid, centroids_to_visualize)
+            self.add_centroid_to_visualization(
+                centroid=centroid, centroids_to_visualize=centroids_to_visualize
+            )
 
         # Visualization
         visualization_geometries = [
@@ -137,14 +137,16 @@ class ClusterPositionAnnotator(BaseAnnotator):
         ]
         visualization_geometries.extend(centroids_to_visualize)
 
-        self.get_annotator_output_struct().set_geometries(visualization_geometries)
+        self.get_annotator_output_struct().set_geometries(
+            geometries=visualization_geometries
+        )
 
         end_timer = default_timer()
         self.feedback_message = f"Processing took {(end_timer - start_timer):.4f}s"
         return Status.SUCCESS
 
     def position_annotation_from_centroid(
-        self, centroid: list[float]
+        self, *, centroid: list[float]
     ) -> annotation.PositionAnnotation:
         """
         Create position annotation from centroid.
@@ -153,12 +155,13 @@ class ClusterPositionAnnotator(BaseAnnotator):
         :return: Position annotation with centroid as translation
         """
         position = annotation.PositionAnnotation()
-        position.source = type(self).__name__
+        position.source = self.get_class_name()
         position.translation = centroid
         return position
 
     def add_centroid_to_visualization(
         self,
+        *,
         centroid: list[float],
         centroids_to_visualize: list[open3d.geometry.TriangleMesh],
     ) -> None:

@@ -10,7 +10,9 @@ from py_trees.common import Status
 from robokudo.annotators.gpsr.exceptions import InvalidAreaPose
 from robokudo.annotators.gpsr.filter_objects_by_area import FilterObjectsByArea
 from robokudo.types.annotation import PositionAnnotation
-from krrood_spatial_math.spatial_types import HomogeneousTransformationMatrix
+from krrood_spatial_math.spatial_types import (
+    HomogeneousTransformationMatrix3Dimensional,
+)
 
 from ._gpsr_scene import GpsrScene
 
@@ -32,7 +34,7 @@ def test_filter_uses_world_position(camera_x: float, is_inside: bool) -> None:
     A detection is retained according to its position in the world frame.
     """
     scene = GpsrScene(
-        world_T_camera=HomogeneousTransformationMatrix.from_xyz_rpy(x=camera_x)
+        world_T_camera=HomogeneousTransformationMatrix3Dimensional.from_xyz_rpy(x=camera_x)
     )
     annotator = FilterObjectsByArea()
     cas = scene.place_in_pipeline(annotator)
@@ -49,7 +51,7 @@ def test_dynamically_configured_map_frame_uses_world_position() -> None:
     Transform positions when the configured frame name is constructed at runtime.
     """
     scene = GpsrScene(
-        world_T_camera=HomogeneousTransformationMatrix.from_xyz_rpy(x=12.0)
+        world_T_camera=HomogeneousTransformationMatrix3Dimensional.from_xyz_rpy(x=12.0)
     )
     annotator = FilterObjectsByArea()
     annotator.descriptor.parameters.frame = "".join(("m", "a", "p"))
@@ -65,7 +67,7 @@ def test_person_with_two_positions_outside_area_is_removed_once() -> None:
     Remove a person once when both position annotations are outside the area.
     """
     scene = GpsrScene(
-        world_T_camera=HomogeneousTransformationMatrix.from_xyz_rpy(x=12.0)
+        world_T_camera=HomogeneousTransformationMatrix3Dimensional.from_xyz_rpy(x=12.0)
     )
     annotator = FilterObjectsByArea()
     cas = scene.place_in_pipeline(annotator)

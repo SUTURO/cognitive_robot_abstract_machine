@@ -7,7 +7,7 @@ attempts — skill affects both the arm position chosen (the cause) and the gras
 outcome (the effect) directly, so the naive (non-adjusted) correlation between arm and
 outcome is biased and only backdoor-adjusting for skill recovers the true causal
 effect. This is the shape any relational causal query needs before a
-:class:`~probabilistic_model.probabilistic_circuit.causal.causal_circuit.CausalCircuit`
+:class:`~krrood.probabilistic_models.probabilistic_circuit.causal.causal_circuit.CausalCircuit`
 could be built on top of it: a class-level scalar alongside an exchangeable relation
 whose own aggregation statistics may or may not be determined by the query.
 
@@ -21,7 +21,7 @@ import numpy as np
 import pytest
 
 from krrood.entity_query_language.factories import a
-from probabilistic_model.probabilistic_circuit.relational.relational_probabilistic_circuit import (
+from krrood.probabilistic_models.probabilistic_circuit.relational.relational_probabilistic_circuit import (
     RelationalProbabilisticCircuit,
 )
 from ..dataset.example_classes import GraspAttempt, PickingRobot
@@ -60,7 +60,7 @@ def confounded_model() -> RelationalProbabilisticCircuit:
     rng = np.random.default_rng(0)
     robots = [_sample_confounded_robot(rng) for _ in range(TRAINING_ROBOT_COUNT)]
     model = RelationalProbabilisticCircuit()
-    model.fit(robots)
+    model.fit(instances=robots)
     return model
 
 
@@ -95,7 +95,6 @@ def test_grounding_a_fully_observed_query_yields_one_connected_circuit(
     avoiding the Monte-Carlo integration path).
     """
     query = a(PickingRobot)(
-        skill=...,
         attempts=[
             a(GraspAttempt)(arm=1.0, grasped=True),
             a(GraspAttempt)(arm=1.0, grasped=True),
@@ -105,7 +104,7 @@ def test_grounding_a_fully_observed_query_yields_one_connected_circuit(
     )
     query.resolve()
 
-    grounded = confounded_model.ground(query)
+    grounded = confounded_model.ground(query=query)
 
     assert grounded.is_valid()
     names = {v.name for v in grounded.variables}
@@ -125,20 +124,17 @@ def test_grounding_an_underspecified_query_yields_one_connected_circuit(
     """
     Every attempt field is left underspecified, so ``success_count`` cannot be
     determined from the query and is retained via the default
-    :attr:`~probabilistic_model.probabilistic_circuit.relational.relational_probabilistic_circuit.GroundingMode.SAMPLED`
+    :attr:`~krrood.probabilistic_models.probabilistic_circuit.relational.relational_probabilistic_circuit.GroundingMode.SAMPLED`
     Monte-Carlo path rather than integrated out, while ``total_count`` is determined
     directly from the query's attempt count.
     """
     query = a(PickingRobot)(
-        skill=...,
-        attempts=[
-            a(GraspAttempt)(arm=..., grasped=...) for _ in range(ATTEMPTS_PER_ROBOT)
-        ],
+        attempts=[a(GraspAttempt) for _ in range(ATTEMPTS_PER_ROBOT)],
     )
     query.resolve()
 
     np.random.seed(0)
-    grounded = confounded_model.ground(query)
+    grounded = confounded_model.ground(query=query)
 
     assert grounded.is_valid()
     names = {v.name for v in grounded.variables}

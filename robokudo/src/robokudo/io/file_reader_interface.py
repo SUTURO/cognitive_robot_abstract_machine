@@ -26,13 +26,14 @@ from pathlib import Path
 
 import ament_index_python.packages
 import cv2
+from krrood.adapters.json_serializer import from_json
+from semantic_digital_twin.datastructures.camera_model import CameraModality
+from semantic_digital_twin.world import World
 from typing_extensions import Any
 
-from krrood.adapters.json_serializer import from_json
 from robokudo.cas import CAS, CASViews
 from robokudo.io.camera_interface import CameraInterface
 from robokudo.io.exceptions import InvalidFileSource
-from semantic_digital_twin.datastructures.camera_model import CameraModality
 
 # %% Recording timestamps
 
@@ -44,7 +45,7 @@ Timestamp text extracted from a recorded frame's filename.
 # %% File playback
 
 
-@dataclass(init=False, eq=False)
+@dataclass(init=False, eq=False, kw_only=True)
 class FileReaderInterface(CameraInterface):
     """
     A camera interface for reading stored data from the local filesystem.
@@ -73,19 +74,19 @@ class FileReaderInterface(CameraInterface):
     Position of the next frame to read.
     """
 
-    def __init__(self, camera_config: Any) -> None:
+    def __init__(self, camera_configuration: Any) -> None:
         """
         Initialize the file reader interface.
 
         Sets up the directory structure and loads all matching data files. Raises
         exceptions for invalid configurations or missing files.
 
-        :param camera_config: Camera configuration object
+        :param camera_configuration: Camera configuration object
         :raises Exception: If target directory or ROS package is invalid
         """
-        super().__init__(camera_config)
+        super().__init__(camera_configuration)
 
-        if camera_config.lookup_viewpoint:
+        if camera_configuration.lookup_viewpoint:
             warnings.warn(
                 "FileReaderInterface does not support live TF transform lookup. "
                 "lookup_viewpoint=True will be ignored; configure "
@@ -99,19 +100,21 @@ class FileReaderInterface(CameraInterface):
         Whether the interface was successfully initialized.
         """
         # Compute the targeted directory by considering the target_ros_package variable
-        if camera_config.target_ros_package:
+        if camera_configuration.target_ros_package:
             # rospack = rospkg.RosPack()
             package_path = Path(
                 ament_index_python.packages.get_package_share_directory(
-                    camera_config.target_ros_package
+                    camera_configuration.target_ros_package
                 )
             )
-            target_dir_path = package_path.joinpath(camera_config.target_dir)
+            target_dir_path = package_path.joinpath(
+                camera_configuration.target_directory
+            )
             if not target_dir_path.exists() or not target_dir_path.is_dir():
                 raise InvalidFileSource(
                     reason=f"{str(target_dir_path)} is not existing or not a directory."
                 )
-            self.target_dir: str = str(target_dir_path)
+            self.target_directory: str = str(target_dir_path)
             """
             Target directory path as string.
             """
@@ -120,16 +123,16 @@ class FileReaderInterface(CameraInterface):
             Target directory as Path object.
             """
         else:
-            if not camera_config.target_dir:
+            if not camera_configuration.target_directory:
                 raise InvalidFileSource(
-                    reason="FileReaderInterface: target_ros_package AND target_dir not properly set. Check CameraConfig"
+                    reason="FileReaderInterface: target_ros_package AND target_directory not properly set. Check CameraConfig"
                 )
 
-            self.target_dir: str = camera_config.target_dir
-            self.target_dir_path: Path = Path(self.target_dir)
+            self.target_directory: str = camera_configuration.target_directory
+            self.target_dir_path: Path = Path(self.target_directory)
 
-        if hasattr(camera_config, "filename_prefix"):
-            self.filename_prefix = camera_config.filename_prefix
+        if hasattr(camera_configuration, "filename_prefix"):
+            self.filename_prefix = camera_configuration.filename_prefix
         else:
             self.filename_prefix = "rk_"
             """
@@ -206,7 +209,7 @@ class FileReaderInterface(CameraInterface):
     def has_new_data(self) -> bool:
         if not self.initialized:
             return False
-        if self.camera_config.loop and self.next_frame_index == len(
+        if self.camera_configuration.loop and self.next_frame_index == len(
             self.frame_timestamps
         ):
             self.next_frame_index = 0
@@ -226,7 +229,7 @@ class FileReaderInterface(CameraInterface):
 # %% RGB-D playback
 
 
-@dataclass(init=False, eq=False)
+@dataclass(init=False, eq=False, kw_only=True)
 class RGBDFileReaderInterface(FileReaderInterface):
     """
     Specialized file reader interface for RGB-D camera data.
@@ -238,31 +241,34 @@ class RGBDFileReaderInterface(FileReaderInterface):
     Inherits all instance variables from FileReaderInterface.
     """
 
-    def set_data(self, cas: CAS) -> None:
+    def set_data(self, *, cas: CAS, world: World) -> None:
         """
-        Set the next RGB-D data frame into the CAS.
-
-        This method:
-        * Reads the next color and depth images
-        * Reads the recorded camera frame, model, and timestamp
-        * Applies the configured static camera transform, if enabled
-        * Updates the CAS with all loaded data
+        Put the next recorded color and depth images, camera frame, camera model and
+        timestamp into the CAS, applying the configured static camera transform if
+        enabled.
 
         :param cas: Common Analysis Structure to update
+        :param world: The world perception perceives into
         """
         data = self.get_next_data()
         if data is None:
             return
 
-        cas.set(CASViews.COLOR_IMAGE, data[CASViews.COLOR_IMAGE])
-        cas.set(CASViews.DEPTH_IMAGE, data[CASViews.DEPTH_IMAGE])
+        cas.set(view_name=CASViews.COLOR_IMAGE, value=data[CASViews.COLOR_IMAGE])
+        cas.set(view_name=CASViews.DEPTH_IMAGE, value=data[CASViews.DEPTH_IMAGE])
 
         recorded_observation = data[CASViews.CAMERA_OBSERVATION]
-        cas.set(CASViews.COLOR_TO_DEPTH_RATIO, self.camera_config.color_to_depth_ratio)
+        cas.set(
+            view_name=CASViews.COLOR_TO_DEPTH_RATIO,
+            value=self.camera_configuration.color_to_depth_ratio,
+        )
         camera_frame = recorded_observation["camera_frame"]
-        world_T_camera = self.static_world_T_camera_if_configured(camera_frame)
+        world_T_camera = self.static_world_T_camera_if_configured(
+            world=world, camera_frame=camera_frame
+        )
         self.store_camera_observation(
             cas=cas,
+            world=world,
             camera_model=recorded_observation["effective_camera_model"],
             camera_frame=camera_frame,
             timestamp_nanoseconds=recorded_observation["timestamp_nanoseconds"],

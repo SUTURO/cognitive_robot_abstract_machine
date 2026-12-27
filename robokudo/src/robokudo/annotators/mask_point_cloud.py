@@ -5,7 +5,7 @@ The point clouds of object hypotheses, from the depth measurements inside their 
 from __future__ import annotations
 
 # %% imports
-from dataclasses import dataclass, field
+from dataclasses import dataclass
 
 import cv2
 import numpy
@@ -33,24 +33,6 @@ class MaskPointCloudAnnotator(BaseAnnotator):
     image inside its mask, so that its position can be estimated.
     """
 
-    name: str = __qualname__
-    """
-    Name of the behaviour-tree node.
-    """
-
-    descriptor: BaseAnnotator.Descriptor = field(
-        default_factory=BaseAnnotator.Descriptor
-    )
-    """
-    The configuration of the annotator, which has no settings of its own.
-    """
-
-    def __post_init__(self) -> None:
-        """
-        Initialize the behaviour with :attr:`name` and :attr:`descriptor`.
-        """
-        super().__init__(self.name, self.descriptor)
-
     def update(self) -> Status:
         """
         Build the point clouds of the masked hypotheses in the CAS.
@@ -59,16 +41,16 @@ class MaskPointCloudAnnotator(BaseAnnotator):
         """
         cas = self.get_cas()
         color_to_depth_ratio = cas.color_to_depth_ratio
-        depth_image = cas.get(CASViews.DEPTH_IMAGE)
+        depth_image = cas.get(view_name=CASViews.DEPTH_IMAGE)
         rgb_image = cv2.cvtColor(
-            get_scaled_color_image_for_depth_image(cas, cas.get(CASViews.COLOR_IMAGE)),
+            get_scaled_color_image_for_depth_image(cas, cas.get(view_name=CASViews.COLOR_IMAGE)),
             cv2.COLOR_BGR2RGB,
         )
         camera_model = cas.require_camera_observation().effective_camera_model.scaled(
             scale_x=color_to_depth_ratio.horizontal,
             scale_y=color_to_depth_ratio.vertical,
         )
-        for hypothesis in cas.filter_annotations_by_type(ObjectHypothesis):
+        for hypothesis in cas.filter_annotations_by_type(type_to_include=ObjectHypothesis):
             if hypothesis.points is not None or hypothesis.roi.mask is None:
                 continue
             hypothesis.points = get_cloud_from_rgb_depth_and_mask(
@@ -90,7 +72,7 @@ class MaskPointCloudAnnotator(BaseAnnotator):
         :param depth_shape: The height and width of the depth image.
         :return: The mask of the hypothesis on the whole depth image.
         """
-        color_height, color_width = self.get_cas().get(CASViews.COLOR_IMAGE).shape[:2]
+        color_height, color_width = self.get_cas().get(view_name=CASViews.COLOR_IMAGE).shape[:2]
         color_mask = hypothesis.roi.place_mask(
             image_resolution=CameraResolution(width=color_width, height=color_height)
         )

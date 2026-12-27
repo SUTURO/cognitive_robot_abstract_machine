@@ -5,13 +5,14 @@ the CAS, independent of the model that classifies them.
 
 from __future__ import annotations
 
+# %% Imports
 import numpy as np
 import pytest
 from PIL import Image
 from py_trees.common import Status
-
 from robokudo.annotators.zero_shot_classification_annotator import (
     ZeroShotClassificationAnnotator,
+    ZeroShotClassificationDescriptor,
 )
 from robokudo.cas import CASViews
 from robokudo.pipeline import Pipeline
@@ -33,23 +34,25 @@ pytestmark = pytest.mark.usefixtures("annotator_output_buffer")
 # %% channel mean classifier
 
 
-class ChannelMeanClassificationAnnotator(ZeroShotClassificationAnnotator):
+class ChannelMeanClassificationAnnotator(
+    ZeroShotClassificationAnnotator[ZeroShotClassificationDescriptor]
+):
     """
     Ranks each color word of the vocabulary by how strongly the image shows the color it
     names.
     """
 
-    def classify(self, images: list[Image.Image]) -> list[list[Classification]]:
-        return [self._rank_colors(np.asarray(image)) for image in images]
+    def classify(self, *, images: list[Image.Image]) -> list[list[Classification]]:
+        return [self._rank_colors(image=np.asarray(image)) for image in images]
 
-    def _rank_colors(self, image: np.ndarray) -> list[Classification]:
+    def _rank_colors(self, *, image: np.ndarray) -> list[Classification]:
         """
         :return: The kept classifications of one image, the most confident first.
         """
         mean_color = image.reshape(-1, 3).mean(axis=0) / 255.0
         classifications = [
             Classification(
-                source=self.name,
+                source=self.get_class_name(),
                 classname=word,
                 confidence=float(mean_color @ (rgb(COLOR_BY_WORD[word]) / 255.0)),
             )
@@ -58,27 +61,32 @@ class ChannelMeanClassificationAnnotator(ZeroShotClassificationAnnotator):
         classifications.sort(
             key=lambda classification: classification.confidence, reverse=True
         )
-        return classifications[: self.descriptor.parameters.save_top_k]
+        return classifications[
+            : self.descriptor.parameters.maximum_saved_classifications
+        ]
 
 
-def _color_descriptor() -> ZeroShotClassificationAnnotator.Descriptor:
+def _color_descriptor() -> ZeroShotClassificationDescriptor:
     """
     :return: A descriptor classifying against the color vocabulary.
     """
-    descriptor = ZeroShotClassificationAnnotator.Descriptor()
+    descriptor = ZeroShotClassificationDescriptor()
     descriptor.parameters.vocabulary = COLOR_VOCABULARY
-    descriptor.parameters.save_top_k = len(COLOR_VOCABULARY)
+    descriptor.parameters.maximum_saved_classifications = len(COLOR_VOCABULARY)
     return descriptor
 
 
-def _object_hypothesis_descriptor() -> ZeroShotClassificationAnnotator.Descriptor:
+def _object_hypothesis_descriptor() -> ZeroShotClassificationDescriptor:
+    """
+    Configure zero-shot classification over existing object hypotheses.
+    """
     descriptor = _color_descriptor()
     descriptor.parameters.analysis_scope = ObjectHypothesis
     return descriptor
 
 
 def _annotator_in_pipeline(
-    descriptor: ZeroShotClassificationAnnotator.Descriptor, color_image: np.ndarray
+    descriptor: ZeroShotClassificationDescriptor, color_image: np.ndarray
 ) -> ChannelMeanClassificationAnnotator:
     """
     :return: An annotator whose CAS holds the given color image.
@@ -89,14 +97,19 @@ def _annotator_in_pipeline(
     pipeline = Pipeline("Sequence")
     pipeline.add_child(annotator)
     pipeline.setup()
-    annotator.get_cas().set(CASViews.COLOR_IMAGE, color_image)
+    annotator.get_cas().set(view_name=CASViews.COLOR_IMAGE, value=color_image)
     return annotator
 
 
 def _scene_classifications(
     annotator: ZeroShotClassificationAnnotator,
 ) -> list[Classification]:
-    return annotator.get_cas().filter_annotations_by_type(Classification)
+    """
+    :return: The classifications the annotator put into its CAS for the whole scene.
+    """
+    return annotator.get_cas().filter_annotations_by_type(
+        type_to_include=Classification
+    )
 
 
 def _classnames(classifications: list[Classification]) -> list[str]:
@@ -107,6 +120,9 @@ def _classnames(classifications: list[Classification]) -> list[str]:
 
 
 def test_scene_scope_adds_the_image_classifications_to_the_cas():
+    """
+    In scene scope, the CAS gets the classifications of the whole color image.
+    """
     color = COLOR_BY_WORD["green"]
     annotator = _annotator_in_pipeline(_color_descriptor(), solid_image(color))
 
@@ -114,7 +130,7 @@ def test_scene_scope_adds_the_image_classifications_to_the_cas():
 
     assert status == Status.SUCCESS
     assert _classnames(_scene_classifications(annotator)) == _classnames(
-        annotator.classify([Image.fromarray(solid_image(rgb(color)))])[0]
+        annotator.classify(images=[Image.fromarray(solid_image(rgb(color)))])[0]
     )
 
 
@@ -150,10 +166,13 @@ def test_object_hypothesis_scope_classifies_each_hypothesis_by_its_region():
 
 
 def test_object_hypothesis_scope_skips_hypotheses_rejected_by_filter():
+    """
+    Rejected hypotheses are excluded from classification and remain unchanged.
+    """
     descriptor = _object_hypothesis_descriptor()
     rejected_object = object_hypothesis(x=0, y=0, width=10, height=10)
-    descriptor.parameters.filter_fn = (
-        lambda hypothesis: hypothesis is not rejected_object
+    descriptor.parameters.filter_function = lambda hypothesis: (
+        hypothesis is not rejected_object
     )
     annotator = _annotator_in_pipeline(descriptor, two_color_scene())
     accepted_object = object_hypothesis(x=30, y=0, width=10, height=10)
@@ -163,7 +182,7 @@ def test_object_hypothesis_scope_skips_hypotheses_rejected_by_filter():
 
     assert hypothesis_classifications(rejected_object) == []
     assert len(hypothesis_classifications(accepted_object)) == (
-        descriptor.parameters.save_top_k
+        descriptor.parameters.maximum_saved_classifications
     )
 
 

@@ -5,6 +5,8 @@ Tests for where the GPSR model files are loaded from.
 from __future__ import annotations
 
 # %% Imports
+from robokudo.annotators.human_and_pose import HumanAndPoseParameters
+from robokudo.annotators.yolo_annotator import YoloParameters
 import pytest
 from robokudo.annotators.gpsr.filter_object_by_semantic_annotation import (
     FilterObjectBySemanticAnnotation,
@@ -58,7 +60,9 @@ def model_package(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> Path:
     monkeypatch.setattr(
         FileLoader,
         "get_path_to_file_in_ros_package",
-        lambda ros_pkg_name, relative_path: tmp_path / ros_pkg_name / relative_path,
+        lambda *, ros_package_name, relative_path: tmp_path
+        / ros_package_name
+        / relative_path,
     )
     return tmp_path / "robokudo_suturo"
 
@@ -82,8 +86,10 @@ def test_detector_subtree_loads_its_files_from_the_model_package(
 
     [detector] = [child for child in tree.children if isinstance(child, YoloAnnotator)]
     parameters = detector.descriptor.parameters
-    assert detector.model_location == str(model_package / "weights" / model_name)
-    assert parameters.file_in_ros_package(parameters.class_names_path) == (
+    assert parameters.model_location(annotator_name=detector.name) == str(
+        model_package / "weights" / model_name
+    )
+    assert parameters.file_in_ros_package(relative_path=parameters.class_names_path) == (
         model_package / parameters.class_names_path
     )
 
@@ -98,7 +104,7 @@ def test_furniture_detector_reads_its_class_names_from_the_model_package(
 
     [detector] = [child for child in tree.children if isinstance(child, YoloAnnotator)]
     parameters = detector.descriptor.parameters
-    assert parameters.file_in_ros_package(parameters.class_names_path) == (
+    assert parameters.file_in_ros_package(relative_path=parameters.class_names_path) == (
         model_package / parameters.class_names_path
     )
 
@@ -127,7 +133,7 @@ def test_pose_subtrees_keep_the_core_model_directory(subtree: type) -> None:
     """
     Use the pose annotator's own model directory in GPSR.
     """
-    default_directory = HumanAndPoseAnnotator.Descriptor.Parameters().models_directory
+    default_directory = HumanAndPoseParameters().models_directory
 
     tree = subtree().implementation()
 
@@ -141,10 +147,12 @@ def test_furniture_detector_uses_the_core_pretrained_model() -> None:
     """
     Load furniture detection weights from the core model directory.
     """
-    default_directory = YoloAnnotator.Descriptor.Parameters().models_directory
+    default_directory = YoloParameters().models_directory
 
     tree = HumanNearObjectSubtree().implementation()
 
     [detector] = [child for child in tree.children if isinstance(child, YoloAnnotator)]
     assert detector.descriptor.parameters.pretrained_model == "yolov8n.pt"
-    assert detector.model_location == str(default_directory / "yolov8n.pt")
+    assert detector.descriptor.parameters.model_location(
+        annotator_name=detector.name
+    ) == str(default_directory / "yolov8n.pt")

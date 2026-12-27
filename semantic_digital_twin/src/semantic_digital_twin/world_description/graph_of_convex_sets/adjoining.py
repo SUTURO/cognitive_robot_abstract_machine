@@ -12,12 +12,41 @@ from functools import cached_property
 import numpy as np
 import rustworkx as rx
 
-from krrood_spatial_math.spatial_types import Point2
+from krrood_spatial_math.spatial_types_2_dimensional import Point2Dimensional
 from semantic_digital_twin.world import World
+from semantic_digital_twin.world_description.world_entity import (
+    KinematicStructureEntity,
+)
 from semantic_digital_twin.world_description.geometry import PlanarBoundingBox
 from semantic_digital_twin.world_description.graph_of_convex_sets.boxes import (
     PlanarGraphOfBoundingBoxes,
 )
+
+# %% expressing planar points across planes
+
+
+def express_planar_point(
+    *,
+    world: World,
+    point: Point2Dimensional,
+    target_frame: KinematicStructureEntity,
+) -> Point2Dimensional:
+    """
+    :param world: The world the frames of `point` and `target_frame` belong to.
+    :param point: A point on the x-y plane of its reference frame.
+    :param target_frame: The frame whose x-y plane the point is projected onto.
+    :return: `point`, lifted into space and projected onto the x-y plane of
+        `target_frame`, which need not be the plane of `point`, such as the plane of
+        another floor's free space.
+    """
+    if point.reference_frame == target_frame:
+        return point
+    return Point2Dimensional.from_point_3_dimensional(
+        point=world.transform(
+            spatial_object=point.to_point_3_dimensional(), target_frame=target_frame
+        )
+    )
+
 
 # %% places and the segments between them
 
@@ -33,7 +62,7 @@ class PlaceInFreeSpace:
     The free space the point lies in.
     """
 
-    position: Point2
+    position: Point2Dimensional
     """
     The point, which lies in a node of :attr:`free_space`.
     """
@@ -45,7 +74,7 @@ class PathSegment:
     The waypoints leading from one place to another.
     """
 
-    waypoints: list[Point2]
+    waypoints: list[Point2Dimensional]
     """
     The waypoints, beginning at the place the segment leaves and ending at the place it
     reaches.
@@ -57,7 +86,7 @@ class PathSegment:
     """
 
     @classmethod
-    def from_waypoints(cls, *, waypoints: list[Point2], world: World) -> PathSegment:
+    def from_waypoints(cls, *, waypoints: list[Point2Dimensional], world: World) -> PathSegment:
         """
         :param waypoints: The waypoints of the segment, in any reference frames.
         :param world: The world the reference frames of the waypoints belong to.
@@ -65,7 +94,10 @@ class PathSegment:
         """
         positions = np.array(
             [
-                world.transform(waypoint, world.root).to_np()[:2]
+                world.transform(
+                    spatial_object=waypoint.to_point_3_dimensional(),
+                    target_frame=world.root,
+                ).to_np()[:2]
                 for waypoint in waypoints
             ]
         )
@@ -108,7 +140,7 @@ class AdjoiningFreeSpaces:
 
     def path_from_to(
         self, *, start: PlaceInFreeSpace, goal: PlaceInFreeSpace
-    ) -> list[Point2] | None:
+    ) -> list[Point2Dimensional] | None:
         """
         :param start: Where the path begins.
         :param goal: Where the path ends.
@@ -118,7 +150,7 @@ class AdjoiningFreeSpaces:
             holds one waypoint on either side of the border.
         """
         if start.free_space is goal.free_space:
-            return start.free_space.path_from_to(start.position, goal.position)
+            return start.free_space.path_from_to(start=start.position, goal=goal.position)
 
         graph = rx.PyDiGraph(multigraph=False)
         start_index = graph.add_node(start)
@@ -145,8 +177,10 @@ class AdjoiningFreeSpaces:
             return None
 
         waypoints = [
-            self.world.transform(
-                start.position, start.free_space.search_space.reference_frame
+            express_planar_point(
+                world=self.world,
+                point=start.position,
+                target_frame=start.free_space.search_space.reference_frame,
             )
         ]
         for source, target in itertools.pairwise(paths[goal_index]):
@@ -190,8 +224,8 @@ class AdjoiningFreeSpaces:
         :return: The part of *into* within :attr:`gap_tolerance` of *beside*, or None
             if the two nodes do not touch.
         """
-        return beside.bloat(self.gap_tolerance, self.gap_tolerance).intersection_with(
-            into
+        return beside.bloat(x_amount=self.gap_tolerance, y_amount=self.gap_tolerance).intersection_with(
+            other=into
         )
 
     def _connect_places_within_each_free_space(self, *, graph: rx.PyDiGraph) -> None:
@@ -207,7 +241,7 @@ class AdjoiningFreeSpaces:
             ]
             for source, target in itertools.combinations(indices, 2):
                 waypoints = free_space.path_from_to(
-                    graph[source].position, graph[target].position
+                    start=graph[source].position, goal=graph[target].position
                 )
                 if waypoints is None:
                     continue

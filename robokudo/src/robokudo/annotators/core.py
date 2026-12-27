@@ -16,31 +16,38 @@ This module provides base classes for implementing annotators in RoboKudo.
     * Action client integration
 """
 
+# %% Imports
 from __future__ import annotations
 
-# %% Imports
 import logging
 import threading
 import time
-from collections import defaultdict  # noqa: B027ons import defaultdict
+from collections import defaultdict
 from concurrent.futures import Future
+from dataclasses import dataclass, field
 
+from krrood.patterns.called_positionally import called_positionally
+from krrood.patterns.classproperty import classproperty
+from krrood.patterns.subclass_safe_generic import SubClassSafeGeneric
 from py_trees.behaviour import Behaviour
 from py_trees.blackboard import Blackboard
 from py_trees.common import Status
 from rclpy.time import Time
+from semantic_digital_twin.world import World
 from sensor_msgs.msg import JointState
-from typing_extensions import Any, Callable
+from typing_extensions import Any, Callable, Generic, TypeVar, cast
 
 import robokudo.pipeline  # Work around circular import
+from robokudo.annotators.exceptions import EmptyAnalysisScope
 from robokudo.annotators.outputs import (
-    AnnotatorOutputPerPipelineMap,
     AnnotatorOutputs,
     AnnotatorOutputStruct,
 )
-from robokudo.annotator_parameters import AnnotatorPredefinedParameters
-from robokudo.annotators.exceptions import InvalidAnalysisData, EmptyAnalysisScope
 from robokudo.cas import CAS, CASViews
+from robokudo.datastructures.annotator_descriptor import (
+    AnnotatorDescriptor,
+    BaseAnnotatorDescriptor,
+)
 from robokudo.defs import PACKAGE_NAME
 from robokudo.types.core import Annotation
 from robokudo.utils.tree import find_parent_of_type
@@ -52,8 +59,17 @@ the tree structure as well as GUI result related functionality.
 The threaded annotator provides functionality to call long-running annotators without blocking the main thread.
 """
 
+logger = logging.getLogger(__name__)
 
-class BaseAnnotator(Behaviour):
+
+# %% Annotator configuration types
+DescriptorType = TypeVar("DescriptorType", bound=AnnotatorDescriptor)
+"""Concrete descriptor carried by an annotator family member."""
+
+
+# %% Base annotator
+@dataclass(kw_only=True, eq=False)
+class BaseAnnotator(Behaviour, Generic[DescriptorType], SubClassSafeGeneric):
     """
     Base class for all RoboKudo annotators.
 
@@ -67,94 +83,34 @@ class BaseAnnotator(Behaviour):
     context.
     """
 
-    class Descriptor:
-        """
-        Configuration descriptor for annotator parameters and capabilities.
+    name: str = field(default=cast(str, None))
+    """Behaviour-tree label, defaulting to the concrete class's qualified name."""
 
-        This class defines the structure for specifying annotator parameters and
-        capabilities.
-        """
+    descriptor: DescriptorType = field(
+        default=cast(DescriptorType, None), kw_only=True, repr=False
+    )
+    """Effective configuration, populated before initialization completes."""
 
-        class Parameters:
-            """
-            Container for annotator parameters.
+    rk_logger: logging.Logger = field(init=False, repr=False)
+    """Logger for annotator processing and lifecycle messages."""
 
-            Subclasses declare the parameters of their annotation operation.
-            """
+    @classproperty
+    def descriptor_type(cls) -> type[DescriptorType]:
+        """Configuration constructor selected by the annotator's generic binding."""
+        if all(
+            isinstance(parameter, TypeVar)
+            for parameter in cls.get_generic_type_parameters()
+        ):
+            return cast(type[DescriptorType], BaseAnnotatorDescriptor)
+        return cls.get_type_of_generic_parameter(parameter=DescriptorType)
 
-            None
-
-        class Capabilities:
-            """
-            Defines the input and output capabilities of an annotator.
-            """
-
-            def __init__(self) -> None:
-                """
-                Initialize capabilities with empty input/output definitions.
-                """
-                self.inputs = None
-                """
-                Input types accepted by the annotator.
-                """
-                self.outputs = None
-                """
-                Output types produced by the annotator.
-                """
-
-        def __init__(self) -> None:
-            """
-            Initialize the descriptor with parameters and capabilities.
-            """
-            param_class = self.Parameters
-
-            # overwrite __getattr__ in current 'Parameters' class
-            def get_attr_with_predefined_parameters(self, name: str) -> Any:
-                """
-                Custom attribute getter for accessing global parameters.
-
-                :param name: Name of the parameter to access
-                :return: Value of the global parameter
-                :raises AttributeError: If parameter name is unknown
-                """
-                if name.startswith("global_"):
-                    return getattr(
-                        AnnotatorPredefinedParameters,
-                        name,
-                    )
-                else:
-                    raise AttributeError(f"Unknown parameter with name <{name}>.")
-
-            param_class.__getattr__ = get_attr_with_predefined_parameters
-
-            self.parameters = param_class()
-            self.capabilities = self.Capabilities()
-
-    def __init__(
-        self,
-        name: str = "Annotator",
-        descriptor: BaseAnnotator.Descriptor | None = None,
-        ros_pkg_name: str = PACKAGE_NAME,
-    ) -> None:
-        """
-        Initialize the BaseAnnotator.
-
-        Performs minimal one-time initialization of the annotator.
-
-        :param name: Name of the annotator instance
-        :param descriptor: Configuration descriptor
-        :param ros_pkg_name: Name of the ROS package
-        """
-        super().__init__(name)
-        if descriptor is None:
-            descriptor = self.Descriptor()
-
-        # self.rk_logger = get_logger(ros_pkg_name)
-        self.rk_logger = logging.getLogger(ros_pkg_name)
-
-        self.rk_logger.debug("%s.__init__()" % self.__class__.__name__)
-        # self.rk_logger.debug("%s" % (get_line_context(self)))
-        self.descriptor = descriptor
+    def __post_init__(self) -> None:
+        """Initialize behaviour-tree identity, effective configuration, and logging."""
+        name = type(self).__qualname__ if self.name is None else self.name
+        Behaviour.__init__(self, name=name)
+        if self.descriptor is None:
+            self.descriptor = self.descriptor_type()
+        self.rk_logger = logging.getLogger(PACKAGE_NAME)
 
     def setup(self, **kwargs: Any) -> bool:
         """
@@ -167,7 +123,7 @@ class BaseAnnotator(Behaviour):
         and create or use ROS entities on it. See :class:`BaseAnnotator` for its
         ownership contract.
         """
-        self.rk_logger.debug("%s.setup()" % self.__class__.__name__)
+        logger.debug("%s.setup()" % self.__class__.__name__)
         return True
 
     def initialise(self) -> None:
@@ -176,7 +132,7 @@ class BaseAnnotator(Behaviour):
 
         Called when first tick is received and anytime status is not running.
         """
-        self.rk_logger.debug("%s.initialise()" % self.__class__.__name__)
+        logger.debug("%s.initialise()" % self.__class__.__name__)
 
     def update(self) -> Status:
         """
@@ -188,6 +144,7 @@ class BaseAnnotator(Behaviour):
         """
         return Status.SUCCESS
 
+    @called_positionally
     def terminate(self, new_status: Status) -> None:
         """
         Handle annotator termination.
@@ -196,21 +153,21 @@ class BaseAnnotator(Behaviour):
 
         :param new_status: New status of the behavior (SUCCESS, FAILURE, or INVALID)
         """
-        self.rk_logger.debug(
+        logger.debug(
             "%s.terminate()[%s->%s]"
             % (self.__class__.__name__, self.status, new_status)
         )
 
-    def key_callback(self, key: int) -> None:
+    def key_callback(self, *, key: int) -> None:
         """
         Handle keyboard input events.
 
         :param key: Key code of the pressed key
         """
-        self.rk_logger.debug("%s.keyCallback() got %i" % (self.__class__.__name__, key))
+        logger.debug("%s.keyCallback() got %i" % (self.__class__.__name__, key))
 
     def mouse_callback(
-        self, event: int, x: int, y: int, flags: int, param: int
+        self, *, event: int, x: int, y: int, flags: int, param: int
     ) -> None:
         """
         Handle mouse interaction events in the visualizer window.
@@ -221,7 +178,7 @@ class BaseAnnotator(Behaviour):
         :param flags: Flags passed by OpenCV
         :param param: Parameters passed by OpenCV
         """
-        self.rk_logger.debug(
+        logger.debug(
             "%s.mouseCallback() got %i at (%i,%i)"
             % (self.__class__.__name__, event, x, y)
         )
@@ -233,6 +190,13 @@ class BaseAnnotator(Behaviour):
         :return: The Common Analysis Structure (CAS) instance or None if not found
         """
         return self.get_parent_pipeline().cas
+
+    @property
+    def world(self) -> World:
+        """
+        The world this annotator perceives into: the world of its pipeline.
+        """
+        return self.get_parent_pipeline().world
 
     def get_parent_pipeline(self) -> robokudo.pipeline.Pipeline | None:
         """
@@ -273,8 +237,8 @@ class BaseAnnotator(Behaviour):
         # This check adds dynamically added annotators to the output struct that have
         # not been in the tree during the setup() of it.
         if self.name not in annotator_outputs.outputs:
-            self.rk_logger.debug(
-                f"Annotator {self.name} was not in AnnotatorOutput struct. Adding it now."
+            logger.debug(
+                f"Annotator {self.name} was not in AnnotatorOutput structure. Adding it now."
             )
             self.add_self_to_annotator_output_struct()
         return self.get_annotator_outputs().outputs[self.name]
@@ -291,21 +255,18 @@ class BaseAnnotator(Behaviour):
         )
         annotator_output_pipeline_map_buffer.map[
             self.get_parent_pipeline().name
-        ].init_annotator(self.name)
+        ].init_annotator(annotator_name=self.name)
 
-    def get_class_name(self) -> str:
+    @classmethod
+    def get_class_name(cls) -> str:
         """
-        Get the class name of this annotator.
-
-        Unlike self.name which can be customized, this always returns the actual class
-        name.
-
-        :return: The class name of this annotator
+        :return: The name of this annotator's class, which annotations record as their
+            source. Unlike :attr:`name`, it cannot be customized per instance.
         """
-        return type(self).__name__
+        return cls.__name__
 
     def get_data_from_analysis_scope(
-        self, analysis_scope: list[str | type]
+        self, *, analysis_scope: list[str | type]
     ) -> dict[str | type, Any]:
         """
         Look up data to analyze based on a list of Types or String constants.
@@ -338,18 +299,18 @@ class BaseAnnotator(Behaviour):
             # CASViews are string values
             if isinstance(content, str):
                 if content not in CASViews:
-                    self.rk_logger.warning(
+                    logger.warning(
                         "You have passed a string that is not defining a valid CASView from robokudo.cas.CASViews"
                     )
-                result[content] = self.get_cas().get(content)
+                result[content] = self.get_cas().get(view_name=content)
             elif issubclass(content, Annotation):
                 # We assume that typically only few annotations are requested here
                 # Otherwise we should iterate over all annotations and filter once to save resources
-                result[content] = self.get_cas().filter_annotations_by_type(content)
-            else:
-                self.rk_logger.error(
-                    f"Couldn't lookup data {content} - Unsupported type"
+                result[content] = self.get_cas().filter_annotations_by_type(
+                    type_to_include=content
                 )
+            else:
+                logger.error(f"Couldn't lookup data {content} - Unsupported type")
 
         if len(result) == 0:
             raise EmptyAnalysisScope(analysis_scope=analysis_scope)
@@ -363,7 +324,7 @@ class BaseAnnotator(Behaviour):
         if not hasattr(self, "_times"):
             setattr(self, "_times", defaultdict(list))
 
-    def set_time_recording(self, value: float, func: str = "update") -> None:
+    def set_time_recording(self, *, value: float, func: str = "update") -> None:
         """
         Record timing information for a function.
 
@@ -401,7 +362,7 @@ class BaseAnnotator(Behaviour):
             )
             self.published_variables: dict[str, float] = dict()
 
-    def update_published_variable(self, name: str, value: float) -> None:
+    def update_published_variable(self, *, name: str, value: float) -> None:
         """
         Store a value that shall be published whenever self.publish_variables() is
         called.
@@ -459,18 +420,18 @@ class Worker(object):
     execute a callback when the function completes.
     """
 
-    def __init__(self, fn: Callable, args: tuple = ()) -> None:
+    def __init__(self, function: Callable, arguments: tuple = ()) -> None:
         """
         Initialize the worker.
 
-        :param fn: The function to execute
-        :param args: Arguments to pass to the function
+        :param function: The function to execute
+        :param arguments: Arguments to pass to the function
         """
         self.future: Future = Future()
-        self._fn: Callable = fn
-        self._args: tuple = args
+        self._function: Callable = function
+        self._arguments: tuple = arguments
 
-    def start(self, callback: Callable | None = None) -> threading.Thread:
+    def start(self, *, callback: Callable | None = None) -> threading.Thread:
         """
         Start executing the function in a separate thread.
 
@@ -487,7 +448,7 @@ class Worker(object):
         Execute the function and store its result in the future object.
         """
         try:
-            self.future.set_result(self._fn(*self._args))
+            self.future.set_result(self._function(*self._arguments))
         except BaseException as e:
             self.future.set_exception(e)
 
@@ -495,7 +456,9 @@ class Worker(object):
             self._callback(self.future.result())
 
 
-class ThreadedAnnotator(BaseAnnotator):
+# %% Threaded annotator
+@dataclass(kw_only=True, eq=False)
+class ThreadedAnnotator(BaseAnnotator[DescriptorType]):
     """
     Base class for annotators that perform long-running operations.
 
@@ -504,22 +467,16 @@ class ThreadedAnnotator(BaseAnnotator):
     their results.
     """
 
-    def __init__(
-        self,
-        name: str = "ThreadedAnnotator",
-        descriptor: BaseAnnotator.Descriptor | None = None,
-    ) -> None:
-        """
-        Initialize the ThreadedAnnotator.
+    compute_worker: Worker | None = field(default=None, init=False, repr=False)
+    """Computation scheduled for the current processing iteration."""
 
-        :param name: Name of the annotator instance
-        :param descriptor: Configuration descriptor
-        """
-        super().__init__(name, descriptor)
-        self.rk_logger.debug("%s.__init__()" % self.__class__.__name__)
-        self.compute_worker: Worker | None = None
-        self.compute_worker_started: bool = False
-        self.compute_worker_thread: threading.Thread | None = None
+    compute_worker_started: bool = field(default=False, init=False, repr=False)
+    """Whether the current computation has been started."""
+
+    compute_worker_thread: threading.Thread | None = field(
+        default=None, init=False, repr=False
+    )
+    """Thread running the current computation."""
 
     def initialise(self) -> None:
         """
@@ -527,7 +484,7 @@ class ThreadedAnnotator(BaseAnnotator):
 
         Called when first tick is received and anytime status is not running.
         """
-        self.rk_logger.debug("%s.initialise()" % self.__class__.__name__)
+        logger.debug("%s.initialise()" % self.__class__.__name__)
         self.compute_worker = Worker(self.compute)
 
     def update(self) -> Status:
@@ -541,7 +498,7 @@ class ThreadedAnnotator(BaseAnnotator):
 
         :return: Status of the behavior after update
         """
-        self.rk_logger.debug("%s.update()" % self.__class__.__name__)
+        logger.debug("%s.update()" % self.__class__.__name__)
         if self.compute_worker.future.running():
             return Status.RUNNING
         elif not self.compute_worker_started:
@@ -556,7 +513,7 @@ class ThreadedAnnotator(BaseAnnotator):
         result = self.compute_worker.future.result()
 
         if result is None:
-            self.rk_logger.error(
+            logger.error(
                 "Your Annotator didn't return a Status. Please fix. Will return SUCCESS."
             )
             return Status.SUCCESS
@@ -570,15 +527,16 @@ class ThreadedAnnotator(BaseAnnotator):
         This method should be overridden by subclasses to implement the actual
         computation logic.
         """
-        self.rk_logger.debug(
+        logger.debug(
             "%s.compute(): Start doing the heavy stuff" % self.__class__.__name__
         )
         time.sleep(0.5)  # in seconds
-        self.rk_logger.debug(
+        logger.debug(
             "%s.compute(): Stop doing the heavy stuff" % self.__class__.__name__
         )
         return Status.SUCCESS
 
+    @called_positionally
     def terminate(self, new_status: Status) -> None:
         """
         Handle annotator termination.
@@ -588,7 +546,7 @@ class ThreadedAnnotator(BaseAnnotator):
 
         :param new_status: New status of the behavior (SUCCESS, FAILURE, or INVALID)
         """
-        self.rk_logger.debug(
+        logger.debug(
             "%s.terminate()[%s->%s]"
             % (self.__class__.__name__, self.status, new_status)
         )

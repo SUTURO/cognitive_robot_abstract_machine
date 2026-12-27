@@ -1,11 +1,6 @@
 """
 Constructs for expressing Pearl-style causal (``do()``) queries in the Entity Query
 Language.
-
-Kept in its own module rather than folded into ``operators/core_logical_operators.py``
-or ``core/variable.py`` (the modules :class:`Cause`/:class:`CausesEffect` otherwise
-resemble) so causal-specific code has its own, easily reviewable surface, mirroring how
-``probabilistic_model`` isolates its own causal code under a ``causal`` subpackage.
 """
 
 from __future__ import annotations
@@ -43,7 +38,7 @@ class CausalRoleMarker(Literal):
 
     _value_: Any = field(default=Ellipsis, init=False)
 
-    def _as_assigned_variable_(self, *, attribute_type: type | None) -> Self:
+    def _assigned_variable_(self, *, attribute_type: type | None) -> Self:
         """
         :param attribute_type: The type of the attribute this marks.
         :return: This marker if it already has a type, otherwise a fresh copy of it

@@ -1,3 +1,4 @@
+import collections.abc
 import pytest
 from krrood.ormatic.exceptions import UnsupportedColumnType
 from krrood.ormatic.utils import get_python_type_from_sqlalchemy_column
@@ -94,6 +95,14 @@ def test_krrood_custom_types_report_their_python_type():
     assert NumpyType().python_type is np.ndarray
 
 
+def test_a_column_storing_classes_holds_type():
+    from sqlalchemy import Column
+
+    from krrood.ormatic.custom_types import TypeType
+
+    assert get_python_type_from_sqlalchemy_column(Column(TypeType)) is type
+
+
 def test_column_type_reporting_object_as_python_type_is_unsupported():
     from sqlalchemy import Column
 
@@ -109,3 +118,18 @@ def test_column_type_reporting_object_as_python_type_is_unsupported():
         get_python_type_from_sqlalchemy_column(
             Column(ColumnTypeWithoutSpecificPythonType)
         )
+
+
+# %% virtual subclasses
+
+
+def test_a_virtual_subclass_is_one_level_below_its_abstract_base_class():
+    """
+    A class an abstract base class claims through registration or a subclass hook, such
+    as :class:`list` for :class:`collections.abc.Sequence`, reaches it through none of
+    its bases and is one level below it.
+    """
+    assert (
+        inheritance_path_length(child_class=list, parent_class=collections.abc.Sequence)
+        == 1
+    )

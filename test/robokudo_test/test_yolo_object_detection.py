@@ -11,6 +11,7 @@ from py_trees.behaviour import Behaviour
 from robokudo.annotators.collection_reader import CollectionReaderAnnotator
 from robokudo.annotators.detected_objects_announcer import DetectedObjectsAnnouncer
 from robokudo.annotators.image_preprocessor import ImagePreprocessorAnnotator
+from robokudo.annotators.world_updating import WorldUpdatingAnnotator
 from robokudo.annotators.query import GenerateQueryResult, QueryAnnotator
 from robokudo.annotators.yolo_annotator import YoloAnnotator
 from robokudo.behaviours.action_server_checks import ActionServerCheck
@@ -34,7 +35,7 @@ def _child_of_type(pipeline: Pipeline, child_type: type[Behaviour]) -> Behaviour
 def test_pipeline_answers_a_query_after_detecting_and_saying_objects(node):
     """
     After its initialization, the pipeline waits for a query, reads one image, detects
-    the objects, says them and answers the query.
+    the objects, says them, puts them into the world and answers the query.
     """
     pipeline = AnalysisEngine().implementation()
 
@@ -44,6 +45,7 @@ def test_pipeline_answers_a_query_after_detecting_and_saying_objects(node):
         ImagePreprocessorAnnotator,
         YoloAnnotator,
         DetectedObjectsAnnouncer,
+        WorldUpdatingAnnotator,
         GenerateQueryResult,
         ActionServerCheck,
     ]
@@ -57,7 +59,9 @@ def test_pipeline_reads_the_hsr_head_camera(node):
 
     reader = _child_of_type(pipeline, CollectionReaderAnnotator)
 
-    assert isinstance(reader.descriptor.parameters.camera_config, HsrRos2CameraConfig)
+    assert isinstance(
+        reader.descriptor.parameters.camera_configuration, HsrRos2CameraConfig
+    )
 
 
 def test_detector_uses_the_model_and_threshold_of_the_engine(node):

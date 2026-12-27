@@ -6,6 +6,7 @@ Fixtures shared by the tests of seat detection, sofa splitting and seat occupanc
 
 from __future__ import annotations
 
+from robokudo.annotators.seat_occupancy import SeatOccupancyAnnotatorParameters
 import pytest
 
 from robokudo.annotators.outputs import AnnotatorOutputPerPipelineMap
@@ -37,15 +38,15 @@ def seat_detection() -> SeatDetection:
 
 
 @pytest.fixture
-def parameters() -> SeatOccupancyAnnotator.Descriptor.Parameters:
+def parameters() -> SeatOccupancyAnnotatorParameters:
     """
     The default parameters of the seat occupancy annotator.
     """
-    return SeatOccupancyAnnotator.Descriptor.Parameters()
+    return SeatOccupancyAnnotatorParameters()
 
 
 @pytest.fixture
-def seat_distance(parameters: SeatOccupancyAnnotator.Descriptor.Parameters) -> float:
+def seat_distance(parameters: SeatOccupancyAnnotatorParameters) -> float:
     """
     Distance from the camera of a seat within reach.
     """
