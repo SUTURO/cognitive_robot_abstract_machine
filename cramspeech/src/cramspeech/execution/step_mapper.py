@@ -876,9 +876,10 @@ class StepMapper:
         """
         :param step: The step naming the object.
         :return: The search of the current room or place, which ends with the robot
-            telling where the object is. Only parking if the object is in the hand.
+            telling where the object is. Only parking if the object is in the hand and
+            not to be compared with others.
         """
-        if self.holds(words=step.object_name):
+        if step.superlative is None and self.holds(words=step.object_name):
             self.found_object = self.held_object
             return [self.create_parking()]
         matches = self.named_world.find_objects(

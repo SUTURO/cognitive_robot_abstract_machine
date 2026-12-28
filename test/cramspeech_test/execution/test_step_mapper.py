@@ -949,6 +949,25 @@ def test_object_in_the_hand_is_found_and_picked_up_already(
     assert isinstance(action, ParkArmsAction)
 
 
+def test_object_in_the_hand_is_not_the_biggest_one_elsewhere(
+    holding_mapper: StepMapper,
+) -> None:
+    """
+    The milk is food, too, but the operator asks about the food on the desk.
+    """
+    world = holding_mapper.context.world
+    cereal = world.get_semantic_annotation_by_name(name="big_cereal")
+
+    *_, search, _ = map_call(
+        holding_mapper,
+        'find(object="food", superlative="biggest")',
+        location="desk_1",
+    )
+
+    assert isinstance(search, SearchSurfaceAction)
+    assert holding_mapper.found_object is cereal
+
+
 def test_full_hand_picks_up_nothing_else(holding_mapper: StepMapper) -> None:
     """
     The plan has to put the milk down first.

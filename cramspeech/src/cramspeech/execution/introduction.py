@@ -43,6 +43,16 @@ class RobotIntroduction:
     Tells which institution the team belongs to.
     """
 
+    answer: str = "The answer is: {answer}."
+    """
+    Tells what the robot found out, which stands for ``{answer}``.
+    """
+
+    missing_answer: str = "I have no result to report."
+    """
+    Tells that the robot found nothing out.
+    """
+
     def create_sentence(
         self, *, text: SayToken | str, last_answer: str | None, now: datetime
     ) -> str:
@@ -55,9 +65,9 @@ class RobotIntroduction:
         tomorrow = now + timedelta(days=1)
         sentences: dict[str, str] = {
             SayToken.RESULT: (
-                "I have no result to report."
+                self.missing_answer
                 if last_answer is None
-                else f"The answer is: {last_answer}."
+                else self.answer.format(answer=last_answer)
             ),
             SayToken.GREETING: self.greeting,
             SayToken.TIME: f"It is {now:%H:%M}.",

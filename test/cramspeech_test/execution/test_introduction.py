@@ -4,6 +4,7 @@ Replacing the placeholders in what a plan lets the robot say.
 
 from __future__ import annotations
 
+from dataclasses import replace
 from datetime import datetime
 
 import pytest
@@ -49,6 +50,28 @@ def test_placeholder_becomes_a_sentence_and_text_stays(
     )
 
     assert sentence == expected_sentence
+
+
+def test_robot_reports_what_it_found_out_in_its_own_words(
+    introduction: RobotIntroduction,
+) -> None:
+    """
+    A robot with several commands says which of them it answers.
+    """
+    introduction = replace(
+        introduction,
+        answer="There are {answer} cups.",
+        missing_answer="I did not count the cups.",
+    )
+
+    sentences = [
+        introduction.create_sentence(
+            text=SayToken.RESULT, last_answer=last_answer, now=datetime.now()
+        )
+        for last_answer in ("3", None)
+    ]
+
+    assert sentences == ["There are 3 cups.", introduction.missing_answer]
 
 
 def test_robot_introduces_itself_in_its_own_words(
