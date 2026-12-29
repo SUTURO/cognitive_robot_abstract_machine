@@ -119,7 +119,7 @@ def test_name_that_looks_like_a_plural_is_found(home_copy: World, words: str) ->
         ("coffee_table_1", {"coffee_table"}),
         ("kitchen_island_1", {"sideboard"}),
         ("cupboard_1", {"cupboard_shelf_0", "cupboard_shelf_1"}),
-        ("refrigerator_1", {"refrigerator"}),
+        ("refrigerator_1", set()),
         ("sink_1", set()),
         ("kitchen_1", {"counter_top", "sideboard"}),
     ],

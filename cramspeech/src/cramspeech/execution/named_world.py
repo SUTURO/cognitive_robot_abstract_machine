@@ -159,8 +159,8 @@ class NamedWorld(WorldGraphReader):
     def find_surfaces(self, *, identifier: str) -> list[HasSupportingSurface]:
         """
         :param identifier: The identifier of a room or a place.
-        :return: Where things can stand on the furniture or in it, which for a cabinet
-            with boards are the boards. In a room only on furniture that is no case.
+        :return: Where things can stand on the furniture or in it, which for a case are
+            only its boards. In a room only on furniture that is no case.
         """
         location = self.locations[identifier]
         if not isinstance(location, Room):
@@ -200,11 +200,11 @@ class NamedWorld(WorldGraphReader):
     ) -> list[HasSupportingSurface]:
         """
         :param furniture: A piece of furniture.
-        :return: Its boards if it is a case with boards, else its counter top or itself,
-            or nothing if nothing can stand on it.
+        :return: Its boards if it is a case, else its counter top or itself, or nothing
+            if nothing can stand on it.
         """
         if isinstance(furniture, HasCaseAsRootBody):
-            return furniture.get_objects_of_type(object_type=ShelfLayer) or [furniture]
+            return furniture.get_objects_of_type(object_type=ShelfLayer)
         if isinstance(furniture, HasCounterTop) and furniture.counter_top is not None:
             return [furniture.counter_top]
         return [furniture] if isinstance(furniture, HasSupportingSurface) else []

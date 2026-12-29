@@ -55,8 +55,10 @@ from semantic_digital_twin.semantic_annotations.semantic_annotations import (
     Fridge,
     Human,
     Milk,
+    ShelfLayer,
 )
 from semantic_digital_twin.world import World
+from semantic_digital_twin.world_description.geometry import Scale
 from typing_extensions import TYPE_CHECKING
 
 from ...plan_running import context_of, robot_extensions, run_plan
@@ -1009,38 +1011,65 @@ def test_robot_offers_the_object_within_reach_of_the_person(
 
 # %% placing and doors
 @pytest.mark.parametrize(
-    ("location", "expected_types"),
-    [
-        ("coffee_table_1", [MoveAndPlaceAction]),
-        ("trash_can_1", [MoveAndPlaceAction]),
-        ("kitchen_island_1", [MoveAndPlaceAction]),
-        (
-            "refrigerator_1",
-            [
-                MoveAndPlaceAction,
-                MoveAndOpenAction,
-                MoveAndPickUpAction,
-                MoveAndPlaceAction,
-            ],
-        ),
-    ],
+    "location", ["coffee_table_1", "trash_can_1", "kitchen_island_1"]
 )
-def test_closed_furniture_is_opened_before_something_goes_inside(
-    holding_mapper: StepMapper,
-    location: str,
-    expected_types: list[type[StatechartNode]],
+def test_nothing_is_opened_before_something_goes_on_top(
+    holding_mapper: StepMapper, location: str
 ) -> None:
     """
-    The hand that opens is the one that holds the milk, so it puts the milk aside.
-
     The top of the kitchen island is free although its drawers are closed.
     """
     actions = map_call(holding_mapper, f'place(object="milk", location="{location}")')
 
-    types = describe_actions(actions)
-    assert types[::2] == expected_types
-    assert types[1::2] == [ParkArmsAction] * len(expected_types)
+    assert describe_actions(actions) == [MoveAndPlaceAction, ParkArmsAction]
     assert holding_mapper.location_identifier == location
+
+
+@pytest.mark.parametrize(
+    "location", ["refrigerator_1", "oven_tower_1", "washing_machine_1"]
+)
+def test_nothing_is_dropped_into_furniture_without_boards(
+    holding_mapper: StepMapper, location: str
+) -> None:
+    """
+    The milk would fall onto the bottom of the furniture.
+    """
+    outcome = map_call(holding_mapper, f'place(object="milk", location="{location}")')
+
+    assert outcome is SayToken.CANNOT_DO
+
+
+def test_closed_refrigerator_with_a_board_is_opened_before_placing(
+    holding_mapper: StepMapper,
+) -> None:
+    """
+    The hand that opens is the one that holds the milk, so it puts the milk aside.
+    """
+    world = holding_mapper.context.world
+    [refrigerator] = world.get_semantic_annotations_by_type(
+        semantic_annotation_type=Fridge
+    )
+    with world.modify_world():
+        board = ShelfLayer.create_with_new_body_in_world(
+            name="refrigerator_board",
+            world=world,
+            world_root_T_self=refrigerator.root.global_transform,
+            scale=Scale(x=0.5, y=0.55, z=0.02),
+        )
+        refrigerator.add_object(stored_object=board)
+
+    mapper = create_mapper(world=world)
+    actions = map_call(mapper, 'place(object="milk", location="refrigerator_1")')
+
+    types = describe_actions(actions)
+    assert types[::2] == [
+        MoveAndPlaceAction,
+        MoveAndOpenAction,
+        MoveAndPickUpAction,
+        MoveAndPlaceAction,
+    ]
+    assert types[1::2] == [ParkArmsAction] * 4
+    assert mapper.location_identifier == "refrigerator_1"
 
 
 def test_object_is_placed_with_the_hand_pointing_ahead(
