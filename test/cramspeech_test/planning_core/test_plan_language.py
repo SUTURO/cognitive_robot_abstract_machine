@@ -138,6 +138,8 @@ def test_every_action_and_every_step_class_has_a_line() -> None:
         'navigate(location="kitchen_1", location="bedroom_1")',
         'navigate(person="")',
         'say(text="")',
+        'say(text=" ")',
+        'pick_up(object="\\t ")',
         'find(object="apple", superlative="fastest")',
         'say(text="<count>")',
         'say(text="<the time>")',

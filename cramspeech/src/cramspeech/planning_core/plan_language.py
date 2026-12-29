@@ -407,6 +407,7 @@ class PlanStep(ABC):
             written_keywords
             != [keyword for keyword in step_fields if keyword in values]
             or not step_class.required_keywords() <= values.keys()
+            or not all(value.strip() for value in values.values())
         ):
             return malformed
         vocabularies = cls.closed_keyword_enums
