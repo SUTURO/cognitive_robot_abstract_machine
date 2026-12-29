@@ -219,15 +219,44 @@ class ForwardReachingPlaceAction(PlaceAction):
     Beyond that, the object is put down turned as it is held.
     """
 
-    def placed_object_pose(self) -> Pose3Dimensional:
+    def create_steps(self) -> list[StatechartNode]:
         """
-        Differs from :meth:`PlaceAction.placed_object_pose` in how far the object is
-        turned about its upright axis.
+        Differs from :meth:`PlaceAction.create_steps` in refusing a robot that faces no
+        direction.
 
         :raises MissingMobileBaseError: If the robot has no mobile base.
         """
         if not isinstance(self.robot, HasMobileBase):
             raise MissingMobileBaseError(robot_part=self.robot)
+        return super().create_steps()
+
+    def compute_world_access(self) -> WorldAccess:
+        """
+        Differs from :meth:`PlaceAction.compute_world_access` in also reading where the
+        robot's base stands, since the way it faces is measured when the place starts.
+        """
+        root_to_base = self.world.compute_chain_of_connections(
+            root=self.world.root, tip=self.robot.mobile_base.root
+        )
+        return (
+            super()
+            .compute_world_access()
+            .union_with(
+                other=WorldAccess(
+                    read_degrees_of_freedom=frozenset(
+                        degree_of_freedom
+                        for connection in root_to_base
+                        for degree_of_freedom in connection.dofs
+                    )
+                )
+            )
+        )
+
+    def placed_object_pose(self) -> Pose3Dimensional:
+        """
+        Differs from :meth:`PlaceAction.placed_object_pose` in how far the object is
+        turned about its upright axis.
+        """
         root_T_goal = self.world.transform(
             spatial_object=self.goal_pose, target_frame=self.world.root
         ).to_coordinate_change()

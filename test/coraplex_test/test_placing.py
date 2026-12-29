@@ -15,7 +15,9 @@ from coraplex.robot_plans.actions.core.placing import (
     ForwardReachingPlaceAction,
     PlaceAction,
 )
+from coraplex.robot_plans.actions.core.robot_body import ParkArmsAction
 from cramph.composites import Sequence
+from cramph.context import ContextExtension
 from giskardpy.motion_statechart.tasks.cartesian_tasks import CartesianPose
 from semantic_digital_twin.grasping.grasp_candidates import GraspCandidate
 from semantic_digital_twin.datastructures.prefixed_name import PrefixedName
@@ -372,11 +374,36 @@ def test_a_forward_reaching_place_measures_the_hold_when_it_starts(
     )
 
 
+def test_a_forward_reaching_place_reads_where_the_base_stands(
+    pr2_holding_milk: tuple[World, PR2, Milk, list[ContextExtension]],
+) -> None:
+    """
+    The direction the base faces decides how the object is turned, so the drive before
+    the place can be the cause of its failure.
+    """
+    world, robot, milk, extensions = pr2_holding_milk
+    place = _start(
+        ForwardReachingPlaceAction(
+            arm=robot.left_arm,
+            graspable=milk,
+            goal_pose=Pose3Dimensional(reference_frame=world.root),
+        ),
+        extensions,
+    )
+
+    access = place.compute_world_access()
+
+    drive = robot.root.parent_connection
+    assert access.read_degrees_of_freedom >= {drive.x, drive.y, drive.yaw}
+    assert access.read_frames == {milk.root}
+
+
 def test_a_forward_reaching_place_is_refused_for_a_robot_without_a_base(
     tracy_world: World,
 ) -> None:
     """
-    A robot that cannot drive has no direction it faces.
+    A robot that cannot drive has no direction it faces, which is noticed when the plan
+    is built and not once the object is in the hand.
     """
     world = deepcopy(tracy_world)
     tracy = world.get_semantic_annotations_by_type(semantic_annotation_type=Tracy)[0]
@@ -399,8 +426,11 @@ def test_a_forward_reaching_place_is_refused_for_a_robot_without_a_base(
         goal_pose=Pose3Dimensional(reference_frame=world.root),
     )
 
+    executor = simulated_executor(robot_extensions(tracy))
+    plan = Sequence(nodes=[ParkArmsAction(arms=tracy.all_arms), place])
+
     with pytest.raises(MissingMobileBaseError):
-        _start(place, robot_extensions(tracy))
+        statechart_of(executor, plan)
 
 
 def test_a_place_runs_the_grasp_backwards(pr2_holding_milk):
