@@ -150,6 +150,8 @@ def test_a_plan_may_have_several_commands_and_steps(
         "answer_question()",
         'find(object="")',
         'say(text="")',
+        'say(text=" ")',
+        'find(object="\\t ")',
         'say(text="There are <result> apples")',
         'say(text="<count>")',
         'find(object="apple", superlative="fastest")',

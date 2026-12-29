@@ -59,12 +59,12 @@ class GrammarRule(StrEnum):
 
     STRING = "string"
     """
-    Any quoted string that is not empty.
+    Any quoted string that is not blank.
     """
 
     TEXT = "text"
     """
-    What the robot says: a placeholder, or a quoted string that is not empty and has no
+    What the robot says: a placeholder, or a quoted string that is not blank and has no
     angle brackets.
     """
 
