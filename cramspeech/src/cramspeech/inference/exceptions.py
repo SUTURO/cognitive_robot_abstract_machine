@@ -47,3 +47,25 @@ class UnfinishedTurn(PlanLanguageError):
 
     def suggest_correction(self) -> str:
         return "Raise maximum_output_token_count or context_token_count."
+
+
+@dataclass(kw_only=True)
+class OverlongConversation(PlanLanguageError):
+    """
+    A conversation that no longer fits into the context of the model before it gave a
+    plan.
+    """
+
+    context_token_count: int
+    """
+    The most tokens the conversation may hold.
+    """
+
+    def error_message(self) -> str:
+        return (
+            f"The conversation has more than the {self.context_token_count} tokens the "
+            "model can read."
+        )
+
+    def suggest_correction(self) -> str:
+        return "Raise context_token_count or lower maximum_query_turn_count."

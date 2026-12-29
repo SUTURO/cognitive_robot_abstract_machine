@@ -16,7 +16,7 @@ from cramspeech.inference.conversation import (
     QueryExchange,
     QueryTurn,
 )
-from cramspeech.inference.exceptions import UnfinishedTurn
+from cramspeech.inference.exceptions import OverlongConversation, UnfinishedTurn
 from cramspeech.inference.language_model import GrammarConstrainedModel
 from cramspeech.inference.turn_grammar import TurnGrammar
 from cramspeech.planning_core.eql import WorldQueryEngine
@@ -51,10 +51,9 @@ class PlanModel(GrammarConstrainedModel):
         """
         :param instruction: The spoken instruction.
         :param snapshot: The world when the instruction is given.
-        :return: The plan, or why a turn of the model is neither a query nor a plan, such
-            as one cut off at :attr:`maximum_output_token_count`.
-        :raises ValueError: If the conversation grows longer than
-            :attr:`context_token_count`.
+        :return: The plan, or why there is none: a turn of the model that is neither a
+            query nor a plan, such as one cut off at :attr:`maximum_output_token_count`,
+            or a conversation that grows longer than :attr:`context_token_count`.
         """
         engine = WorldQueryEngine(snapshot=snapshot)
         conversation = PlanningConversation(
@@ -81,14 +80,17 @@ class PlanModel(GrammarConstrainedModel):
         :param conversation: The conversation so far.
         :param engine: What answered its queries.
         :return: The next turn of the model, which is no query once
-            :attr:`maximum_query_turn_count` is reached, or why its text is no turn.
+            :attr:`maximum_query_turn_count` is reached, or why there is none.
         """
+        prompt = conversation.to_prompt()
+        if not self.fits_into_context(prompt=prompt):
+            return OverlongConversation(context_token_count=self.context_token_count)
         grammar = TurnGrammar(
             location_identifiers=frozenset(engine.revealed_location_identifiers),
             allows_queries=len(conversation.exchanges) < self.maximum_query_turn_count,
         )
         answer = self.complete(
-            prompt=conversation.to_prompt(),
+            prompt=prompt,
             grammar=LlamaGrammar.from_string(grammar.to_gbnf_text(), verbose=False),
         )
         if answer.is_cut_off:

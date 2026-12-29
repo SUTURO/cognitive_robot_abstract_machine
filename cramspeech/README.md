@@ -231,7 +231,7 @@ else:
   under the [Qwen Research License](https://huggingface.co/wijan/better-plan-v2/blob/main/LICENSE),
   for research and evaluation only.
 - A turn that is cut off because the model ran out of tokens gives a `PlanLanguageError`.
-- A conversation longer than `context_token_count` raises a `ValueError`.
+- So does a conversation that grows longer than `context_token_count`.
 - llama-cpp-python, which the CRAM workspace already installs for robokudo, runs on the CPU as
   installed. With an NVIDIA graphics card and the CUDA toolkit, rebuild it once with CUDA, and
   again after every llama-cpp-python update:

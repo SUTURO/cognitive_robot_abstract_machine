@@ -43,6 +43,13 @@ class LanguageModelWritingTextsInTurn:
     """
 
     @called_positionally
+    def tokenize(self, text: bytes, *, special: bool) -> list[int]:
+        """
+        :return: One token per byte of the text.
+        """
+        return list(text)
+
+    @called_positionally
     def create_completion(
         self, prompt: str, *, grammar: LlamaGrammar, **settings: Any
     ) -> dict[str, Any]:

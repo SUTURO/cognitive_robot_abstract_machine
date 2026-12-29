@@ -13,7 +13,7 @@ from cramspeech.inference.conversation import (
     QueryExchange,
     QueryTurn,
 )
-from cramspeech.inference.exceptions import UnfinishedTurn
+from cramspeech.inference.exceptions import OverlongConversation, UnfinishedTurn
 from cramspeech.inference.language_model import FinishReason
 from cramspeech.inference.plan_model import PlanModel
 from cramspeech.inference.turn_grammar import TurnGrammar
@@ -227,3 +227,26 @@ def test_turn_that_is_cut_off_is_an_error(snapshot: WorldSnapshot, text: str) ->
     )
 
     assert error == UnfinishedTurn(turn_text=text)
+
+
+# %% conversations that are too long
+def test_conversation_that_outgrows_the_context_is_an_error(
+    snapshot: WorldSnapshot, query_turn: QueryTurn, plan: InstructionPlan
+) -> None:
+    """
+    The first turn still fits, but not the one that would follow the answer to it.
+    """
+    plan_model = create_plan_model(texts=[query_turn.to_text(), plan.to_python_text()])
+    first_prompt = PlanningConversation(
+        instruction="Take the apple.", robot_location=snapshot.robot_location
+    ).to_prompt()
+    plan_model.context_token_count = len(first_prompt.encode()) + 1
+
+    error = plan_model.plan_instruction(
+        instruction="Take the apple.", snapshot=snapshot
+    )
+
+    assert error == OverlongConversation(
+        context_token_count=plan_model.context_token_count
+    )
+    assert plan_model.language_model.prompts == [first_prompt]

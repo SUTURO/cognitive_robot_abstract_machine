@@ -157,6 +157,14 @@ class GrammarConstrainedModel:
             verbose=False,
         )
 
+    def fits_into_context(self, *, prompt: str) -> bool:
+        """
+        :param prompt: The text the model is to continue.
+        :return: Whether the model can read all of it and still write something.
+        """
+        tokens = self.language_model.tokenize(prompt.encode(), special=True)
+        return len(tokens) < self.context_token_count
+
     def complete(self, *, prompt: str, grammar: LlamaGrammar) -> ModelAnswer:
         """
         :param prompt: The text the model continues.
