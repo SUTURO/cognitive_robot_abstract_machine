@@ -573,14 +573,15 @@ class StayInRoom(Step):
     def find_carries(*, stays: list[StayInRoom]) -> list[Carry]:
         """
         :param stays: The stays of one command, in order.
-        :return: What is carried, up to the last stay unless it is put down before.
+        :return: What is carried, up to the last stay unless it is put down or given to
+            somebody before.
         """
         carries = []
         for stay in stays:
             for step in stay.plan_steps:
                 if isinstance(step, PickUpStep):
                     carries.append(Carry(pick_up=stay, put_down=stays[-1]))
-                if isinstance(step, PlaceStep) and carries:
+                if isinstance(step, (PlaceStep, GiveStep)) and carries:
                     carries[-1].put_down = stay
         return carries
 

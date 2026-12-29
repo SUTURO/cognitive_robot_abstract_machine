@@ -647,6 +647,30 @@ say(text="<time>")"""
     assert (carry.pick_up, carry.put_down) == (at_the_desk, at_the_operator)
 
 
+def test_a_command_holds_its_object_no_longer_than_to_the_giving(
+    demonstration: Any, kitchen: World
+) -> None:
+    """
+    The hand is empty on the way back to the living room, so another command may use it.
+    """
+    plan = InstructionPlan.read_python_text(
+        text="""\
+navigate(location="desk_1")
+pick_up(object="cup")
+give(object="cup", person="operator")
+navigate(location="desk_1")
+say(text="<time>")"""
+    )
+
+    [command] = demonstration.split_by_room(
+        plan=plan, instruction="Bring the cup.", position=None, world=kitchen
+    )
+
+    at_the_desk, at_the_operator, _ = command.steps
+    [carry] = command.carries
+    assert (carry.pick_up, carry.put_down) == (at_the_desk, at_the_operator)
+
+
 def test_a_command_starts_where_the_one_before_it_ends(
     demonstration: Any, kitchen: World
 ) -> None:
