@@ -709,6 +709,10 @@ def test_snapshot_says_in_which_room_the_robot_stands(
         ((0.0, 0.4), 0.35, frozenset()),
         ((0.0, 0.4), 0.37, frozenset({"cabinet_1"})),
         ((0.0, 0.4), 0.4, frozenset({"cabinet_1"})),
+        ((-0.4, 0.0), 0.0, frozenset()),
+        ((-0.4, 0.0), -0.35, frozenset()),
+        ((-0.4, 0.0), -0.37, frozenset({"cabinet_1"})),
+        ((-0.4, 0.0), -0.4, frozenset({"cabinet_1"})),
         ((0.0, 0.0), 0.0, frozenset()),
     ],
 )
@@ -718,8 +722,8 @@ def test_furniture_is_open_only_once_its_drawer_is_almost_fully_out(
     open_containers: frozenset[str],
 ) -> None:
     """
-    A drawer that is not quite open still counts as closed, and so does one that cannot
-    move.
+    A drawer that is not quite open still counts as closed, whichever way it opens, and
+    so does one that cannot move.
     """
     world = create_furnished_world()
     add_robot(world=world, x=-2.0)

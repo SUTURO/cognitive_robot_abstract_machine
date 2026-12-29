@@ -480,7 +480,11 @@ class WorldGraphReader:
         limit_positions = {limits.lower.position, limits.upper.position}
         if None in limit_positions or len(limit_positions) == 1:
             return False
-        return closure.opening_ratio >= self.minimum_opening_ratio
+        opening_ratio = closure.opening_ratio
+        if abs(limits.upper.position) < abs(limits.lower.position):
+            # It opens towards its lower limit, from which the ratio counts.
+            opening_ratio = 1 - opening_ratio
+        return opening_ratio >= self.minimum_opening_ratio
 
     def read_world(self) -> ReadWorld:
         """
