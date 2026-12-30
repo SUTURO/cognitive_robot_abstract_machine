@@ -1,3 +1,4 @@
+#!/usr/bin/env python
 """
 How the SUTURO GPSR demonstration turns the steps of a plan into what the HSR does.
 
@@ -1903,3 +1904,7 @@ def test_the_simulated_robot_is_in_physics_and_the_real_one_is_not(
     assert in_simulation.executor_type is gpsr_demo.ForwardDrivingPlanExecutor
     assert isinstance(settings["simulated_perception"], RoboKudoSimulatedPerception)
     assert real_demonstration.simulated_perception is None
+
+
+if __name__ == "__main__":
+    sys.exit(pytest.main([__file__]))
