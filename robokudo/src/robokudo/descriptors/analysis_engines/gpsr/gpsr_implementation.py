@@ -5,6 +5,7 @@ The GPSR perception analysis engine and the routes of its queries.
 from __future__ import annotations
 
 # %% Imports
+import logging
 from enum import StrEnum
 
 from py_trees.composites import Sequence
@@ -74,6 +75,8 @@ from robokudo.utils.error_handling import catch_and_raise_to_blackboard
 
 if TYPE_CHECKING:
     from robokudo_msgs.action import Query
+
+logger = logging.getLogger(__name__)
 
 
 # %% query routes
@@ -287,6 +290,18 @@ class AnalysisEngine(AnalysisEngineInterface):
                 return GpsrRoute.OBJECT_DETECTION.value
             if query.obj.type in QueryType:
                 return None
+            ignored_values = [
+                *query.obj.attribute,
+                *query.obj.color,
+                *query.obj.description,
+                query.obj.location,
+            ]
+            if any(ignored_values):
+                logger.warning(
+                    "Answering with every %s in the picture, since this search ignores: %s",
+                    query.obj.type,
+                    ", ".join(filter(None, ignored_values)),
+                )
             return GpsrRoute.OBJECT_OF_KIND.value
 
         task_trees = {
