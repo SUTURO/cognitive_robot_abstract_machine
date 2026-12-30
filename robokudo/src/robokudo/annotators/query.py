@@ -61,11 +61,14 @@ from robokudo.types.annotation import (
     StampedPoseAnnotation,
     StampedPositionAnnotation,
 )
+from robokudo.types.cloth_edges import ClothEdgeAnnotation
 from robokudo.types.cv import BoundingBox3D
 from robokudo.types.scene import ObjectHypothesis
+from robokudo.types.tshirt_keypoints import TShirtKeypointAnnotation
 from robokudo.utils.annotation_conversion import (
     BoundingBox3DForShapeSizeConverter,
     Classification2ODConverter,
+    ClothEdges2ODConverter,
     Cuboid2ODConverter,
     Cylinder2ODConverter,
     Location2ODConverter,
@@ -76,6 +79,7 @@ from robokudo.utils.annotation_conversion import (
     Sphere2ODConverter,
     StampedPose2ODConverter,
     StampedPosition2ODConverter,
+    TShirtKeypoints2ODConverter,
 )
 from robokudo.utils.error_handling import (
     clear_blackboard_exception,
@@ -346,6 +350,14 @@ class GenerateQueryResult(BaseAnnotator[GenerateQueryResultDescriptor]):
     )
     """Converts bounding-box dimensions into query result properties."""
 
+    tshirt_keypoints_converter: TShirtKeypoints2ODConverter = field(
+        init=False, repr=False
+    )
+    """Converts T-shirt keypoints into query result poses."""
+
+    cloth_edges_converter: ClothEdges2ODConverter = field(init=False, repr=False)
+    """Converts the visible edges of a cloth into query result poses."""
+
     type_converter: dict[type, Annotation2ODConverter] = field(init=False, repr=False)
     """Conversion of each annotation type into query result properties."""
 
@@ -368,6 +380,8 @@ class GenerateQueryResult(BaseAnnotator[GenerateQueryResultDescriptor]):
         self.sphere_converter = Sphere2ODConverter()
         self.location_converter = Location2ODConverter()
         self.bounding_box_size_converter = BoundingBox3DForShapeSizeConverter()
+        self.tshirt_keypoints_converter = TShirtKeypoints2ODConverter()
+        self.cloth_edges_converter = ClothEdges2ODConverter()
 
         self.type_converter = {
             SemanticColor: self.color_converter,
@@ -383,6 +397,8 @@ class GenerateQueryResult(BaseAnnotator[GenerateQueryResultDescriptor]):
             LocationAnnotation: self.location_converter,
             BoundingBox3D: self.bounding_box_size_converter,
             BoundingBox3DAnnotation: self.bounding_box_size_converter,
+            TShirtKeypointAnnotation: self.tshirt_keypoints_converter,
+            ClothEdgeAnnotation: self.cloth_edges_converter,
         }
         self.query_matcher = ObjectHypothesisQueryMatcher()
 
