@@ -38,9 +38,8 @@ from cramph.composites import Sequence
 from cramph.node import StatechartNode
 from cramspeech.execution.introduction import RobotIntroduction
 from cramspeech.execution.named_world import NamedWorld
+from cramspeech.execution.people import LookingHeight, PersonActivity
 from cramspeech.execution.step_mapper import (
-    LookingHeight,
-    PersonActivity,
     PlacementsInTurn,
     PlacingSpot,
     StepMapper,
