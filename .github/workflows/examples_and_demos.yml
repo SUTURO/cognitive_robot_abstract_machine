@@ -37,7 +37,7 @@ jobs:
     needs: [to-lowercase]
     runs-on: ubuntu-latest
     # A runner out of disk or memory hangs instead of failing
-    timeout-minutes: 60
+    timeout-minutes: 75
     container:
       image: ${{ needs.to-lowercase.outputs.repo_lowercase }}
       # The host's root, for free_runner_disk.sh and show_runner_resources.sh
