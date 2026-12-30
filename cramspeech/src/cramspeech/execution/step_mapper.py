@@ -5,6 +5,7 @@ Turning the steps of a plan into actions of a robot.
 from __future__ import annotations
 
 import math
+from collections import deque
 from dataclasses import dataclass, field, replace
 from datetime import datetime
 from enum import StrEnum
@@ -65,7 +66,7 @@ from semantic_digital_twin.semantic_annotations.semantic_annotations import (
     Human,
     TrashCan,
 )
-from typing_extensions import TYPE_CHECKING, Iterator, Self
+from typing_extensions import TYPE_CHECKING, Iterable, Iterator, Self
 
 from cramspeech.execution.named_world import NamedWorld
 from cramspeech.planning_core.plan_language import (
@@ -249,6 +250,82 @@ class CurrentPoseFirstLocation(Location):
         if float(distance) <= float(self.location.arm.approximate_length()):
             yield current_pose
         yield from self.location
+
+
+@dataclass(frozen=True, kw_only=True)
+class Placement:
+    """
+    A way to put an object down.
+    """
+
+    goal_pose: Pose3Dimensional
+    """
+    Where the object goes.
+    """
+
+    standing_position: Pose2Dimensional
+    """
+    Where the robot stands meanwhile.
+    """
+
+
+@dataclass(kw_only=True)
+class PlacingSpot:
+    """
+    A free place for an object.
+    """
+
+    goal_pose: Pose3Dimensional
+    """
+    Where the object goes.
+    """
+
+    standing_positions: Location
+    """
+    From where the robot reaches it, the best pose first.
+    """
+
+    def iterate_placements(self) -> Iterator[Placement]:
+        """
+        :return: The ways to put the object down here.
+        """
+        for standing_position in self.standing_positions:
+            yield Placement(
+                goal_pose=self.goal_pose, standing_position=standing_position
+            )
+
+
+@dataclass(kw_only=True)
+class PlacementsInTurn(Iterable[Placement]):
+    """
+    The ways to put an object down at several spots, a few for each spot in turn, so
+    that a spot the arm never gets to does not use up all the tries.
+    """
+
+    spots: list[PlacingSpot]
+    """
+    The spots, the best one first.
+    """
+
+    tries_per_turn: int = 5
+    """
+    How many ways of one spot come before those of the next.
+    """
+
+    def __iter__(self) -> Iterator[Placement]:
+        """
+        :return: The ways to put the object down, sampled only when they are asked for.
+        """
+        waiting = deque(spot.iterate_placements() for spot in self.spots)
+        while waiting:
+            placements = waiting.popleft()
+            for _ in range(self.tries_per_turn):
+                placement = next(placements, None)
+                if placement is None:
+                    break
+                yield placement
+            else:
+                waiting.append(placements)
 
 
 # %% turning plan steps into actions
@@ -1055,29 +1132,41 @@ class StepMapper:
         :param identifier: The identifier of the room or place for the held object.
         :return: The placing, after the furniture was opened if the object goes inside.
         """
-        goal_pose = self.find_placing_pose(identifier=identifier)
-        if goal_pose is None:
+        goal_poses = self.find_placing_poses(identifier=identifier)
+        if not goal_poses:
             return SayToken.CANNOT_DO
-        placing = self.create_putting_down(goal_pose=goal_pose)
-        if not self.is_behind_closure(goal_pose=goal_pose, identifier=identifier):
+        goes_inside = self.is_behind_closure(
+            goal_pose=goal_poses[0], identifier=identifier
+        )
+        placing = self.create_putting_down(
+            goal_poses=[
+                goal_pose
+                for goal_pose in goal_poses
+                if self.is_behind_closure(goal_pose=goal_pose, identifier=identifier)
+                == goes_inside
+            ]
+        )
+        if not goes_inside:
             return placing
         opening = self.create_opening(identifier=identifier)
         return opening if isinstance(opening, SayToken) else [*opening, *placing]
 
-    def find_placing_pose(self, *, identifier: str) -> Pose3Dimensional | None:
+    def find_placing_poses(self, *, identifier: str) -> list[Pose3Dimensional]:
         """
         :param identifier: The identifier of a room or a place.
-        :return: The free pose there closest to the robot, or nothing if the hand is
-            empty or the held object does not fit.
+        :return: The free poses there, the closest to the robot first; none if the hand
+            is empty or the held object does not fit.
         """
         if self.held_object is None:
-            return None
+            return []
         location = self.named_world.locations[identifier]
         if isinstance(location, TrashCan):
-            return self.placing_pose_finder.find_pose_above_trash_can(
-                item=self.held_object, trash_can=location
-            )
-        return self.placing_pose_finder.find_pose_on_surfaces(
+            return [
+                self.placing_pose_finder.find_pose_above_trash_can(
+                    item=self.held_object, trash_can=location
+                )
+            ]
+        return self.placing_pose_finder.find_poses_on_surfaces(
             item=self.held_object,
             surfaces=self.named_world.find_surfaces(identifier=identifier),
             near=self.robot.root.global_pose,
@@ -1100,36 +1189,51 @@ class StepMapper:
         return float(goal_pose.z) < box.max_z
 
     def create_putting_down(
-        self, *, goal_pose: Pose3Dimensional
+        self, *, goal_poses: list[Pose3Dimensional], number_of_spots: int = 5
     ) -> list[StatechartNode | Match]:
         """
-        :param goal_pose: Where the held object goes.
-        :return: The placing from wherever the pose can be reached, first from where the
-            robot stands now.
+        :param goal_poses: Where the held object may go, the best pose first.
+        :param number_of_spots: How many of the poses are tried at most.
+        :return: The placing from wherever one of the poses can be reached, first at the
+            best one from where the robot stands now.
         """
-        standing_position = variable(
-            Pose2Dimensional,
-            domain=self.create_navigable_location(
-                location=CurrentPoseFirstLocation(
-                    location=ReachabilityLocation(
-                        target_pose=goal_pose, arm=self.arm, context=self.context
+        placement = variable(
+            Placement,
+            domain=PlacementsInTurn(
+                spots=[
+                    PlacingSpot(
+                        goal_pose=goal_pose,
+                        standing_positions=self.create_navigable_location(
+                            location=CurrentPoseFirstLocation(
+                                location=ReachabilityLocation(
+                                    target_pose=goal_pose,
+                                    arm=self.arm,
+                                    context=self.context,
+                                )
+                            ),
+                            clearance=self.clearance,
+                        ),
                     )
-                ),
-                clearance=self.clearance,
+                    for goal_pose in goal_poses[:number_of_spots]
+                ]
             ),
         )
         return [
             a(MoveAndPlaceAction)(
                 carry=a(CarryAction)(
-                    navigate=a(NavigateAction)(planar_goal_pose=standing_position),
+                    navigate=a(NavigateAction)(
+                        planar_goal_pose=placement.standing_position
+                    ),
                     holding_arms=[self.arm],
                 ),
                 face_and_look_at=a(FaceAndLookAtAction)(
-                    face_at=a(FaceAtAction)(look_target=goal_pose),
-                    look_at=a(LookAtAction)(look_target=goal_pose),
+                    face_at=a(FaceAtAction)(look_target=placement.goal_pose),
+                    look_at=a(LookAtAction)(look_target=placement.goal_pose),
                 ),
                 place=a(ForwardReachingPlaceAction)(
-                    arm=self.arm, graspable=self.held_object, goal_pose=goal_pose
+                    arm=self.arm,
+                    graspable=self.held_object,
+                    goal_pose=placement.goal_pose,
                 ),
             ),
             self.create_parking(),
@@ -1204,13 +1308,13 @@ class StepMapper:
         held_object = self.held_object
         if held_object is None:
             return actions
-        goal_pose = self.find_placing_pose(
+        goal_poses = self.find_placing_poses(
             identifier=self.named_world.places[identifier].room_identifier
         )
-        if goal_pose is None:
+        if not goal_poses:
             return SayToken.CANNOT_DO
         return [
-            *self.create_putting_down(goal_pose=goal_pose),
+            *self.create_putting_down(goal_poses=goal_poses),
             *actions,
             *self.create_taking(item=held_object),
         ]

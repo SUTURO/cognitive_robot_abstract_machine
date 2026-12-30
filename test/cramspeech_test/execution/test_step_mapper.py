@@ -6,9 +6,11 @@ from __future__ import annotations
 
 import itertools
 import math
+from dataclasses import dataclass
 from datetime import datetime
 
 import pytest
+from coraplex.locations.base import Location
 from coraplex.perception import RoboKudoQuery, RoboKudoQueryTask
 from coraplex.robot_plans.actions.composite.facing import FaceAndLookAtAction
 from coraplex.robot_plans.actions.composite.searching import (
@@ -39,6 +41,8 @@ from cramspeech.execution.named_world import NamedWorld
 from cramspeech.execution.step_mapper import (
     LookingHeight,
     PersonActivity,
+    PlacementsInTurn,
+    PlacingSpot,
     StepMapper,
 )
 from cramspeech.planning_core.plan_language import PlanStep, SayToken
@@ -48,8 +52,12 @@ from krrood.entity_query_language.backends import (
 from krrood.entity_query_language.query.match import Match
 from krrood_spatial_math.spatial_types import (
     HomogeneousTransformationMatrix3Dimensional,
+    Pose3Dimensional,
 )
-from krrood_spatial_math.spatial_types_2_dimensional import Pose2Dimensional
+from krrood_spatial_math.spatial_types_2_dimensional import (
+    Point2Dimensional,
+    Pose2Dimensional,
+)
 from semantic_digital_twin.robots.hsrb import HSRB
 from semantic_digital_twin.semantic_annotations.semantic_annotations import (
     Fridge,
@@ -59,7 +67,7 @@ from semantic_digital_twin.semantic_annotations.semantic_annotations import (
 )
 from semantic_digital_twin.world import World
 from semantic_digital_twin.world_description.geometry import Scale
-from typing_extensions import TYPE_CHECKING
+from typing_extensions import TYPE_CHECKING, Iterator
 
 from ...plan_running import context_of, robot_extensions, run_plan
 
@@ -1069,6 +1077,12 @@ def test_closed_refrigerator_with_a_board_is_opened_before_placing(
         MoveAndPlaceAction,
     ]
     assert types[1::2] == [ParkArmsAction] * 4
+    inside = refrigerator.bounding_box_collection_in_frame(
+        reference_frame=world.root
+    ).bounding_box()
+    placements = EntityQueryLanguageGenerativeBackend().evaluate(expression=actions[-2])
+    for placement in itertools.islice(placements, 10):
+        assert inside.contains(point=placement.place.goal_pose.position)
     assert mapper.location_identifier == "refrigerator_1"
 
 
@@ -1143,6 +1157,74 @@ def test_robot_tries_other_places_after_the_one_it_stands_at(
     stands_at = Pose2Dimensional.from_pose(pose=robot.root.global_pose)
     assert here.to_np() == pytest.approx(stands_at.to_np())
     assert elsewhere.to_np() != pytest.approx(stands_at.to_np())
+
+
+def test_robot_tries_another_free_spot_if_the_closest_one_does_not_work(
+    holding_mapper: StepMapper,
+) -> None:
+    """
+    The arm may not get to the closest free spot from anywhere, so the robot does not
+    spend all its tries on it.
+    """
+    placing, _ = map_call(
+        holding_mapper, 'place(object="milk", location="kitchen_island_1")'
+    )
+    candidates = EntityQueryLanguageGenerativeBackend().evaluate(expression=placing)
+    tries = PlacementsInTurn(spots=[]).tries_per_turn
+
+    spots = []
+    for candidate in itertools.islice(candidates, 2 * tries):
+        spots.append(candidate.place.goal_pose)
+        assert candidate.face_and_look_at.face_at.look_target is spots[-1]
+        assert candidate.face_and_look_at.look_at.look_target is spots[-1]
+
+    closest, *_ = holding_mapper.find_placing_poses(identifier="kitchen_island_1")
+    assert spots[0].to_np() == pytest.approx(closest.to_np())
+    assert all(spot is spots[0] for spot in spots[:tries])
+    assert all(spot is spots[tries] for spot in spots[tries:])
+    assert spots[tries] is not spots[0]
+
+
+@dataclass(kw_only=True)
+class FixedLocation(Location):
+    """
+    Poses in a row.
+    """
+
+    number_of_poses: int
+    """
+    How many poses there are.
+    """
+
+    def candidates(self) -> Iterator[Pose2Dimensional]:
+        for index in range(self.number_of_poses):
+            yield Pose2Dimensional(position=Point2Dimensional(x=index))
+
+
+def test_every_way_to_put_something_down_is_tried_in_turn() -> None:
+    """
+    A spot that runs out of standing poses leaves its tries to the others.
+    """
+    first, second, third = (
+        PlacingSpot(
+            goal_pose=Pose3Dimensional(),
+            standing_positions=FixedLocation(number_of_poses=number_of_poses),
+        )
+        for number_of_poses in (5, 1, 2)
+    )
+
+    placements = list(PlacementsInTurn(spots=[first, second, third], tries_per_turn=2))
+
+    assert [
+        (
+            placement.goal_pose is spot.goal_pose,
+            float(placement.standing_position.x),
+        )
+        for placement, spot in zip(
+            placements, [first, first, second, third, third, first, first, first]
+        )
+    ] == [(True, x) for x in (0, 1, 0, 0, 1, 2, 3, 4)]
+    assert len(placements) == 8
 
 
 def test_robot_does_not_try_to_place_from_out_of_reach(

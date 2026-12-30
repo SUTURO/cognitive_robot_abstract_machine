@@ -4,6 +4,7 @@ Finds where objects can be put down or let go.
 
 from __future__ import annotations
 
+import itertools
 from dataclasses import dataclass
 
 import numpy as np
@@ -12,6 +13,7 @@ from krrood_spatial_math.spatial_types_2_dimensional import Point2Dimensional
 from typing_extensions import TYPE_CHECKING
 
 if TYPE_CHECKING:
+    from numpy.typing import NDArray
     from semantic_digital_twin.semantic_annotations.mixins import (
         HasSupportingSurface,
         IsGraspable,
@@ -19,6 +21,7 @@ if TYPE_CHECKING:
     from semantic_digital_twin.semantic_annotations.semantic_annotations import (
         TrashCan,
     )
+    from semantic_digital_twin.world_description.geometry import CoordinateBounds
 
 
 # %% placing
@@ -38,45 +41,52 @@ class PlacingPoseFinder:
     How far above the rim of a trash can the object is let go, in meters.
     """
 
-    def find_pose_on_surfaces(
+    spot_distance: float = 0.3
+    """
+    How far apart the poses on one surface are at least, in meters.
+    """
+
+    def find_poses_on_surfaces(
         self,
         *,
         item: IsGraspable,
         surfaces: list[HasSupportingSurface],
         near: Pose3Dimensional,
-    ) -> Pose3Dimensional | None:
+    ) -> list[Pose3Dimensional]:
         """
         :param item: The object to put down.
         :param surfaces: The surfaces to choose from.
         :param near: Where the robot is.
-        :return: The free pose closest to the robot, or nothing if the object fits on
-            none of the surfaces.
+        :return: Free poses on all of the surfaces, the closest to the robot first; none
+            if the object fits nowhere.
         """
         poses = [
-            self.find_pose_on_surface(item=item, surface=surface, near=near)
+            pose
             for surface in surfaces
+            for pose in self.find_poses_on_surface(
+                item=item, surface=surface, near=near
+            )
         ]
-        return min(
-            (pose for pose in poses if pose is not None),
+        return sorted(
+            poses,
             key=lambda pose: float(
                 pose.position.euclidean_distance(other=near.position)
             ),
-            default=None,
         )
 
-    def find_pose_on_surface(
+    def find_poses_on_surface(
         self,
         *,
         item: IsGraspable,
         surface: HasSupportingSurface,
         near: Pose3Dimensional,
-    ) -> Pose3Dimensional | None:
+    ) -> list[Pose3Dimensional]:
         """
         :param item: The object to put down.
         :param surface: The surface to put it on.
         :param near: Where the robot is.
-        :return: The free pose on the surface closest to the robot, or nothing if the
-            object does not fit.
+        :return: The free pose on the surface closest to the robot, then others at least
+            :attr:`spot_distance` apart; none if the object does not fit.
         """
         world = surface._world
         mesh = item.root.combined_mesh
@@ -86,35 +96,73 @@ class PlacingPoseFinder:
         )
         edges = free_space.search_space.bounding_box().to_array_bounds()
         frame = surface.supporting_surface
-        wished = Point2Dimensional.from_pose(pose=near, plane_frame=frame).to_np()
-        free_boxes = [box.to_array_bounds() for box in free_space.graph.nodes()]
-        corners = [
-            (
-                np.maximum(box.lower, edges.lower[:2] + radius),
-                np.minimum(box.upper, edges.upper[:2] - radius),
+        spots = self.find_free_spots(
+            free_boxes=[box.to_array_bounds() for box in free_space.graph.nodes()],
+            lower_edges=edges.lower[:2] + radius,
+            upper_edges=edges.upper[:2] - radius,
+            wished=Point2Dimensional.from_pose(pose=near, plane_frame=frame).to_np(),
+        )
+        positions = [
+            world.transform(
+                spatial_object=Point2Dimensional(
+                    *spot, reference_frame=frame
+                ).to_point_3_dimensional(),
+                target_frame=world.root,
             )
+            for spot in spots
+        ]
+        return [
+            Pose3Dimensional.from_xyz_rpy(
+                x=float(position.x),
+                y=float(position.y),
+                z=float(position.z) - float(mesh.bounds[0][2]),
+                reference_frame=world.root,
+            )
+            for position in positions
+        ]
+
+    def find_free_spots(
+        self,
+        *,
+        free_boxes: list[CoordinateBounds],
+        lower_edges: NDArray[np.float64],
+        upper_edges: NDArray[np.float64],
+        wished: NDArray[np.float64],
+    ) -> list[NDArray[np.float64]]:
+        """
+        :param free_boxes: Where the middle of an object keeps clear of other objects.
+        :param lower_edges: The smallest coordinates that keep it clear of the edges.
+        :param upper_edges: The largest coordinates that keep it clear of the edges.
+        :param wished: Where the object would go if everything was free.
+        :return: The free spot closest to the wished one, then the next closest ones at
+            least :attr:`spot_distance` apart.
+        """
+        grid = itertools.product(
+            *(
+                np.arange(lower, upper, self.spot_distance)
+                for lower, upper in zip(lower_edges, upper_edges)
+            )
+        )
+        wishes = [wished, *map(np.array, grid)]
+        corners = [
+            (np.maximum(box.lower, lower_edges), np.minimum(box.upper, upper_edges))
             for box in free_boxes
         ]
-        spots = [
-            np.clip(wished, lower, upper)
+        free_spots = [
+            np.clip(wish, lower, upper)
             for lower, upper in corners
             if np.all(lower <= upper)
+            for wish in wishes
         ]
-        if not spots:
-            return None
-        spot = min(spots, key=lambda spot: np.linalg.norm(spot - wished))
-        position = world.transform(
-            spatial_object=Point2Dimensional(
-                *spot, reference_frame=frame
-            ).to_point_3_dimensional(),
-            target_frame=world.root,
-        )
-        return Pose3Dimensional.from_xyz_rpy(
-            x=float(position.x),
-            y=float(position.y),
-            z=float(position.z) - float(mesh.bounds[0][2]),
-            reference_frame=world.root,
-        )
+        spots = []
+        for free_spot in sorted(
+            free_spots, key=lambda spot: np.linalg.norm(spot - wished)
+        ):
+            if all(
+                np.linalg.norm(free_spot - spot) >= self.spot_distance for spot in spots
+            ):
+                spots.append(free_spot)
+        return spots
 
     def find_pose_above_trash_can(
         self, *, item: IsGraspable, trash_can: TrashCan
