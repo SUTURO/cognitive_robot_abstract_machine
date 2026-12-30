@@ -11,10 +11,12 @@ from __future__ import annotations
 
 from dataclasses import dataclass, field
 from datetime import timedelta
+from enum import StrEnum
 
 from typing_extensions import TYPE_CHECKING
 
 from coraplex.demonstrations import RobotDemonstration
+from coraplex.exceptions import GoalOutsideEveryRoom
 from coraplex.plans.context_extensions import RobotAccess
 from coraplex.plans.executors import ForwardDrivingPlanExecutor
 from coraplex.robot_plans.actions.core.navigation import (
@@ -25,6 +27,7 @@ from coraplex.robot_plans.actions.core.robot_body import ParkArmsAction
 from cramph.composites import Parallel, Sequence
 from cramph.statechart import Statechart
 from giskardpy.motion_statechart.tasks.joint_tasks import JointPositionList
+from krrood_image.color import NamedColor
 from krrood_spatial_math.spatial_types import (
     HomogeneousTransformationMatrix3Dimensional,
 )
@@ -39,16 +42,41 @@ from semantic_digital_twin.semantic_annotations.semantic_annotations import (
     Floor,
     Kitchen,
     LivingRoom,
+    TrashCan,
 )
 from semantic_digital_twin.specifications.robots import RobotSpecification
 from semantic_digital_twin.specifications.worlds import WorldSpecification
+from semantic_digital_twin.world_description.geometry import Scale
 
 if TYPE_CHECKING:
     from coraplex.plans.executors import PlanExecutor
     from cramph.context import ContextExtension, StatechartContext
+    from krrood_spatial_math.spatial_types_2_dimensional import Pose2Dimensional
     from semantic_digital_twin.robots.robot_parts import AbstractRobot
     from semantic_digital_twin.world import World
     from semantic_digital_twin.world_description.world_entity import SemanticAnnotation
+
+
+# %% the scene
+
+
+class AddedTrashCan(StrEnum):
+    """
+    The trash cans this demonstration adds to the kitchen environment as obstacles.
+    """
+
+    KITCHEN = "middle_trash_can"
+    """
+    Stands in the middle of the kitchen.
+    """
+
+    LIVING_ROOM = "trash_can_living_room"
+    """
+    Stands in the middle of the living room.
+    """
+
+
+# %% the demonstration
 
 
 @dataclass(kw_only=True)
@@ -127,6 +155,30 @@ class KitchenNavigationDemonstration(RobotDemonstration):
     def is_scene_populated(self, *, world: World) -> bool:
         return world.is_kinematic_structure_entity_in_world_by_name(name="sofa")
 
+    def populate_scene(self, *, world: World) -> None:
+        """
+        Unlike :meth:`RobotDemonstration.populate_scene`, stands every
+        :class:`AddedTrashCan` on the floor, for the HSR to drive around.
+        """
+        root_T_trash_cans = {
+            AddedTrashCan.KITCHEN: HomogeneousTransformationMatrix3Dimensional.from_xyz_rpy(
+                x=2.317, y=-0.843, z=0.2
+            ),
+            AddedTrashCan.LIVING_ROOM: HomogeneousTransformationMatrix3Dimensional.from_xyz_rpy(
+                x=2.317, y=2.2245, z=0.2
+            ),
+        }
+        with world.modify_world():
+            for name, root_T_trash_can in root_T_trash_cans.items():
+                trash_can = TrashCan.get_annotation_specification(
+                    name=name,
+                    root_specification=TrashCan.get_default_root_kinematic_structure_entity_specification(
+                        scale=Scale(x=0.30, y=0.30, z=0.40), wall_thickness=0.02
+                    ),
+                ).spawn(world=world, parent_T_self=root_T_trash_can)
+                for shape in trash_can.root.visual.shapes:
+                    shape.color = NamedColor.GRAY.color
+
     def acquire_world(self) -> World:
         """
         Obtain the world as :meth:`RobotDemonstration.acquire_world` does, in which the
@@ -159,18 +211,28 @@ class KitchenNavigationDemonstration(RobotDemonstration):
             )
         ]
 
+    def plan_goal_poses(self, *, robot: AbstractRobot) -> list[Pose2Dimensional]:
+        """
+        :param robot: The robot that drives, standing where the drive begins.
+        :return: Where the robot is to stand at each goal, in the order it drives there.
+        :raises GoalOutsideEveryRoom: If a goal lies over no room's floor.
+        """
+        goal_poses = []
+        start = None
+        for goal_type in (self.first_goal_type, self.second_goal_type):
+            [goal] = robot._world.get_semantic_annotations_by_type(
+                semantic_annotation_type=goal_type
+            )
+            goal_pose = find_free_standing_pose(robot=robot, goal=goal, start=start)
+            if goal_pose is None:
+                raise GoalOutsideEveryRoom(goal=goal)
+            goal_poses.append(goal_pose)
+            start = goal_pose.position
+        return goal_poses
+
     def build_statechart(self, *, context: StatechartContext) -> Statechart:
         robot = context.require_extension(extension_type=RobotAccess).robot
-        [first_goal_annotation] = context.world.get_semantic_annotations_by_type(
-            semantic_annotation_type=self.first_goal_type
-        )
-        [second_goal_annotation] = context.world.get_semantic_annotations_by_type(
-            semantic_annotation_type=self.second_goal_type
-        )
-        first_goal = find_free_standing_pose(robot=robot, goal=first_goal_annotation)
-        second_goal = find_free_standing_pose(
-            robot=robot, goal=second_goal_annotation, start=first_goal.position
-        )
+        [first_goal, second_goal] = self.plan_goal_poses(robot=robot)
         head_forward = JointState(
             connections=[context.world.get_connection_by_name(name=HSRBJoint.HEAD_PAN)],
             target_values=[0.0],

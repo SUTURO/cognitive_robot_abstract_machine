@@ -392,7 +392,6 @@ def test_closest_object_in_a_room():
     ]
     ordered = closest_object_in_a_room(desk.root, (Table, CounterTop)).tolist()
 
-    # print(closest_object_in_a_room(toya, Table, room_type=LivingRoom).tolist())
     assert closest_object_in_a_room(toya, Table, room_type=LivingRoom).tolist() == [
         desk,
         coffee_table,

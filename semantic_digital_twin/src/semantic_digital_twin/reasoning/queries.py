@@ -263,6 +263,19 @@ def find_objects_in_room(
     return list(query.evaluate())
 
 
+def find_room_at_pose(*, pose: Pose3Dimensional, world: World) -> Room | None:
+    """
+    Finds the room whose floor plan a pose lies over, at any height.
+
+    :param pose: The pose to locate.
+    :param world: The world holding the rooms.
+    :return: The room the pose is in, or None if it is in no room.
+    """
+    room = variable(Room, world.semantic_annotations)
+    query = an(entity(room).where(OverFloorPlan(pose=pose, floor=room.floor.root)))
+    return next(query.evaluate(), None)
+
+
 def find_the_room_of_an_object(semantic_annotation: SemanticAnnotation) -> Room | None:
     """
     Finds the room whose floor plan the root body of a semantic annotation stands over.
@@ -270,15 +283,9 @@ def find_the_room_of_an_object(semantic_annotation: SemanticAnnotation) -> Room 
     :param semantic_annotation: The annotation to locate.
     :return: The room the annotation is in, or None if it is in no room.
     """
-    room = variable(Room, semantic_annotation._world.semantic_annotations)
-    query = an(
-        entity(room).where(
-            OverFloorPlan(
-                pose=semantic_annotation.root.global_pose, floor=room.floor.root
-            )
-        )
+    return find_room_at_pose(
+        pose=semantic_annotation.root.global_pose, world=semantic_annotation._world
     )
-    return next(query.evaluate(), None)
 
 
 def closest_object_in_a_room(
@@ -357,17 +364,8 @@ def find_free_standing_pose(
         .bounding_box()
         .center
     )
-    room = variable(Room, world.semantic_annotations)
-    goal_room = next(
-        an(
-            entity(room).where(
-                OverFloorPlan(
-                    pose=Pose3Dimensional(position=middle, reference_frame=world.root),
-                    floor=room.floor.root,
-                )
-            )
-        ).evaluate(),
-        None,
+    goal_room = find_room_at_pose(
+        pose=Pose3Dimensional(position=middle, reference_frame=world.root), world=world
     )
     if goal_room is None:
         return None
