@@ -71,6 +71,8 @@ from krrood_spatial_math.spatial_types import (
     Pose3Dimensional,
 )
 from robokudo.io.simulated_camera import RoboKudoSimulatedPerception
+from semantic_digital_twin.adapters.multi_sim import MujocoSim
+from semantic_digital_twin.datastructures.prefixed_name import PrefixedName
 from semantic_digital_twin.reasoning.queries import find_the_room_of_an_object
 from semantic_digital_twin.robots.hsrb import HSRB
 from semantic_digital_twin.semantic_annotations.mixins import (
@@ -85,8 +87,10 @@ from semantic_digital_twin.semantic_annotations.semantic_annotations import (
     Wall,
 )
 from semantic_digital_twin.specifications.connections import Connection6DoFSpecification
+from semantic_digital_twin.specifications.robots import RobotSpecification
 from semantic_digital_twin.world import World
 from semantic_digital_twin.world_description.geometry import Scale
+from semantic_digital_twin.world_description.world_entity import Body
 
 pytestmark = pytest.mark.skipif(
     not HSRB.is_description_installed(),
@@ -1841,6 +1845,50 @@ def test_the_windows_are_shown_unless_left_out(gpsr_demo: ModuleType) -> None:
 
     assert not shown["headless"]
     assert hidden["headless"]
+
+
+@pytest.fixture
+def simulated_hsrb() -> Iterator[tuple[HSRB, MujocoSim]]:
+    """
+    An HSRB on an empty floor, performing in a stepped MuJoCo simulation.
+    """
+    world = World()
+    with world.modify_world():
+        world.add_kinematic_structure_entity(
+            kinematic_structure_entity=Body(name=PrefixedName(name="floor"))
+        )
+    hsrb = RobotSpecification(semantic_annotation_type=HSRB).spawn(world=world)
+    simulation = MujocoSim(world=world, headless=True)
+    simulation.start_stepped_simulation()
+    yield hsrb, simulation
+    simulation.stop_simulation()
+
+
+def test_a_long_squeeze_does_not_delay_letting_go(
+    gpsr_demo: ModuleType, simulated_hsrb: tuple[HSRB, MujocoSim]
+) -> None:
+    """
+    The motor of the hand is sent no further past what stops it than it pulls with all
+    its force, however long the fingers have been squeezing.
+    """
+    robot, simulation = simulated_hsrb
+    demonstration = gpsr_demo.GpsrDemonstration(plan_model=None)
+    demonstration.simulation = simulation
+    motor = robot.all_arms[0].end_effector.finger_connections[0]
+    [servo] = [
+        actuator
+        for actuator in simulation.world.actuators
+        if motor.raw_dof in actuator.dofs
+    ]
+    for _ in range(5):
+        motor.position -= 1.0
+        simulation.step_simulation(duration=timedelta(seconds=0.1))
+
+    demonstration.limit_servo_commands()
+
+    set_points = simulation.synchronizer.servo_commands.position_set_points
+    furthest = servo.gains.torque_limit / servo.gains.stiffness
+    assert motor.position - set_points[motor.raw_dof.id] == pytest.approx(furthest)
 
 
 def test_the_simulated_robot_is_in_physics_and_the_real_one_is_not(

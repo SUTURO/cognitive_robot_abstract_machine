@@ -131,6 +131,7 @@ from semantic_digital_twin.specifications.worlds import WorldSpecification
 from semantic_digital_twin.world_description.connections import FixedConnection
 from semantic_digital_twin.world_description.contact import ContactParameters
 from semantic_digital_twin.world_description.geometry import Color
+from semantic_digital_twin.world_description.world_entity import PositionServo
 from typing_extensions import TYPE_CHECKING, Callable, Iterator, Self
 
 if TYPE_CHECKING:
@@ -1325,9 +1326,36 @@ class GpsrDemonstration(RobotDemonstration):
             statechart.add_node(node=Sequence(nodes=actions))
             executor.compile(statechart=statechart)
             outcome = executor.attempt()
+        if self.simulation is not None:
+            self.limit_servo_commands()
         if not outcome.succeeded:
             logger.warning("The step failed: %s", outcome.failure)
         return outcome
+
+    def limit_servo_commands(self) -> None:
+        """
+        Send no motor of :attr:`simulation` further past its joint than it pulls with
+        all its force, so that a hand that squeezed for long lets go right away.
+        """
+        snapshot = self.simulation.take_snapshot()
+        set_points = snapshot.servo_commands.position_set_points
+        world = self.simulation.world
+        for servo in world.actuators:
+            if not isinstance(servo, PositionServo):
+                continue
+            [degree_of_freedom] = servo.dofs
+            if degree_of_freedom.id not in set_points:
+                continue
+            position = world.state[degree_of_freedom.id].position
+            furthest = servo.gains.torque_limit / servo.gains.stiffness
+            set_points[degree_of_freedom.id] = float(
+                numpy.clip(
+                    set_points[degree_of_freedom.id],
+                    position - furthest,
+                    position + furthest,
+                )
+            )
+        self.simulation.restore_snapshot(snapshot=snapshot)
 
     def add_sound(
         self, *, actions: list[StatechartNode | Match]
