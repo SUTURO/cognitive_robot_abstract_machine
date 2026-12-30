@@ -1599,6 +1599,20 @@ def converse(
     return run
 
 
+def test_a_task_with_angle_brackets_is_repeated_without_them(
+    gpsr_demo: ModuleType, converse: Callable[[Any], RecordedConversation]
+) -> None:
+    """
+    Only placeholders of the plan language hold angle brackets.
+    """
+    conversation = converse(
+        gpsr_demo.StoredSpeech(sentences=[">>Find the cup.", "Yes."])
+    )
+
+    repeated = gpsr_demo.DialogSentence.REPEAT_TASK.format(task="Find the cup.")
+    assert repeated in conversation.said
+
+
 def test_the_robot_acts_once_the_operator_agreed_to_every_task(
     gpsr_demo: ModuleType, converse: Callable[[Any], RecordedConversation]
 ) -> None:

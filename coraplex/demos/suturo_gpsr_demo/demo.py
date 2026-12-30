@@ -1057,10 +1057,12 @@ class GpsrDemonstration(RobotDemonstration):
 
         def say(sentence: str) -> None:
             """
-            :param sentence: What the robot says without hearing itself.
+            :param sentence: What the robot says without hearing itself. Its angle
+                brackets are left out, since they mark placeholders in a plan.
             """
+            text = sentence.translate(str.maketrans("", "", "<>"))
             with self.recognizer.microphone.mute():
-                self.perform_step(step=SayStep(text=sentence), mapper=mapper)
+                self.perform_step(step=SayStep(text=text), mapper=mapper)
 
         return TaskDialog(transcripts=transcripts, say=say).ask_for_tasks()
 
