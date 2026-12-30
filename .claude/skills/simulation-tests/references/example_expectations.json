@@ -1,0 +1,6 @@
+[
+  {"name": "the milk ends at most 3 cm from its place", "value": "goal.milk_offset_cm", "at_most": 3, "needed": 0.8},
+  {"name": "every grasp is at most 15 mm off", "value": "grasps.*.offset_mm", "magnitude": true, "at_most": 15},
+  {"name": "the lift reaches at least 10 cm", "value": "steps.name=lift.height_cm", "at_least": 10},
+  {"name": "nothing was dropped", "log_lacks": "dropped|slipped out"}
+]
