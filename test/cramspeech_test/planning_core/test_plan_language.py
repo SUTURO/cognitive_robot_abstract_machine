@@ -7,7 +7,10 @@ from __future__ import annotations
 import sys
 
 import pytest
-from cramspeech.planning_core.exceptions import MalformedPlanStatement
+from cramspeech.planning_core.exceptions import (
+    MalformedPlanStatement,
+    PlanStatementFlaw,
+)
 from cramspeech.planning_core.plan_language import (
     AnswerQuestionStep,
     CloseStep,
@@ -128,37 +131,76 @@ def test_every_action_and_every_step_class_has_a_line() -> None:
 
 # %% lines that call no step
 @pytest.mark.parametrize(
-    "line",
+    ("line", "flaw"),
     [
-        'dance(location="kitchen_1")',
-        'place(location="table_1", object="apple_1")',
-        "answer_question()",
-        'give(object="apple_1")',
-        'navigate(location="kitchen_1", object="apple_1")',
-        'navigate(location="kitchen_1", location="bedroom_1")',
-        'navigate(person="")',
-        'say(text="")',
-        'say(text=" ")',
-        'pick_up(object="\\t ")',
-        'find(object="apple", superlative="fastest")',
-        'say(text="<count>")',
-        'say(text="<the time>")',
-        'say(text="There are <result> apples")',
-        'say(text="result>")',
-        'say(text="<result")',
-        'place(object="apple_1",location="table_1")',
-        "navigate(location=kitchen_1)",
-        "navigate(location='kitchen_1')",
-        'navigate(location="kitchen\t1")',
-        'navigate(location="kitchen_1"',
-        'navigate(location="kitchen_1") trailing',
+        ('dance(location="kitchen_1")', PlanStatementFlaw.UNKNOWN_CALL),
+        ('place(location="table_1", object="apple_1")', PlanStatementFlaw.UNKNOWN_CALL),
+        ("answer_question()", PlanStatementFlaw.NO_CALL),
+        ('give(object="apple_1")', PlanStatementFlaw.WRONG_KEYWORDS),
+        ('find(person="alice", object="cup")', PlanStatementFlaw.WRONG_KEYWORDS),
+        (
+            'navigate(location="kitchen_1", object="apple_1")',
+            PlanStatementFlaw.WRONG_KEYWORDS,
+        ),
+        (
+            'navigate(location="kitchen_1", location="bedroom_1")',
+            PlanStatementFlaw.WRONG_KEYWORDS,
+        ),
+        ('navigate(person="")', PlanStatementFlaw.NO_CALL),
+        ('say(text="")', PlanStatementFlaw.NO_CALL),
+        ('say(text=" ")', PlanStatementFlaw.BLANK_VALUE),
+        ('pick_up(object="\\t ")', PlanStatementFlaw.BLANK_VALUE),
+        ('find(object="apple", superlative="fastest")', PlanStatementFlaw.UNKNOWN_WORD),
+        ('say(text="<count>")', PlanStatementFlaw.UNKNOWN_WORD),
+        ('say(text="<the time>")', PlanStatementFlaw.UNKNOWN_WORD),
+        ('say(text="There are <result> apples")', PlanStatementFlaw.UNKNOWN_WORD),
+        ('say(text="result>")', PlanStatementFlaw.UNKNOWN_WORD),
+        ('say(text="<result")', PlanStatementFlaw.UNKNOWN_WORD),
+        ('place(object="apple_1",location="table_1")', PlanStatementFlaw.NO_CALL),
+        ("navigate(location=kitchen_1)", PlanStatementFlaw.NO_CALL),
+        ("navigate(location='kitchen_1')", PlanStatementFlaw.NO_CALL),
+        ('navigate(location="kitchen\t1")', PlanStatementFlaw.NO_CALL),
+        ('navigate(location="kitchen_1"', PlanStatementFlaw.NO_CALL),
+        ('navigate(location="kitchen_1") trailing', PlanStatementFlaw.NO_CALL),
     ],
 )
-def test_a_line_that_calls_no_step_is_rejected(line: str) -> None:
+def test_a_line_that_calls_no_step_is_rejected(
+    line: str, flaw: PlanStatementFlaw
+) -> None:
     """
-    A line outside the plan language is read as an error.
+    A line outside the plan language is read as an error that says what is wrong.
     """
-    assert type(PlanStep.read_call(line=line)) is MalformedPlanStatement
+    error = PlanStep.read_call(line=line)
+
+    assert error == MalformedPlanStatement(statement_text=line, flaw=flaw)
+    assert flaw in error.error_message()
+
+
+# %% steps built in code
+@pytest.mark.parametrize(
+    ("step_type", "values", "flaw"),
+    [
+        (SayStep, {"text": ""}, PlanStatementFlaw.BLANK_VALUE),
+        (NavigateToPersonStep, {"person": " "}, PlanStatementFlaw.BLANK_VALUE),
+        (SayStep, {"text": "I saw <count> cups"}, PlanStatementFlaw.UNKNOWN_WORD),
+        (
+            FindObjectStep,
+            {"object_name": "cup", "superlative": "fastest"},
+            PlanStatementFlaw.UNKNOWN_WORD,
+        ),
+    ],
+)
+def test_a_step_that_could_not_be_read_back_is_refused(
+    step_type: type[PlanStep], values: dict[str, str], flaw: PlanStatementFlaw
+) -> None:
+    """
+    A step built in code follows the same rules as one that is read, so its line can
+    always be read again.
+    """
+    with pytest.raises(MalformedPlanStatement) as raised:
+        step_type(**values)
+
+    assert raised.value.flaw is flaw
 
 
 # %% plans
@@ -210,25 +252,29 @@ def test_every_character_in_a_value_is_read_back() -> None:
 
 
 @pytest.mark.parametrize(
-    ("text", "unreadable_line"),
+    ("text", "unreadable_line", "flaw"),
     [
-        pytest.param("", "", id="no text"),
+        pytest.param("", "", PlanStatementFlaw.NO_CALL, id="no text"),
         pytest.param(
-            'navigate(location="kitchen_1")\n\n', "", id="command without steps"
+            'navigate(location="kitchen_1")\n\n',
+            "",
+            PlanStatementFlaw.NO_CALL,
+            id="command without steps",
         ),
         pytest.param(
             'navigate(location="kitchen_1")\ndance(person="alice")\nsing()',
             'dance(person="alice")',
+            PlanStatementFlaw.UNKNOWN_CALL,
             id="lines that call no step",
         ),
     ],
 )
 def test_text_that_is_no_plan_is_read_as_its_error(
-    text: str, unreadable_line: str
+    text: str, unreadable_line: str, flaw: PlanStatementFlaw
 ) -> None:
     """
     Text that is no plan is read as the error of its first unreadable part.
     """
-    error = MalformedPlanStatement(statement_text=unreadable_line)
+    error = MalformedPlanStatement(statement_text=unreadable_line, flaw=flaw)
 
     assert InstructionPlan.read_python_text(text=text) == error

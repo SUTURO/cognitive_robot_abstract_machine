@@ -21,6 +21,7 @@ from typing_extensions import Any
 from cramspeech.planning_core.exceptions import (
     MalformedPlanStatement,
     PlanLanguageError,
+    PlanStatementFlaw,
 )
 
 
@@ -296,6 +297,17 @@ class PlanStep(ABC):
     the order the call writes them.
     """
 
+    def __post_init__(self) -> None:
+        """
+        Refuse values that could not be read back.
+
+        :raises MalformedPlanStatement: If a value is blank or not in the vocabulary of
+            its keyword.
+        """
+        flaw = self.find_value_flaw(values=self.written_values)
+        if flaw is not None:
+            raise MalformedPlanStatement(statement_text=self.render_call(), flaw=flaw)
+
     @classproperty
     @abstractmethod
     def action_name(cls) -> PlanAction:
@@ -350,17 +362,57 @@ class PlanStep(ABC):
             for step_class in concrete_subclasses(PlanStep)
         }
 
+    @property
+    def written_values(self) -> dict[PlanKeyword, str]:
+        """
+        The values the call writes, by their keyword and in call order.
+        """
+        values = asdict(self)
+        return {
+            keyword: values[step_field.name]
+            for keyword, step_field in self.keyword_fields().items()
+            if values[step_field.name] is not None
+        }
+
     def render_call(self) -> str:
         """
         :return: The call as one line of plan text.
         """
-        values = asdict(self)
         arguments = ", ".join(
-            f"{keyword.value}={json.dumps(values[step_field.name], ensure_ascii=False)}"
-            for keyword, step_field in self.keyword_fields().items()
-            if values[step_field.name] is not None
+            f"{keyword.value}={json.dumps(value, ensure_ascii=False)}"
+            for keyword, value in self.written_values.items()
         )
         return f"{self.action_name.value}({arguments})"
+
+    @classmethod
+    def find_vocabulary(
+        cls, *, keyword: PlanKeyword, value: str
+    ) -> type[StrEnum] | None:
+        """
+        :param keyword: A keyword of a call.
+        :param value: What the call gives for it.
+        :return: The words the value has to be one of, or nothing if it is free text.
+            Angle brackets in a text to say make it a placeholder.
+        """
+        if keyword == PlanKeyword.TEXT and re.search("[<>]", value):
+            return SayToken
+        return cls.closed_keyword_enums.get(keyword)
+
+    @classmethod
+    def find_value_flaw(
+        cls, *, values: dict[PlanKeyword, str]
+    ) -> PlanStatementFlaw | None:
+        """
+        :param values: The values of a call by their keyword.
+        :return: What is wrong with the values, or nothing if they can be written.
+        """
+        for keyword, value in values.items():
+            if not value.strip():
+                return PlanStatementFlaw.BLANK_VALUE
+            vocabulary = cls.find_vocabulary(keyword=keyword, value=value)
+            if vocabulary is not None and value not in vocabulary:
+                return PlanStatementFlaw.UNKNOWN_WORD
+        return None
 
     @classproperty
     def quoted_value_pattern(cls) -> str:
@@ -391,15 +443,18 @@ class PlanStep(ABC):
         :param line: One line of plan text.
         :return: The step it calls, or why it calls none.
         """
-        malformed = MalformedPlanStatement(statement_text=line)
         call = cls.call_pattern.fullmatch(line)
         if call is None:
-            return malformed
+            return MalformedPlanStatement(
+                statement_text=line, flaw=PlanStatementFlaw.NO_CALL
+            )
         action_name, argument_text = call.group(1, 2)
         arguments = cls.argument_pattern.findall(argument_text)
         step_class = PlanStep.parse_table.get((action_name, arguments[0][0]))
         if step_class is None:
-            return malformed
+            return MalformedPlanStatement(
+                statement_text=line, flaw=PlanStatementFlaw.UNKNOWN_CALL
+            )
         values = {keyword: json.loads(value) for keyword, value in arguments}
         step_fields = step_class.keyword_fields()
         written_keywords = [keyword for keyword, _ in arguments]
@@ -407,20 +462,18 @@ class PlanStep(ABC):
             written_keywords
             != [keyword for keyword in step_fields if keyword in values]
             or not step_class.required_keywords() <= values.keys()
-            or not all(value.strip() for value in values.values())
         ):
-            return malformed
-        vocabularies = cls.closed_keyword_enums
-        if re.search("[<>]", values.get(PlanKeyword.TEXT, "")):
-            vocabularies = {**vocabularies, PlanKeyword.TEXT: SayToken}
-        if any(
-            value not in vocabularies.get(keyword, (value,))
-            for keyword, value in values.items()
-        ):
-            return malformed
+            return MalformedPlanStatement(
+                statement_text=line, flaw=PlanStatementFlaw.WRONG_KEYWORDS
+            )
+        flaw = cls.find_value_flaw(values=values)
+        if flaw is not None:
+            return MalformedPlanStatement(statement_text=line, flaw=flaw)
         return step_class(
             **{
-                step_fields[keyword].name: vocabularies.get(keyword, str)(value)
+                step_fields[keyword].name: (
+                    cls.find_vocabulary(keyword=keyword, value=value) or str
+                )(value)
                 for keyword, value in values.items()
             }
         )
