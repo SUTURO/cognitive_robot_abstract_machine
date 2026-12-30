@@ -11,6 +11,7 @@ world contains.
 
 from __future__ import annotations
 
+import logging
 from abc import ABC, abstractmethod
 from dataclasses import dataclass, field
 from typing_extensions import Iterable, Iterator, Self, TYPE_CHECKING
@@ -159,6 +160,8 @@ if TYPE_CHECKING:
     from semantic_digital_twin.world_description.world_entity import (
         KinematicStructureEntity,
     )
+
+logger = logging.getLogger(__name__)
 
 
 @dataclass(eq=False, kw_only=True)
@@ -918,7 +921,15 @@ class Floor(HasSupportingSurface):
                 semantic_annotation_type=Floor
             )
         ]
-        if not all(floor.has_collision() for floor in floors):
+        names_of_floors_without_shape = [
+            str(floor.name) for floor in floors if not floor.has_collision()
+        ]
+        if names_of_floors_without_shape:
+            logger.warning(
+                "What the robot carries counts as an obstacle, since these floors have "
+                "no collision shape: %s",
+                ", ".join(names_of_floors_without_shape),
+            )
             return []
         carried_bodies = []
         for end_effector in robot.all_end_effectors:

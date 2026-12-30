@@ -4,6 +4,7 @@ Tests of how grippers aim at, hold and enclose objects.
 
 from __future__ import annotations
 
+import logging
 from copy import deepcopy
 from dataclasses import dataclass
 
@@ -27,6 +28,7 @@ from semantic_digital_twin.robots.robot_part_mixins import HasTwoFingers
 from semantic_digital_twin.robots.robot_parts import AbstractRobot, Camera, EndEffector
 from semantic_digital_twin.robots.tracy import Tracy
 from semantic_digital_twin.semantic_annotations.semantic_annotations import (
+    logger,
     Floor,
     Milk,
 )
@@ -796,6 +798,26 @@ def test_loose_furniture_the_fingers_touch_blocks_a_floor_without_a_shape(
     assert not space.is_free(
         point=Point2Dimensional(table.x, table.y, reference_frame=world.root)
     )
+
+
+def test_a_floor_without_a_shape_is_logged(
+    closed_gripper: HasTwoFingers, caplog: pytest.LogCaptureFixture
+) -> None:
+    """
+    What the robot carries counts as an obstacle then, which would be hard to notice.
+    """
+    world = closed_gripper._world
+    with world.modify_world():
+        floor = Floor.create_with_new_body_in_world(
+            name="floor", world=world, scale=Scale(x=10, y=10, z=0.01)
+        )
+    floor.navigable_space(robot=closed_gripper._robot, margin=0.0)
+    floor.root.collision = ShapeCollection(shapes=[], reference_frame=floor.root)
+
+    with caplog.at_level(logging.WARNING, logger=logger.name):
+        floor.navigable_space(robot=closed_gripper._robot, margin=0.0)
+
+    assert [record.args for record in caplog.records] == [(str(floor.root.name),)]
 
 
 def test_loose_furniture_the_fingers_touch_blocks_the_floor_beside_the_one_it_stands_on(

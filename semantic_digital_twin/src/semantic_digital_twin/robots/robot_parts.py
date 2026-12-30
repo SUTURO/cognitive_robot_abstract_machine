@@ -1077,12 +1077,24 @@ class EndEffector(AbstractRobotPart, ABC):
         :return: Whether the centre of the body lies within the box or a part of the body
             is between the two fingertips of this gripper.
         """
+        tool_P_body = self._world.compute_forward_kinematics_np(
+            root=self.tool_frame, tip=body
+        )[:3, 3]
+        gripper_bounds = gripper_box.to_array_bounds()
+        gripper_radius, body_radius = (
+            np.linalg.norm(np.abs(corners).max(axis=0))
+            for corners in (
+                (gripper_bounds.lower, gripper_bounds.upper),
+                body.combined_mesh.bounds,
+            )
+        )
+        # The exact box takes long to compute, so what is far away is ruled out first.
+        if np.linalg.norm(tool_P_body) > gripper_radius + body_radius:
+            return False
         body_box = body.collision.bounding_box_collection_in_frame(
             reference_frame=self.tool_frame
         ).bounding_box()
-        if not gripper_box.to_array_bounds().is_overlapping(
-            other=body_box.to_array_bounds()
-        ):
+        if not gripper_bounds.is_overlapping(other=body_box.to_array_bounds()):
             return False
         if gripper_box.contains(point=body_box.center):
             return True
