@@ -23,6 +23,7 @@ from krrood.entity_query_language.verbalization.morphology import singular
 from krrood.patterns.float_enumeration import FloatEnum
 from krrood_spatial_math.spatial_types import Pose3Dimensional
 from semantic_digital_twin.reasoning.queries import closest_object_in_a_room
+from semantic_digital_twin.semantic_annotations.mixins import IsGraspable
 from semantic_digital_twin.semantic_annotations.semantic_annotations import Human
 from typing_extensions import TYPE_CHECKING, Self
 
@@ -234,12 +235,28 @@ class PeopleMapper(DriveMapper):
     current location, by what the plan calls them.
     """
 
+    @property
+    def held_object(self) -> IsGraspable | None:
+        """
+        The object in the hand of the robot, without what rests on it.
+        """
+        return next(
+            (
+                item
+                for item in self.named_world.objects
+                if not self.named_world.held_bodies.isdisjoint(item.bodies)
+            ),
+            None,
+        )
+
     def enter_location(self, *, identifier: str) -> None:
         """
-        Differs from :meth:`DriveMapper.enter_location` in forgetting whom the robot saw
-        at the last location.
+        Take a room or a place as the current location, and forget whom the robot saw at
+        the last one.
+
+        :param identifier: The identifier of the room or the place.
         """
-        super().enter_location(identifier=identifier)
+        self.location_identifier = identifier
         self.seen_people.clear()
         self.seen_features.clear()
 

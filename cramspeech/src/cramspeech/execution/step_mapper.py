@@ -70,6 +70,7 @@ from cramspeech.planning_core.plan_language import (
 if TYPE_CHECKING:
     from cramph.node import StatechartNode
     from krrood.entity_query_language.query.match import Match
+    from semantic_digital_twin.robots.robot_parts import Arm
 
     from cramspeech.execution.introduction import RobotIntroduction
 
@@ -129,7 +130,7 @@ class PlacingSpot:
     Where the object goes.
     """
 
-    standing_positions: Location
+    standing_positions: Iterable[Pose2Dimensional]
     """
     From where the robot reaches it, the best pose first.
     """
@@ -147,8 +148,7 @@ class PlacingSpot:
 @dataclass(kw_only=True)
 class PlacementsInTurn(Iterable[Placement]):
     """
-    The ways to put an object down at several spots, a few for each spot in turn, so
-    that a spot the arm never gets to does not use up all the tries.
+    The ways to put an object down at several spots, a few for each spot in turn.
     """
 
     spots: list[PlacingSpot]
@@ -156,19 +156,19 @@ class PlacementsInTurn(Iterable[Placement]):
     The spots, the best one first.
     """
 
-    tries_per_turn: int = 5
+    placements_per_turn: int = 5
     """
     How many ways of one spot come before those of the next.
     """
 
     def __iter__(self) -> Iterator[Placement]:
         """
-        :return: The ways to put the object down, sampled only when they are asked for.
+        :return: The ways to put the object down, those at the first spot first.
         """
         waiting = deque(spot.iterate_placements() for spot in self.spots)
         while waiting:
             placements = waiting.popleft()
-            for _ in range(self.tries_per_turn):
+            for _ in range(self.placements_per_turn):
                 placement = next(placements, None)
                 if placement is None:
                     break
@@ -206,6 +206,13 @@ class StepMapper(PeopleMapper):
     """
     What the last comparing search, count or look at a person found out.
     """
+
+    @property
+    def arm(self) -> Arm:
+        """
+        The arm the robot handles things with.
+        """
+        return self.robot.all_arms[0]
 
     def create_actions(
         self, *, step: PlanStep
@@ -456,18 +463,8 @@ class StepMapper(PeopleMapper):
         goal_poses = self.find_placing_poses(identifier=identifier)
         if not goal_poses:
             return SayToken.CANNOT_DO
-        goes_inside = self.is_behind_closure(
-            goal_pose=goal_poses[0], identifier=identifier
-        )
-        placing = self.create_putting_down(
-            goal_poses=[
-                goal_pose
-                for goal_pose in goal_poses
-                if self.is_behind_closure(goal_pose=goal_pose, identifier=identifier)
-                == goes_inside
-            ]
-        )
-        if not goes_inside:
+        placing = self.create_putting_down(goal_poses=goal_poses)
+        if not self.is_behind_closure(goal_pose=goal_poses[0], identifier=identifier):
             return placing
         opening = self.create_opening(identifier=identifier)
         return opening if isinstance(opening, SayToken) else [*opening, *placing]

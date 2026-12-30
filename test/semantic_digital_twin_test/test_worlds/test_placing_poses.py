@@ -112,9 +112,9 @@ def test_object_is_put_on_the_closest_surface(furnished_world: World) -> None:
     assert pose.to_np() == pytest.approx(expected_pose.to_np())
 
 
-def test_other_free_places_follow_the_closest_one(furnished_world: World) -> None:
+def test_other_free_poses_follow_the_closest_one(furnished_world: World) -> None:
     """
-    The arm may not get to the closest place, so there are others to try.
+    The arm may not get to the closest pose, so there are others on both tables.
     """
     table, low_table = (
         furnished_world.get_semantic_annotation_by_name(name=name)
@@ -122,33 +122,46 @@ def test_other_free_places_follow_the_closest_one(furnished_world: World) -> Non
     )
     milk = furnished_world.get_semantic_annotation_by_name(name="milk")
     near = Pose3Dimensional.from_xyz_rpy(x=-2, reference_frame=furnished_world.root)
-    finder = PlacingPoseFinder()
 
-    poses = finder.find_poses_on_surfaces(
+    poses = PlacingPoseFinder().find_poses_on_surfaces(
         item=milk, surfaces=[low_table, table], near=near
     )
 
-    positions = np.array([pose.to_np()[:3, 3] for pose in poses])
-    distances = np.linalg.norm(positions - near.to_np()[:3, 3], axis=1)
-    assert list(distances) == sorted(distances)
-    assert (
-        min(
-            np.linalg.norm(position - other)
-            for position, other in itertools.combinations(positions, 2)
-        )
-        >= finder.spot_distance - 1e-6
+    distances = [
+        float(pose.position.euclidean_distance(other=near.position)) for pose in poses
+    ]
+    is_on_low_table = [float(pose.x) > 2 for pose in poses]
+    assert distances == sorted(distances)
+    assert is_on_low_table[:2] == [False, False]
+    assert is_on_low_table[-2:] == [True, True]
+
+
+def test_free_poses_on_a_surface_keep_apart_and_away_from_edges_and_objects(
+    furnished_world: World,
+) -> None:
+    """
+    The milk can turn at each pose without touching the bowl or reaching over the edge.
+    """
+    low_table = furnished_world.get_semantic_annotation_by_name(name="low_table")
+    milk = furnished_world.get_semantic_annotation_by_name(name="milk")
+    finder = PlacingPoseFinder()
+
+    poses = finder.find_poses_on_surface(
+        item=milk,
+        surface=low_table,
+        near=Pose3Dimensional(reference_frame=furnished_world.root),
     )
-    on_low_table = positions[:, 0] > 2
-    assert 1 < on_low_table.sum() < len(poses) - 1
-    half_width = np.hypot(0.06, 0.08) / 2 + finder.edge_clearance
-    for middle, half_length, on_table in (
-        (0, 0.5, ~on_low_table),
-        (3, 0.3, on_low_table),
-    ):
-        offsets = np.abs(positions[on_table][:, :2] - [middle, 0])
-        assert offsets.max() <= half_length - half_width + 5e-3
-    from_bowl = np.abs(positions[on_low_table][:, :2] - [3, 0]).max(axis=1)
-    assert from_bowl.min() >= 0.05 + half_width - 5e-3
+
+    positions = np.array([pose.to_np()[:2, 3] for pose in poses])
+    spacings = [
+        np.linalg.norm(position - other)
+        for position, other in itertools.combinations(positions, 2)
+    ]
+    distance_to_edge = np.hypot(0.06, 0.08) / 2 + finder.edge_clearance
+    offsets = np.abs(positions - [3, 0]).max(axis=1)
+    assert min(spacings) >= finder.minimum_spot_spacing
+    assert offsets.max() <= 0.3 - distance_to_edge + 5e-3
+    assert offsets.min() >= 0.05 + distance_to_edge - 5e-3
 
 
 def test_object_wider_than_the_surface_does_not_fit(furnished_world: World) -> None:

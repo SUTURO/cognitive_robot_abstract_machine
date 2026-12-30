@@ -21,7 +21,6 @@ from krrood_spatial_math.spatial_types_2_dimensional import (
     Point2Dimensional,
     Pose2Dimensional,
 )
-from semantic_digital_twin.semantic_annotations.mixins import IsGraspable
 from semantic_digital_twin.semantic_annotations.semantic_annotations import (
     Floor,
     Human,
@@ -34,7 +33,7 @@ if TYPE_CHECKING:
     from cramph.context import StatechartContext
     from cramph.node import StatechartNode
     from krrood.entity_query_language.query.match import Match
-    from semantic_digital_twin.robots.robot_parts import AbstractRobot, Arm, RobotCamera
+    from semantic_digital_twin.robots.robot_parts import AbstractRobot, RobotCamera
 
 
 # %% driving to places
@@ -93,27 +92,6 @@ class DriveMapper:
         """
         return self.context.require_extension(extension_type=RobotAccess).robot
 
-    @property
-    def arm(self) -> Arm:
-        """
-        The arm the robot handles things with.
-        """
-        return self.robot.all_arms[0]
-
-    @property
-    def held_object(self) -> IsGraspable | None:
-        """
-        The object in the hand of the robot, without what rests on it.
-        """
-        return next(
-            (
-                item
-                for item in self.named_world.objects
-                if not self.named_world.held_bodies.isdisjoint(item.bodies)
-            ),
-            None,
-        )
-
     def find_room_identifier(self, *, item: Human | AbstractRobot) -> str:
         """
         :param item: A person or the robot.
@@ -123,14 +101,6 @@ class DriveMapper:
         return self.named_world.named_entities.floors[room].room_identifier
 
     # %% driving
-    def enter_location(self, *, identifier: str) -> None:
-        """
-        Take a room or a place as the current location.
-
-        :param identifier: The identifier of the room or the place.
-        """
-        self.location_identifier = identifier
-
     def find_location_middle(self, *, identifier: str) -> Point3Dimensional:
         """
         :param identifier: The identifier of a room or a place.

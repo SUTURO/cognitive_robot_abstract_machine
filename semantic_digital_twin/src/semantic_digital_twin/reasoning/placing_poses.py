@@ -10,6 +10,7 @@ from dataclasses import dataclass
 import numpy as np
 from krrood_spatial_math.spatial_types import Pose3Dimensional
 from krrood_spatial_math.spatial_types_2_dimensional import Point2Dimensional
+from semantic_digital_twin.world_description.geometry import CoordinateBounds
 from typing_extensions import TYPE_CHECKING
 
 if TYPE_CHECKING:
@@ -21,7 +22,6 @@ if TYPE_CHECKING:
     from semantic_digital_twin.semantic_annotations.semantic_annotations import (
         TrashCan,
     )
-    from semantic_digital_twin.world_description.geometry import CoordinateBounds
 
 
 # %% placing
@@ -41,7 +41,7 @@ class PlacingPoseFinder:
     How far above the rim of a trash can the object is let go, in meters.
     """
 
-    spot_distance: float = 0.3
+    minimum_spot_spacing: float = 0.3
     """
     How far apart the poses on one surface are at least, in meters.
     """
@@ -86,7 +86,7 @@ class PlacingPoseFinder:
         :param surface: The surface to put it on.
         :param near: Where the robot is.
         :return: The free pose on the surface closest to the robot, then others at least
-            :attr:`spot_distance` apart; none if the object does not fit.
+            :attr:`minimum_spot_spacing` apart; none if the object does not fit.
         """
         world = surface._world
         mesh = item.root.combined_mesh
@@ -98,9 +98,12 @@ class PlacingPoseFinder:
         frame = surface.supporting_surface
         spots = self.find_free_spots(
             free_boxes=[box.to_array_bounds() for box in free_space.graph.nodes()],
-            lower_edges=edges.lower[:2] + radius,
-            upper_edges=edges.upper[:2] - radius,
-            wished=Point2Dimensional.from_pose(pose=near, plane_frame=frame).to_np(),
+            allowed_area=CoordinateBounds(
+                lower=edges.lower[:2] + radius, upper=edges.upper[:2] - radius
+            ),
+            wished_spot=Point2Dimensional.from_pose(
+                pose=near, plane_frame=frame
+            ).to_np(),
         )
         positions = [
             world.transform(
@@ -125,41 +128,43 @@ class PlacingPoseFinder:
         self,
         *,
         free_boxes: list[CoordinateBounds],
-        lower_edges: NDArray[np.float64],
-        upper_edges: NDArray[np.float64],
-        wished: NDArray[np.float64],
+        allowed_area: CoordinateBounds,
+        wished_spot: NDArray[np.float64],
     ) -> list[NDArray[np.float64]]:
         """
         :param free_boxes: Where the middle of an object keeps clear of other objects.
-        :param lower_edges: The smallest coordinates that keep it clear of the edges.
-        :param upper_edges: The largest coordinates that keep it clear of the edges.
-        :param wished: Where the object would go if everything was free.
+        :param allowed_area: Where it keeps clear of the edges.
+        :param wished_spot: Where the object would go if everything was free.
         :return: The free spot closest to the wished one, then the next closest ones at
-            least :attr:`spot_distance` apart.
+            least :attr:`minimum_spot_spacing` apart.
         """
         grid = itertools.product(
             *(
-                np.arange(lower, upper, self.spot_distance)
-                for lower, upper in zip(lower_edges, upper_edges)
+                np.arange(lower, upper, self.minimum_spot_spacing)
+                for lower, upper in zip(allowed_area.lower, allowed_area.upper)
             )
         )
-        wishes = [wished, *map(np.array, grid)]
+        candidate_spots = [wished_spot, *map(np.array, grid)]
         corners = [
-            (np.maximum(box.lower, lower_edges), np.minimum(box.upper, upper_edges))
+            (
+                np.maximum(box.lower, allowed_area.lower),
+                np.minimum(box.upper, allowed_area.upper),
+            )
             for box in free_boxes
         ]
         free_spots = [
-            np.clip(wish, lower, upper)
+            np.clip(candidate_spot, lower, upper)
             for lower, upper in corners
             if np.all(lower <= upper)
-            for wish in wishes
+            for candidate_spot in candidate_spots
         ]
         spots = []
         for free_spot in sorted(
-            free_spots, key=lambda spot: np.linalg.norm(spot - wished)
+            free_spots, key=lambda spot: np.linalg.norm(spot - wished_spot)
         ):
             if all(
-                np.linalg.norm(free_spot - spot) >= self.spot_distance for spot in spots
+                np.linalg.norm(free_spot - spot) >= self.minimum_spot_spacing
+                for spot in spots
             ):
                 spots.append(free_spot)
         return spots
