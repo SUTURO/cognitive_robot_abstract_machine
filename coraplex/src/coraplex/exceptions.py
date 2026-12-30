@@ -391,6 +391,26 @@ class NoFloorBelowRobot(DataclassException):
 
 
 @dataclass(kw_only=True)
+class GoalOutsideEveryRoom(DataclassException):
+    """
+    Raised when the robot is to drive to an annotation that lies over no room's floor.
+    """
+
+    goal: SemanticAnnotation
+    """
+    The annotation the robot was to drive to.
+    """
+
+    def error_message(self) -> str:
+        return (
+            f"{self.goal.name} lies over no room's floor, so nothing can stand by it."
+        )
+
+    def suggest_correction(self) -> str:
+        return "choose a goal inside a room, or annotate the room the goal lies in."
+
+
+@dataclass(kw_only=True)
 class NotOnASingleLevelException(DataclassException):
     """
     Raised when an entity is detected to be on None or multiple levels at the same time.
