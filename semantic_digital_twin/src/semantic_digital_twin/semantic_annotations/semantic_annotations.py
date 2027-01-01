@@ -51,6 +51,8 @@ from semantic_digital_twin.semantic_annotations.mixins import (
     IsGraspable,
     HasDrawnGraspsByDefault,
     HasSeatPlaces,
+    HasGraspFromAboveByDefault,
+    HasDiagonalGraspByDefault,
 )
 from semantic_digital_twin.semantic_annotations.part_whole.container_parts import (
     HasBottleCap,
@@ -2532,7 +2534,7 @@ class SaltPepperShaker(SaltContainer):
 
 
 @dataclass(eq=False, kw_only=True)
-class Cutlery(HasHandle, Tableware):
+class Cutlery(HasGraspFromAboveByDefault, HasHandle, Tableware):
     """
     A piece of cutlery, lying flat, grasped from above and across its length.
     """
@@ -2556,36 +2558,6 @@ class Cutlery(HasHandle, Tableware):
     """
     The elasticity of the steel the cutlery is made of.
     """
-
-    def default_grasp_candidates(self) -> list[GraspCandidate]:
-        """
-        :return: The grasp from above that closes across the piece, which lies flat.
-        :raises NoGraspGeometry: If the root body has no collision geometry to tell
-            which way the piece lies.
-        """
-        if not self.root.has_collision():
-            raise NoGraspGeometry(graspable=self)
-        bounding_box = self.root.collision.bounding_box_collection_in_frame(
-            reference_frame=self.root
-        ).bounding_box()
-        along_x = bounding_box.x_interval.upper - bounding_box.x_interval.lower
-        along_y = bounding_box.y_interval.upper - bounding_box.y_interval.lower
-        finger_axis = (
-            Vector3Dimensional.NEGATIVE_Y()
-            if along_x >= along_y
-            else Vector3Dimensional.X()
-        )
-        return [
-            GraspCandidate(
-                graspable=self,
-                grasp_pose=Pose3Dimensional(
-                    orientation=RotationMatrix.from_vectors(
-                        x=Vector3Dimensional.NEGATIVE_Z(), y=finger_axis
-                    ).quaternion,
-                    reference_frame=self.root,
-                ),
-            )
-        ]
 
     @classproperty
     def grasp_strategy(cls) -> GraspStrategy:
@@ -2628,9 +2600,9 @@ class Pen(IsGraspable):
 
 
 @dataclass(eq=False, kw_only=True)
-class DishwasherTab(IsGraspable):
+class DishwasherTab(HasDiagonalGraspByDefault):
     """
-    A Dishwashertab.
+    A tablet of dishwasher detergent, which lies flat.
     """
 
 
