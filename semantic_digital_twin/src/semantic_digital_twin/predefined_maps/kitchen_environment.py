@@ -413,32 +413,6 @@ class KitchenWindowWall:
     Persistent directory for generated collision and visual meshes.
     """
 
-    def move_away_from_room(self, *, distance: float) -> KitchenWindowWall:
-        """
-        :param distance: How far the wall moves towards root +X, in metres.
-        :return: A copy of this wall with all its faces moved by ``distance``.
-        """
-        channel_front = self.cable_channel.front
-        return replace(
-            self,
-            interior_x=self.interior_x + distance,
-            panel_front_x=self.panel_front_x + distance,
-            sill_front_x=self.sill_front_x + distance,
-            cable_channel=replace(
-                self.cable_channel,
-                front=replace(
-                    channel_front,
-                    coordinate_at_reference=channel_front.coordinate_at_reference
-                    + distance,
-                ),
-            ),
-            lower_strip_front=replace(
-                self.lower_strip_front,
-                coordinate_at_reference=self.lower_strip_front.coordinate_at_reference
-                + distance,
-            ),
-        )
-
     def create_in_world(self, *, world: World) -> Wall:
         """
         Add the windowed wall and its fixed surface-mounted features.
