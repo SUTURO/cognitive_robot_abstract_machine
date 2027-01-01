@@ -424,11 +424,16 @@ class PathPlanningNavigateAction(
         """
         The points the robot travels through to get from :attr:`start` to the target.
 
-        :return: The path, beginning at the free point nearest :attr:`start`, which is
-            :attr:`start` itself where it is free, and ending at the target's position,
-            each waypoint in the frame of the free space above the floor it lies on.
-        :raises NavigationGoalOutsideFreeSpace: If the base cannot stand at the target.
-        :raises NoPathToNavigationGoal: If no path leads to the target.
+        A start or a target closer to an obstacle than :attr:`obstacle_clearance` is
+        left or reached straight from the nearest point that keeps the clearance.
+
+        :return: The path, beginning at :attr:`start` and ending at the target's
+            position, each waypoint in the frame of the free space above the floor it
+            lies on.
+        :raises NavigationGoalOutsideFreeSpace: If the bare base cannot stand at the
+            target.
+        :raises NoPathToNavigationGoal: If no path leads to the target, or the bare base
+            does not fit along the straight way to or from the clearance.
         """
         start_floor = self._floor
         target_position = express_planar_point(
@@ -459,22 +464,84 @@ class PathPlanningNavigateAction(
             point=target_position,
             target_frame=goal_free_space.search_space.reference_frame,
         )
-        if not goal_free_space.is_free(point=target_in_free_space):
+        ends_in_free_space = goal_free_space.is_free(point=target_in_free_space)
+        if not ends_in_free_space and not self._base_fits_at(
+            floor=target_floor, position=target_position
+        ):
             raise NavigationGoalOutsideFreeSpace(goal=self.planar_goal_pose)
+        path_goal = (
+            target_position
+            if ends_in_free_space
+            else goal_free_space.nearest_free_point(point=target_position)
+        )
+        start_position = self._start_position
+        starts_in_free_space = start_free_space.is_free(
+            point=express_planar_point(
+                world=self.world,
+                point=start_position,
+                target_frame=start_free_space.search_space.reference_frame,
+            )
+        )
+        path_start = (
+            start_position
+            if starts_in_free_space
+            else start_free_space.nearest_free_point(point=start_position)
+        )
         path = AdjoiningFreeSpaces(
             world=self.world, free_spaces=free_spaces
         ).path_from_to(
-            start=PlaceInFreeSpace(
-                free_space=start_free_space,
-                position=start_free_space.nearest_free_point(
-                    point=self._start_position
-                ),
-            ),
-            goal=PlaceInFreeSpace(free_space=goal_free_space, position=target_position),
+            start=PlaceInFreeSpace(free_space=start_free_space, position=path_start),
+            goal=PlaceInFreeSpace(free_space=goal_free_space, position=path_goal),
         )
         if path is None:
             raise NoPathToNavigationGoal(goal=self.planar_goal_pose)
-        return path
+        leaves_clear_of_obstacles = starts_in_free_space or self._base_fits_between(
+            floor=start_floor, position=start_position, clear_position=path_start
+        )
+        arrives_clear_of_obstacles = ends_in_free_space or self._base_fits_between(
+            floor=target_floor, position=target_position, clear_position=path_goal
+        )
+        if not (leaves_clear_of_obstacles and arrives_clear_of_obstacles):
+            raise NoPathToNavigationGoal(goal=self.planar_goal_pose)
+        leaving = [] if starts_in_free_space else [start_position]
+        arriving = [] if ends_in_free_space else [target_position]
+        return [*leaving, *path, *arriving]
+
+    def _base_fits_between(
+        self,
+        *,
+        floor: Floor,
+        position: Point2Dimensional,
+        clear_position: Point2Dimensional,
+    ) -> bool:
+        """
+        :param floor: The floor both points lie on.
+        :param position: Where the drive starts or ends.
+        :param clear_position: The point nearest ``position`` that keeps
+            :attr:`obstacle_clearance`.
+        :return: Whether the bare base fits all along the straight line between both,
+            apart from where it already stands too close to an obstacle to fit.
+        """
+        free_space = floor.navigable_space(robot=self.robot, margin=0.0)
+        return free_space.is_straight_line_free(
+            start=free_space.nearest_free_point(point=position), end=clear_position
+        )
+
+    def _base_fits_at(self, *, floor: Floor, position: Point2Dimensional) -> bool:
+        """
+        :param floor: The floor ``position`` lies on.
+        :param position: A point in the world's root frame.
+        :return: Whether the bare base, without :attr:`obstacle_clearance`, can stand at
+            ``position``.
+        """
+        free_space = floor.navigable_space(robot=self.robot, margin=0.0)
+        return free_space.is_free(
+            point=express_planar_point(
+                world=self.world,
+                point=position,
+                target_frame=free_space.search_space.reference_frame,
+            )
+        )
 
 
 @dataclass(eq=False, repr=False, kw_only=True)

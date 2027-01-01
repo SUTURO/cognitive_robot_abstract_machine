@@ -305,6 +305,19 @@ class GraphOfBoundingBoxes(
             and self._node_of_point(point=point_in_search_space) is not None
         )
 
+    def is_straight_line_free(self, *, start: PointT, end: PointT) -> bool:
+        """
+        :param start: One end of the line, in any reference frame.
+        :param end: The other end of the line, in any reference frame.
+        :return: Whether every point between ``start`` and ``end`` lies in this graph's
+            free space.
+        """
+        return self._segment_is_collision_free(
+            start=self._express_in_search_space(point=start),
+            end=self._express_in_search_space(point=end),
+            node_bounds=[node.to_array_bounds() for node in self.graph.nodes()],
+        )
+
     def nearest_free_point(self, *, point: PointT) -> PointT:
         """
         :param point: The point to start from, in any reference frame.

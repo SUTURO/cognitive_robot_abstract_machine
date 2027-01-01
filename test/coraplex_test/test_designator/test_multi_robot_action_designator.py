@@ -1240,8 +1240,8 @@ def test_gcs_navigation_leaves_from_the_free_point_nearest_a_robot_too_close_to_
     multiple_robot_apartment_context,
 ):
     """
-    A robot that stopped closer to furniture than its base radius still drives off, from
-    the free point nearest where it stands.
+    A robot that stopped closer to furniture than its base radius still drives off, by
+    way of the free point nearest where it stands.
     """
     world, robot, extensions = multiple_robot_apartment_context
     action = PathPlanningNavigateAction(
@@ -1254,12 +1254,15 @@ def test_gcs_navigation_leaves_from_the_free_point_nearest_a_robot_too_close_to_
         world=world, robot=robot, action=action
     )
 
-    first_waypoint = world.transform(
-        spatial_object=action._waypoints()[0].to_point_3_dimensional(),
-        target_frame=world.root,
-    )
+    start, first_free_point = [
+        world.transform(
+            spatial_object=waypoint.to_point_3_dimensional(), target_frame=world.root
+        ).to_np()[:2]
+        for waypoint in action._waypoints()[:2]
+    ]
 
-    assert first_waypoint.to_np()[:2] == pytest.approx(edge.to_np()[:2], abs=1e-6)
+    assert start == pytest.approx(robot.root.global_pose.to_np()[:2, 3], abs=1e-6)
+    assert first_free_point == pytest.approx(edge.to_np()[:2], abs=1e-6)
 
 
 def test_gcs_navigation_keeps_the_obstacle_clearance(
@@ -1267,7 +1270,7 @@ def test_gcs_navigation_keeps_the_obstacle_clearance(
 ):
     """
     The base keeps the clearance beyond its radius, so a robot that stands within it but
-    beyond its radius leaves from the edge of the clearance, not from where it stands.
+    beyond its radius first drives to the edge of the clearance.
 
     With the clearance, the widest base reaches the table only from the far side of the
     apartment, so the navigation is attached once the robot stands at the table, and
@@ -1292,12 +1295,15 @@ def test_gcs_navigation_keeps_the_obstacle_clearance(
     )
     attach_to_statechart(action, extensions)
 
-    first_waypoint = world.transform(
-        spatial_object=action._waypoints()[0].to_point_3_dimensional(),
-        target_frame=world.root,
-    )
+    start, first_free_point = [
+        world.transform(
+            spatial_object=waypoint.to_point_3_dimensional(), target_frame=world.root
+        ).to_np()[:2]
+        for waypoint in action._waypoints()[:2]
+    ]
 
-    assert first_waypoint.to_np()[:2] == pytest.approx(edge.to_np()[:2], abs=1e-6)
+    assert start == pytest.approx(robot.root.global_pose.to_np()[:2, 3], abs=1e-6)
+    assert first_free_point == pytest.approx(edge.to_np()[:2], abs=1e-6)
 
 
 def test_gcs_navigation_needs_a_floor_below_the_robot(
