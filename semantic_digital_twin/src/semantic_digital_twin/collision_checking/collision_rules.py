@@ -364,6 +364,34 @@ class AllowCollisionForEndEffector(AllowCollisionRule):
 
 
 @dataclass(kw_only=True)
+class AllowCollisionBetweenRobotAndCarriedBody(AllowCollisionRule):
+    """
+    Allows collisions between a robot and a body it carries by contact alone, without
+    the body being attached below its tool frame. The body stays checked against
+    everything that is not part of the robot.
+    """
+
+    robot: AbstractRobot
+    """
+    The robot carrying :attr:`carried_body`.
+    """
+
+    carried_body: Body
+    """
+    The body the robot carries.
+    """
+
+    def _update(self, *, world: World) -> None:
+        self.allowed_collision_pairs = {
+            CollisionCheck.create_for_bodies_with_collision(
+                body_a=self.carried_body, body_b=body
+            )
+            for body in self.robot.bodies_with_collision
+            if body != self.carried_body
+        }
+
+
+@dataclass(kw_only=True)
 class AllowCollisionBetweenEndEffectorsAndHeldBodies(AllowCollisionRule):
     """
     Allows collisions between every body an end effector holds and the bodies of that
