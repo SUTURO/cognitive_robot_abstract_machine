@@ -88,3 +88,29 @@ def test_a_segment_that_misses_the_bounds_is_not_clipped():
     start = np.array([-1.0, 2.0])
     direction = np.array([4.0, 0.0])
     assert bounds.clip_segment(start=start, direction=direction) is None
+
+
+# %% overlap of two regions
+
+
+@pytest.mark.parametrize(
+    ("lower", "upper", "is_overlapping"),
+    [
+        pytest.param([0.5, 0.5], [2.0, 2.0], True, id="at a corner"),
+        pytest.param([0.2, 0.2], [0.8, 0.8], True, id="inside"),
+        pytest.param([1.0, 0.0], [2.0, 1.0], True, id="only touching"),
+        pytest.param([0.5, 1.5], [2.0, 2.0], False, id="beside it on one axis"),
+        pytest.param([1.5, 1.5], [2.0, 2.0], False, id="beside it on every axis"),
+    ],
+)
+def test_two_regions_overlap_if_they_do_on_every_axis(
+    lower: list[float], upper: list[float], is_overlapping: bool
+) -> None:
+    """
+    It does not matter which of the two regions is asked.
+    """
+    bounds = CoordinateBounds(lower=np.array([0.0, 0.0]), upper=np.array([1.0, 1.0]))
+    other = CoordinateBounds(lower=np.array(lower), upper=np.array(upper))
+
+    assert bounds.is_overlapping(other=other) == is_overlapping
+    assert other.is_overlapping(other=bounds) == is_overlapping
