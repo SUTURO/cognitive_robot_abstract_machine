@@ -5,6 +5,7 @@ The GPSR perception analysis engine and the routes of its queries.
 from __future__ import annotations
 
 # %% Imports
+import logging
 from enum import StrEnum
 
 from py_trees.composites import Sequence
@@ -52,6 +53,9 @@ from robokudo.descriptors.analysis_engines.gpsr.subtree_object_in_room import (
 from robokudo.descriptors.analysis_engines.gpsr.subtree_object_detection_pipeline import (
     Subtree as ObjectDetectionPipelineSubtree,
 )
+from robokudo.descriptors.analysis_engines.gpsr.subtree_object_of_kind import (
+    Subtree as ObjectOfKindSubtree,
+)
 from robokudo.descriptors.analysis_engines.gpsr.subtree_open_vocabulary_pipeline import (
     Subtree as OpenVocabularySubtree,
 )
@@ -72,6 +76,8 @@ from robokudo.utils.error_handling import catch_and_raise_to_blackboard
 if TYPE_CHECKING:
     from robokudo_msgs.action import Query
 
+logger = logging.getLogger(__name__)
+
 
 # %% query routes
 class GpsrRoute(StrEnum):
@@ -90,6 +96,10 @@ class GpsrRoute(StrEnum):
     OBJECT_DETECTION = "ObjectDetectionPipeline"
     """
     Objects found by the trained detector.
+    """
+    OBJECT_OF_KIND = "ObjectOfKindPipeline"
+    """
+    Objects of the kind the query type names, such as ``milk``, found by text.
     """
     POINTING = "PointingPipeline"
     """
@@ -182,7 +192,9 @@ class AnalysisEngine(AnalysisEngineInterface):
         Create the collection reader for the camera configuration ``hsr_ros2``.
         """
         self.collection_reader = CollectionReaderAnnotator(
-            descriptor=CollectionReaderDescriptorFactory.create_descriptor(camera="hsr_ros2")
+            descriptor=CollectionReaderDescriptorFactory.create_descriptor(
+                camera="hsr_ros2"
+            )
         )
 
     @catch_and_raise_to_blackboard
@@ -276,12 +288,27 @@ class AnalysisEngine(AnalysisEngineInterface):
                 if attribute:
                     return None
                 return GpsrRoute.OBJECT_DETECTION.value
-            return None
+            if query.obj.type in QueryType:
+                return None
+            ignored_values = [
+                *query.obj.attribute,
+                *query.obj.color,
+                *query.obj.description,
+                query.obj.location,
+            ]
+            if any(ignored_values):
+                logger.warning(
+                    "Answering with every %s in the picture, since this search ignores: %s",
+                    query.obj.type,
+                    ", ".join(filter(None, ignored_values)),
+                )
+            return GpsrRoute.OBJECT_OF_KIND.value
 
         task_trees = {
             GpsrRoute.WAVING_RAISING.value: WavingRaisingSubtree().implementation(),
             GpsrRoute.HUMAN_POSTURE.value: HumanPostureSubtree().implementation(),
             GpsrRoute.OBJECT_DETECTION.value: ObjectDetectionPipelineSubtree().implementation(),
+            GpsrRoute.OBJECT_OF_KIND.value: ObjectOfKindSubtree().implementation(),
             GpsrRoute.POINTING.value: PointingSubtree().implementation(),
             GpsrRoute.OPEN_VOCABULARY.value: OpenVocabularySubtree(
                 object_attributes=object_attributes,

@@ -5,6 +5,8 @@ Tests for choosing the perception subtree that answers a GPSR query.
 from __future__ import annotations
 
 # %% Imports
+import logging
+
 import pytest
 from ament_index_python.packages import get_packages_with_prefixes
 from py_trees.behaviours import Success
@@ -12,6 +14,7 @@ from robokudo.annotators.gpsr.pointing import HumanPointingAnnotator
 from robokudo.descriptors.analysis_engines.gpsr.gpsr_implementation import (
     AnalysisEngine,
     GpsrRoute,
+    logger,
 )
 from robokudo.descriptors.analysis_engines.gpsr.subtree_human_near_object import (
     Furniture,
@@ -50,6 +53,7 @@ def gpsr_routes() -> list[str]:
         GpsrRoute.HUMAN_POSTURE.value,
         GpsrRoute.OBJECT_IN_ROOM.value,
         GpsrRoute.OBJECT_DETECTION.value,
+        GpsrRoute.OBJECT_OF_KIND.value,
         GpsrRoute.OPEN_VOCABULARY.value,
         GpsrRoute.OPEN_VOCABULARY_IN_ROOM.value,
         GpsrRoute.POINTING.value,
@@ -262,14 +266,62 @@ def test_object_query_takes_its_route(
         (gpsr_query("recall"), GpsrRoute.BELIEF_LOOKUP.value),
         (gpsr_query("door"), GpsrRoute.DOOR.value),
         (gpsr_query(""), None),
-        (gpsr_query("animal"), None),
+        (gpsr_query("humans"), None),
     ],
-    ids=["recall", "door", "no type", "unknown type"],
+    ids=["recall", "door", "no type", "several persons"],
 )
 def test_other_query_takes_its_route(
     scheduler: QueryBasedScheduler, query: Query.Goal, route: str | None
 ) -> None:
     """
-    Select recall or door detection, or reject a missing or unknown type.
+    Select recall or door detection, or reject a missing type and one no route answers.
     """
     assert scheduler.filter_function(query) == route
+
+
+@pytest.mark.parametrize(
+    "query",
+    [
+        gpsr_query("milk"),
+        gpsr_query("toothpaste"),
+        gpsr_query("milk", ["biggest"], location="iai_kitchen"),
+    ],
+    ids=["annotation class", "no annotation class", "attribute and room"],
+)
+def test_any_other_type_is_searched_as_a_kind_of_object(
+    scheduler: QueryBasedScheduler, query: Query.Goal
+) -> None:
+    """
+    The type alone selects the search, whatever else the query holds.
+    """
+    assert scheduler.filter_function(query) == GpsrRoute.OBJECT_OF_KIND.value
+
+
+@pytest.mark.parametrize(
+    "query, ignored",
+    [
+        (gpsr_query("milk"), []),
+        (gpsr_query("milk", ["biggest"]), ["biggest"]),
+        (gpsr_query("milk", location="iai_kitchen"), ["iai_kitchen"]),
+        (
+            gpsr_query("milk", ["biggest"], color=["red"], location="iai_kitchen"),
+            ["biggest", "red", "iai_kitchen"],
+        ),
+    ],
+    ids=["type alone", "attribute", "room", "attribute, color and room"],
+)
+def test_what_a_search_by_kind_ignores_is_logged(
+    scheduler: QueryBasedScheduler,
+    query: Query.Goal,
+    ignored: list[str],
+    caplog: pytest.LogCaptureFixture,
+) -> None:
+    """
+    The answer holds every object of the kind, so whoever asked for less is warned.
+    """
+    with caplog.at_level(logging.WARNING, logger=logger.name):
+        scheduler.filter_function(query)
+
+    assert [record.args for record in caplog.records] == (
+        [(query.obj.type, ", ".join(ignored))] if ignored else []
+    )
