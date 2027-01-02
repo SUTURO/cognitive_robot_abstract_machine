@@ -405,8 +405,8 @@ def find_supporting_annotation(*, item: HasRootBody) -> SemanticAnnotation | Non
         )
         root_P_target = root_P_origin - Vector3Dimensional.Z(reference_frame=world.root)
         hits = RayTracer(world=world).ray_test(
-            origin_points=root_P_origin.to_np()[:3],
-            target_points=root_P_target.to_np()[:3],
+            origin_points=root_P_origin[:3],
+            target_points=root_P_target[:3],
             multiple_hits=True,
         )
         support_body = max(
