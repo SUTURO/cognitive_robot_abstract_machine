@@ -152,7 +152,7 @@ def test_rooms_use_their_class_name(
     assert named_world.get_identifier(entity=room) == expected_identifier
     assert named_world.get_entity(identifier=expected_identifier) is room
     assert named_world.get_names(entity=room) == frozenset(
-        {expected_identifier.removesuffix("_1").replace("_", " ")}
+        {expected_identifier, expected_identifier.removesuffix("_1").replace("_", " ")}
     )
 
 
@@ -253,6 +253,9 @@ def test_parts_and_standalone_handles_are_not_objects() -> None:
 
     assert named_world.objects == (apple,)
     assert named_world.get_identifier(entity=apple) == "apple_1"
+    assert {"apple_1", "apple", NamedWorld.general_object_name}.issubset(
+        named_world.get_names(entity=apple)
+    )
 
 
 def test_world_without_rooms_invents_no_apartment() -> None:

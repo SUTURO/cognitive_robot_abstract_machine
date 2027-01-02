@@ -10,6 +10,7 @@ from dataclasses import dataclass
 from enum import StrEnum
 
 from krrood.entity_query_language.utils import camel_case_to_words
+from krrood.patterns.classproperty import classproperty
 from semantic_digital_twin.reasoning.queries import (
     find_the_room_of_an_object,
     find_top_level_furniture,
@@ -71,6 +72,11 @@ class PlaceCapability(StrEnum):
     A person can sit on it.
     """
 
+    BED = "bed"
+    """
+    A person can lie on it.
+    """
+
     TRASH_RECEPTACLE = "trash_receptacle"
     """
     Trash is thrown into it.
@@ -97,6 +103,13 @@ class NamedWorld:
     """
     The live CRAM world to name and look up annotations in.
     """
+
+    @classproperty
+    def general_object_name(cls) -> str:
+        """
+        The fallback word that matches every graspable object in planner queries.
+        """
+        return "object"
 
     @property
     def rooms(self) -> tuple[Room, ...]:
@@ -170,12 +183,13 @@ class NamedWorld:
     def get_names(self, *, entity: NamedAnnotation) -> frozenset[str]:
         """
         :param entity: A room, floor, piece of furniture or graspable object.
-        :return: Lowercase words that match ``entity``, including class categories for
-            furniture and objects.
+        :return: Lowercase words that match ``entity``, including its identifier, class
+            categories, and :attr:`general_object_name` for graspable objects.
         """
         label = self.get_label(entity=entity)
+        identifier = self.get_identifier(entity=entity).casefold()
         if isinstance(entity, (Room, Floor)):
-            return frozenset({label.casefold()})
+            return frozenset({identifier, label.casefold()})
         class_slice = (
             type(entity).__mro__
             if entity in self.furniture
@@ -186,7 +200,8 @@ class NamedWorld:
             for base in class_slice
             if base.__module__ == semantic_annotations.__name__
         )
-        return frozenset({label.casefold(), *categories})
+        extra = {self.general_object_name} if entity in self.objects else set()
+        return frozenset({identifier, label.casefold(), *categories, *extra})
 
     def get_capabilities(
         self, *, place: HasRootBody | Floor
