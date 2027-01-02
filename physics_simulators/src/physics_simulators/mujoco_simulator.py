@@ -22,6 +22,7 @@ from physics_simulators.base_simulator import (
     SimulatorCallbackResult,
     SimulatorState,
 )
+from physics_simulators.cloth_engine import ClothEngine, ClothMesh
 
 
 # %% graphics backends
@@ -129,6 +130,11 @@ class MujocoSimulator(BaseSimulator):
     seconds.
     """
 
+    cloth_engine: ClothEngine | None = field(default=None, hash=False)
+    """
+    What simulates the cloth of the scene, or ``None`` to leave it to MuJoCo.
+    """
+
     _model_lock: RLock = field(
         init=False, repr=False, compare=False, default_factory=RLock
     )
@@ -144,6 +150,10 @@ class MujocoSimulator(BaseSimulator):
     """
 
     def __post_init__(self, file_path: str = ""):
+        """
+        Read the model from ``file_path``, with the simulation options :attr:`config`
+        sets.
+        """
         super().__post_init__()
         self._file_path = file_path
         root = ET.parse(file_path).getroot()
@@ -155,6 +165,9 @@ class MujocoSimulator(BaseSimulator):
         )
         self._mj_spec.option.integrator = self.config.get(
             "integrator", mujoco.mjtIntegrator.mjINT_RK4
+        )
+        self._mj_spec.option.solver = self.config.get(
+            "solver", mujoco.mjtSolver.mjSOL_NEWTON
         )
         self._mj_spec.option.noslip_iterations = int(
             self.config.get("noslip_iterations", 0)
@@ -210,11 +223,20 @@ class MujocoSimulator(BaseSimulator):
         while self._renderer._sim() is not None and time.monotonic() < deadline:
             time.sleep(self.viewer_close_poll_interval)
 
-    def step_callback(self):
-        def _do_step():
+    def step_callback(self) -> None:
+        """
+        Take one step of the physics, or refresh the poses of a paused simulation.
+        """
+
+        def _do_step() -> None:
+            """
+            Do so without locking the model or the viewer.
+            """
             if self.state == SimulatorState.RUNNING:
                 self._current_number_of_steps += 1
                 mujoco.mj_step(self._mj_model, self._mj_data)
+                if self.cloth_engine is not None:
+                    self.cloth_engine.advance(model=self._mj_model, data=self._mj_data)
             elif self.state == SimulatorState.PAUSED:
                 mujoco.mj_kinematics(self._mj_model, self._mj_data)
 
@@ -225,8 +247,29 @@ class MujocoSimulator(BaseSimulator):
             else:
                 _do_step()
 
-    def reset_callback(self):
+    def reset_callback(self) -> None:
+        """
+        Bring the scene and its cloth back to where they started.
+        """
         mujoco.mj_resetDataKeyframe(self._mj_model, self._mj_data, 0)
+        if self.cloth_engine is not None:
+            mujoco.mj_forward(self._mj_model, self._mj_data)
+            self.cloth_engine.reset(model=self._mj_model, data=self._mj_data)
+
+    def load_cloth_engine(
+        self, *, cloth_engine: ClothEngine, cloths: list[ClothMesh]
+    ) -> None:
+        """
+        Leave the cloth of the scene to an engine.
+
+        :param cloth_engine: The engine.
+        :param cloths: The cloths it simulates; the scene holds a flex attached to the
+            world of the name of each.
+        """
+        with self._model_lock:
+            mujoco.mj_forward(self._mj_model, self._mj_data)
+            cloth_engine.load(cloths=cloths, model=self._mj_model, data=self._mj_data)
+            self.cloth_engine = cloth_engine
 
     def _fix_prefix_and_recompile(
         self, *, body_spec: mujoco.MjsBody, dummy_prefix: str, body_name: str
@@ -271,6 +314,20 @@ class MujocoSimulator(BaseSimulator):
                         key.delete()
                     else:
                         self._mj_spec.delete(key)
+            self._mj_model, self._mj_data = self._mj_spec.recompile(
+                self._mj_model, self._mj_data
+            )
+            if not self.headless:
+                self._renderer._sim().load(self._mj_model, self._mj_data, "")
+                if self.simulation_thread is None:
+                    mujoco.mj_step1(self._mj_model, self._mj_data)
+
+    def _recompile(self) -> None:
+        """
+        Compile the model anew from :attr:`_mj_spec`, keeping the state of the
+        simulation, and show the new model in the viewer.
+        """
+        with self._model_lock:
             self._mj_model, self._mj_data = self._mj_spec.recompile(
                 self._mj_model, self._mj_data
             )
@@ -446,6 +503,192 @@ class MujocoSimulator(BaseSimulator):
             type=SimulatorCallbackResult.ResultType.SUCCESS_WITHOUT_EXECUTION,
             info=f"Getting body {body_name} joints",
             result=joints,
+        )
+
+    def _flex_vertices(self, *, flex_id: int) -> slice:
+        """
+        :param flex_id: The id of a flex.
+        :return: Where the flex's vertices lie among the vertices of every flex.
+        """
+        first_vertex = self._mj_model.flex_vertadr[flex_id]
+        return slice(first_vertex, first_vertex + self._mj_model.flex_vertnum[flex_id])
+
+    @BaseSimulator.simulator_callback
+    def get_flex_vertex_positions(self, *, flex_name: str) -> SimulatorCallbackResult:
+        """
+        Get the positions of a flex's vertices, such as those of a cloth, by its name.
+
+        :param flex_name: The name of the flex
+        :return: A SimulatorCallbackResult with a numpy array of shape (n, 3) holding
+            the world position of each of the flex's n vertices as the result
+        """
+        flex_id = mujoco.mj_name2id(
+            m=self._mj_model, type=mujoco.mjtObj.mjOBJ_FLEX, name=flex_name
+        )
+        if flex_id == -1:
+            return SimulatorCallbackResult(
+                type=SimulatorCallbackResult.ResultType.FAILURE_WITHOUT_EXECUTION,
+                info=f"Flex {flex_name} not found",
+            )
+        return SimulatorCallbackResult(
+            type=SimulatorCallbackResult.ResultType.SUCCESS_WITHOUT_EXECUTION,
+            info=f"Getting flex {flex_name} vertex positions",
+            result=self._mj_data.flexvert_xpos[
+                self._flex_vertices(flex_id=flex_id)
+            ].copy(),
+        )
+
+    @BaseSimulator.simulator_callback
+    def pin_flex_vertices(
+        self,
+        *,
+        flex_name: str,
+        body_name: str,
+        body_P_centre: numpy.ndarray,
+        radius: float,
+    ) -> SimulatorCallbackResult:
+        """
+        Pin every vertex of a flex within a radius of a point fixed to a body to that
+        body, so the vertices follow the body where they are, as if held by it, but keep
+        their freedom to turn.
+
+        :param flex_name: The name of the flex
+        :param body_name: The name of the body
+        :param body_P_centre: The point the vertices are pinned around, in the body's
+            frame
+        :param radius: How far from that point a vertex may lie to be pinned, in metres
+        :return: A SimulatorCallbackResult with the indices, within the flex, of the
+            pinned vertices as the result
+        """
+        flex_id = mujoco.mj_name2id(
+            m=self._mj_model, type=mujoco.mjtObj.mjOBJ_FLEX, name=flex_name
+        )
+        body_id = mujoco.mj_name2id(
+            m=self._mj_model, type=mujoco.mjtObj.mjOBJ_BODY, name=body_name
+        )
+        if flex_id == -1 or body_id == -1:
+            return SimulatorCallbackResult(
+                type=SimulatorCallbackResult.ResultType.FAILURE_WITHOUT_EXECUTION,
+                info=f"Flex {flex_name} or body {body_name} not found",
+            )
+        vertices = self._flex_vertices(flex_id=flex_id)
+        world_P_body = self._mj_data.xpos[body_id]
+        world_quaternion_body = self._mj_data.xquat[body_id]
+        world_P_centre = numpy.zeros(3)
+        mujoco.mju_trnVecPose(
+            world_P_centre, world_P_body, world_quaternion_body, body_P_centre
+        )
+        pinned = numpy.flatnonzero(
+            numpy.linalg.norm(
+                self._mj_data.flexvert_xpos[vertices] - world_P_centre, axis=1
+            )
+            <= radius
+        )
+        if pinned.size == 0:
+            return SimulatorCallbackResult(
+                type=SimulatorCallbackResult.ResultType.FAILURE_WITHOUT_EXECUTION,
+                info=f"No vertex of flex {flex_name} within {radius} of the centre",
+            )
+        if self.cloth_engine is not None:
+            with self._model_lock:
+                self.cloth_engine.grip_vertices(
+                    cloth_name=flex_name,
+                    body_name=body_name,
+                    vertices=pinned,
+                    model=self._mj_model,
+                    data=self._mj_data,
+                )
+            return SimulatorCallbackResult(
+                type=SimulatorCallbackResult.ResultType.SUCCESS_AFTER_EXECUTION_ON_DATA,
+                info=f"Pinned {pinned.size} vertices of flex {flex_name} to {body_name}",
+                result=pinned,
+            )
+        body_P_world, body_quaternion_world = numpy.zeros(3), numpy.zeros(4)
+        mujoco.mju_negPose(
+            body_P_world, body_quaternion_world, world_P_body, world_quaternion_body
+        )
+        for vertex_body_id in self._mj_model.flex_vertbodyid[vertices][pinned]:
+            body_P_vertex_body, body_quaternion_vertex_body = (
+                numpy.zeros(3),
+                numpy.zeros(4),
+            )
+            mujoco.mju_mulPose(
+                body_P_vertex_body,
+                body_quaternion_vertex_body,
+                body_P_world,
+                body_quaternion_world,
+                self._mj_data.xpos[vertex_body_id],
+                self._mj_data.xquat[vertex_body_id],
+            )
+            # MuJoCo reads a weld's data as the anchor, the relative pose, the torque
+            # scale and whether to work out the pose itself; a weld whose torque scale is
+            # zero holds the position alone
+            self._mj_spec.add_equality(
+                type=mujoco.mjtEq.mjEQ_WELD,
+                objtype=mujoco.mjtObj.mjOBJ_BODY,
+                name1=body_name,
+                name2=self._mj_model.body(vertex_body_id).name,
+                # MuJoCo keeps a constraint stable only if it responds no faster than in
+                # two time steps
+                solref=[2 * self._mj_model.opt.timestep, 1.0],
+                data=[
+                    0.0,
+                    0.0,
+                    0.0,
+                    *body_P_vertex_body,
+                    *body_quaternion_vertex_body,
+                    0.0,
+                    0.0,
+                ],
+            )
+        self._recompile()
+        return SimulatorCallbackResult(
+            type=SimulatorCallbackResult.ResultType.SUCCESS_AFTER_EXECUTION_ON_MODEL,
+            info=f"Pinned {pinned.size} vertices of flex {flex_name} to {body_name}",
+            result=pinned,
+        )
+
+    @BaseSimulator.simulator_callback
+    def unpin_flex_vertices(self, *, flex_name: str) -> SimulatorCallbackResult:
+        """
+        Let go of every vertex of a flex that :meth:`pin_flex_vertices` pinned to a
+        body.
+
+        :param flex_name: The name of the flex
+        """
+        flex_id = mujoco.mj_name2id(
+            m=self._mj_model, type=mujoco.mjtObj.mjOBJ_FLEX, name=flex_name
+        )
+        if flex_id == -1:
+            return SimulatorCallbackResult(
+                type=SimulatorCallbackResult.ResultType.FAILURE_WITHOUT_EXECUTION,
+                info=f"Flex {flex_name} not found",
+            )
+        if self.cloth_engine is not None:
+            with self._model_lock:
+                self.cloth_engine.release_cloth(
+                    cloth_name=flex_name, model=self._mj_model, data=self._mj_data
+                )
+            return SimulatorCallbackResult(
+                type=SimulatorCallbackResult.ResultType.SUCCESS_AFTER_EXECUTION_ON_DATA,
+                info=f"Unpinned flex {flex_name}",
+            )
+        vertex_bodies = self._mj_model.flex_vertbodyid[
+            self._flex_vertices(flex_id=flex_id)
+        ]
+        vertex_body_names = {self._mj_model.body(index).name for index in vertex_bodies}
+        pins = [
+            equality
+            for equality in self._mj_spec.equalities
+            if equality.type == mujoco.mjtEq.mjEQ_WELD
+            and equality.name2 in vertex_body_names
+        ]
+        for pin in pins:
+            self._mj_spec.delete(pin)
+        self._recompile()
+        return SimulatorCallbackResult(
+            type=SimulatorCallbackResult.ResultType.SUCCESS_AFTER_EXECUTION_ON_MODEL,
+            info=f"Unpinned flex {flex_name}",
         )
 
     @BaseSimulator.simulator_callback
@@ -1581,14 +1824,7 @@ class MujocoSimulator(BaseSimulator):
                     ctrl=self._mj_data.ctrl,
                     time=self.current_simulation_time,
                 )
-                with self._model_lock:
-                    self._mj_model, self._mj_data = self._mj_spec.recompile(
-                        self._mj_model, self._mj_data
-                    )
-                    if not self.headless:
-                        self._renderer._sim().load(self._mj_model, self._mj_data, "")
-                        if self.simulation_thread is None:
-                            mujoco.mj_step1(self._mj_model, self._mj_data)
+                self._recompile()
                 key_id = mujoco.mj_name2id(
                     m=self._mj_model, type=mujoco.mjtObj.mjOBJ_KEY, name=key_name
                 )
@@ -1630,14 +1866,7 @@ class MujocoSimulator(BaseSimulator):
                     type=SimulatorCallbackResult.ResultType.FAILURE_WITHOUT_EXECUTION,
                     info=f"File {file_path} not found",
                 )
-            with self._model_lock:
-                self._mj_model, self._mj_data = self._mj_spec.recompile(
-                    self._mj_model, self._mj_data
-                )
-                if not self.headless:
-                    self._renderer._sim().load(self._mj_model, self._mj_data, "")
-                    if self.simulation_thread is None:
-                        mujoco.mj_step1(self._mj_model, self._mj_data)
+            self._recompile()
             if key_id >= self._mj_model.nkey:
                 return SimulatorCallbackResult(
                     type=SimulatorCallbackResult.ResultType.FAILURE_WITHOUT_EXECUTION,

@@ -241,6 +241,17 @@ class MassDensity(PhysicsQuality):
         return cls(value=Quality.closed_range(lower=130.0, upper=340.0))
 
     @classproperty
+    def cotton(cls) -> MassDensity:
+        """
+        :return: The apparent mass density of cotton fabric, the air between its yarns
+            included: the reference areal density of the 22 cotton fabrics RGBench
+            measured, 170 g/m², over their thickness, 0.26 mm :cite:`hu2025rgbench`.
+        """
+        return cls(
+            value=Quality.closed_range(lower=0.17 / 0.26e-3, upper=0.17 / 0.26e-3)
+        )
+
+    @classproperty
     def milk(cls) -> MassDensity:
         """
         :return: The mass density of milk at 20 °C :cite:`goff_milk_physical`.
@@ -351,15 +362,28 @@ class MaterialElasticity(PhysicsQuality):
         """
         return cls(youngs_modulus=Quality.closed_range(lower=1.9e9, upper=5.81e9))
 
+    @classproperty
+    def cotton(cls) -> MaterialElasticity:
+        """
+        :return: The in-plane Young's modulus of cotton fabric: the reference stretch
+            stiffness of the 22 cotton fabrics RGBench measured, 1000 N/m, over their
+            thickness, 0.26 mm :cite:`hu2025rgbench`.
+        """
+        return cls(
+            youngs_modulus=Quality.closed_range(
+                lower=1000 / 0.26e-3, upper=1000 / 0.26e-3
+            )
+        )
 
-# %% Outer coverings
+
+# %% Sheets and outer coverings
 
 
 @dataclass(kw_only=True)
 class PhysicalThickness(PhysicsQuality):
     """
-    How thick its bearer, the outer covering of an object such as the peel of a fruit or
-    the shell of an egg, is across its surface, in metres.
+    How thick its bearer, a sheet such as a cloth or the outer covering of an object such
+    as the peel of a fruit or the shell of an egg, is across its surface, in metres.
     """
 
     value: SimpleInterval
@@ -388,3 +412,11 @@ class PhysicalThickness(PhysicsQuality):
         return SimpleInterval.from_data(
             lower=0.0, upper=float("inf"), left=Bound.OPEN, right=Bound.OPEN
         )
+
+    @classproperty
+    def cotton(cls) -> PhysicalThickness:
+        """
+        :return: The reference thickness of the 22 cotton fabrics RGBench measured
+            :cite:`hu2025rgbench`.
+        """
+        return cls(value=Quality.closed_range(lower=0.26e-3, upper=0.26e-3))

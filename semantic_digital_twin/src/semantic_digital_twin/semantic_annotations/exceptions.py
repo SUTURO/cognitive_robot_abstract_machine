@@ -11,6 +11,10 @@ from typing_extensions import TYPE_CHECKING
 from semantic_digital_twin.exceptions import UsageError
 
 if TYPE_CHECKING:
+    from semantic_digital_twin.semantic_annotations.semantic_annotations import (
+        TShirt,
+        TShirtLandmark,
+    )
     from semantic_digital_twin.semantic_annotations.mixins import HasRootBody
 
 # %% liquid transfer
@@ -143,3 +147,33 @@ class FillLevelAlreadyInitializedError(UsageError):
 
     def suggest_correction(self) -> str:
         return "initialize each container's fill level exactly once."
+
+
+# %% garments
+
+
+@dataclass(kw_only=True)
+class LandmarkPositionUnknown(UsageError):
+    """
+    Raised when the position of a landmark of a T-shirt is asked for, but nobody knows
+    where it lies.
+    """
+
+    t_shirt: TShirt
+    """
+    The T-shirt whose landmark was asked for.
+    """
+
+    landmark: TShirtLandmark
+    """
+    The landmark that was asked for.
+    """
+
+    def error_message(self) -> str:
+        return f"Nobody knows where the {self.landmark} of '{self.t_shirt.name}' lies."
+
+    def suggest_correction(self) -> str:
+        return (
+            "Observe the T-shirt from where the landmark can be seen, or bring the "
+            "T-shirt into a shape that shows it."
+        )

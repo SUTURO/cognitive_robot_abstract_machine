@@ -172,6 +172,45 @@ Simulation performance depends primarily on:
 * Prefer primitive geometries (boxes, cylinders, spheres)
 * Avoid high-resolution meshes unless strictly necessary
 
+## 1.4 Simulating Cloth with NeDO
+
+A `ClothSheet` in the world is simulated by MuJoCo unless a cloth engine is given. On a
+machine with an NVIDIA GPU, `NedoClothEngine` simulates it with
+[NeDO](https://github.com/zhojyu/nedo), whose layers of cloth never pass through each
+other and which handles a T-shirt of 50,000 vertices:
+
+```
+from physics_simulators.nedo_cloth_engine import NedoClothEngine
+
+multi_sim = MujocoSim(
+    world=world,
+    cloth_engine=NedoClothEngine(checkpoint_path=Path("nedo/checkpoints/2026-12-05.pt")),
+)
+```
+
+Cloth slides more easily on some things than on others. `friction` holds for everything the
+cloth touches, itself included, and `friction_of_bodies` names the exceptions:
+
+```
+NedoClothEngine(
+    checkpoint_path=Path("nedo/checkpoints/2026-12-05.pt"),
+    friction=0.5,
+    friction_of_bodies={"desk": 0.25},
+)
+```
+
+Nothing else changes: `get_flex_vertex_positions`, `pin_flex_vertices` and
+`unpin_flex_vertices` work with either. NeDO is not installed along with the simulators:
+
+```
+git clone https://github.com/zhojyu/nedo.git
+git -C nedo checkout c9134bfb432291fb196ecbac6e19c8f402718c62  # tested with this version
+pip install ./nedo
+```
+
+Its code is licensed under Apache 2.0, but its authors ask to use the weights in its
+`checkpoints` folder for research only.
+
 # 2. Persistent World Structure Manipulation
 
 During execution, the world structure can be modified dynamically.

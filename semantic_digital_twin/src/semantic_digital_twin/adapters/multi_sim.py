@@ -11,6 +11,7 @@ import hashlib
 import os
 import tempfile
 from pathlib import Path
+from copy import copy, deepcopy
 from typing_extensions import (
     Generic,
     Any,
@@ -35,6 +36,7 @@ from uuid import UUID
 import numpy
 import mujoco
 from numpy.typing import NDArray
+from physics_simulators.cloth_engine import ClothEngine, ClothMesh, ClothState
 from physics_simulators.mujoco_simulator import MujocoSimulator
 from physics_simulators.base_simulator import (
     BaseSimulator,
@@ -43,7 +45,11 @@ from physics_simulators.base_simulator import (
     SimulatorConstraints,
 )
 from krrood.adapters.json_field import JSONField
-from krrood.adapters.json_serializer import ExternalClassJSONSerializer
+from krrood.adapters.json_serializer import (
+    DataclassJSONSerializer,
+    ExternalClassJSONSerializer,
+    SubclassJSONSerializer,
+)
 from krrood.exceptions import UnboundGenericParameter
 from krrood.patterns.classproperty import classproperty
 from krrood.patterns.subclass_safe_generic import SubClassSafeGeneric
@@ -95,12 +101,16 @@ from semantic_digital_twin.world_description.geometry import (
     Mesh,
     MeshFileFormat,
 )
+from semantic_digital_twin.world_description.cloth import ClothSheet
 from krrood_image.color import Color
 from semantic_digital_twin.world_description.contact import (
     ContactFriction,
+    ContactImpedance,
     ContactParameters,
+    ContactStiffness,
 )
 from semantic_digital_twin.world_description.world_entity import (
+    WorldEntityReferenceWriter,
     Region,
     Body,
     GravityCompensation,
@@ -303,37 +313,129 @@ class GeomVisibilityAndCollisionType(IntEnum):
     """
 
 
+class MujocoFlexElasticity(IntEnum):
+    """
+    Which deformations of a two-dimensional flex MuJoCo resists with elastic forces: the
+    values of a flex's ``elastic2d`` attribute.
+    """
+
+    NONE = 0
+    """
+    No deformation.
+    """
+
+    BENDING = 1
+    """
+    Bending out of the flex's plane.
+    """
+
+    STRETCHING = 2
+    """
+    Stretching within the flex's plane.
+    """
+
+    BENDING_AND_STRETCHING = 3
+    """
+    Both bending and stretching.
+    """
+
+
+@dataclass(kw_only=True)
+class MujocoClothVertexContact:
+    """
+    How firmly the sphere of a cloth's vertex touches what it collides with, which
+    decides how far a resting cloth's shell reaches into a surface.
+    """
+
+    margin_to_radius_ratio: float = 1.15
+    """
+    The distance at which a sphere's contact acts, as a multiple of its radius.
+    """
+
+    stiffness: ContactStiffness = field(
+        default_factory=lambda: ContactStiffness(
+            time_constant=timedelta(milliseconds=4)
+        )
+    )
+    """
+    How stiff and how damped the contact is.
+    """
+
+    impedance: ContactImpedance = field(
+        default_factory=lambda: ContactImpedance(minimum=0.99, maximum=0.999)
+    )
+    """
+    How hard the contact pushes back as it is penetrated.
+    """
+
+
 @dataclass(eq=False, kw_only=True)
-class MultiSimCamera(SimulatorAdditionalProperty):
+class BodyMountedSimulatorProperty(SimulatorAdditionalProperty, SubclassJSONSerializer):
+    """
+    A simulator property mounted on a body, such as a camera or a light. A copy of the
+    world, such as the one another process takes in, carries it on the copy of its body.
+    """
+
+    name: str = ""
+    """
+    The name the simulator knows the property by.
+    """
+
+    body: Body | None = None
+    """
+    The body the property is mounted on, which holds it.
+    """
+
+    def __deepcopy__(self, memo: dict[int, Any]) -> Self:
+        """
+        A deep copy is mounted on the copy of :attr:`body` the same deep copy makes, and
+        on :attr:`body` itself if it makes none.
+        """
+        copied = copy(self)
+        memo[id(self)] = copied
+        for attribute_name, value in vars(self).items():
+            if value is not self.body:
+                vars(copied)[attribute_name] = deepcopy(value, memo)
+        copied.body = memo.get(id(self.body), self.body)
+        return copied
+
+    def copy_for_entity(self, *, entity: Body) -> Self:
+        """
+        :meth:`SimulatorAdditionalProperty.copy_for_entity`, where the copy is mounted on
+        `entity`, the copy of :attr:`body`.
+        """
+        copied = deepcopy(self)
+        copied.body = entity
+        return copied
+
+    def to_json(self, **kwargs: Any) -> dict[str, Any]:
+        """
+        :meth:`SubclassJSONSerializer.to_json`, where :attr:`body` is written as a
+        reference to the body rather than as the body itself.
+        """
+        return DataclassJSONSerializer.to_json(
+            instance=self, **kwargs, body_reference=WorldEntityReferenceWriter()
+        )
+
+    @classmethod
+    def _from_json(cls, *, data: dict[str, Any], **kwargs: Any) -> Self:
+        """
+        :meth:`SubclassJSONSerializer._from_json`, reading what :meth:`to_json` writes.
+        """
+        return DataclassJSONSerializer.from_json(data=data, clazz=cls, **kwargs)
+
+
+@dataclass(eq=False, kw_only=True)
+class MultiSimCamera(BodyMountedSimulatorProperty):
     """
     Additional property representing a camera in MultiSim.
     """
 
-    name: str = ""
-    """
-    The name of the camera.
-    """
-
-    body: Body | None = None
-    """
-    The body the camera is attached to.
-    """
-
 
 @dataclass(eq=False, kw_only=True)
-class MultiSimLight(SimulatorAdditionalProperty):
+class MultiSimLight(BodyMountedSimulatorProperty):
     """
     Additional property representing a light in MultiSim.
-    """
-
-    name: str = ""
-    """
-    The name of the light.
-    """
-
-    body: Body | None = None
-    """
-    The body the light is attached to.
     """
 
 
@@ -1534,9 +1636,9 @@ class ContactCategories(IntFlag):
     """
     A set of MuJoCo's 32 contact categories, one bit each.
 
-    Only the first category has a name: MuJoCo puts every geom into it by default, so by
-    default every geom collides with every other one. Every other bit is a category of
-    the model's own choosing, so a mask may hold bits beyond the named ones.
+    MuJoCo puts every geom into the first category by default, so by default every geom
+    collides with every other one. Every other bit is a category of the model's own
+    choosing, so a mask may hold bits beyond the named ones.
     """
 
     NONE = 0
@@ -1547,6 +1649,11 @@ class ContactCategories(IntFlag):
     DEFAULT = 1
     """
     The category MuJoCo puts every geom into unless told otherwise.
+    """
+
+    CLOTH_VERTEX = 4
+    """
+    The spheres a cloth's vertices collide as, which no other geom accepts by default.
     """
 
 
@@ -2972,6 +3079,25 @@ class MujocoBuilder(MultiSimBuilder):
     inertial or a shape can still move.
     """
 
+    cloth_vertex_minimum_mass: float = 1e-5
+    """
+    The mass, in kilograms, every body weighs at least in a world holding cloth, in place
+    of :attr:`minimum_mass`, which would outweigh the vertices of a finely meshed cloth.
+    """
+
+    cloth_vertex_contact: MujocoClothVertexContact = field(
+        default_factory=MujocoClothVertexContact
+    )
+    """
+    How firmly the vertices of the cloth sheets touch what they collide with.
+    """
+
+    leaves_cloth_to_engine: bool = False
+    """
+    Whether a :class:`~physics_simulators.cloth_engine.ClothEngine` simulates the cloth
+    sheets, so that MuJoCo only draws them.
+    """
+
     minimum_inertia: float = 1e-6
     """
     The moment of inertia, in kilogram square metres, every body has at least about each
@@ -3015,14 +3141,31 @@ class MujocoBuilder(MultiSimBuilder):
         # have, which MuJoCo refuses to compile unless it may correct them.
         self.spec.compiler.balanceinertia = True
         # A frame with neither an inertial nor a shape still needs some mass to move.
-        self.spec.compiler.boundmass = self.minimum_mass
+        self.spec.compiler.boundmass = self._body_minimum_mass
         self.spec.compiler.boundinertia = self.minimum_inertia
         self._thickened_mesh_paths = {}
+
+    @property
+    def _body_minimum_mass(self) -> float:
+        """
+        :return: The mass every body of the world being built weighs at least.
+        """
+        if (
+            ClothSheet.find_in_world(world=self.world)
+            and not self.leaves_cloth_to_engine
+        ):
+            return self.cloth_vertex_minimum_mass
+        return self.minimum_mass
 
     def _end_build(self, *, file_path: str) -> None:
         self._build_contact_exclusions()
         self._build_equalities()
         self._build_tendons()
+        for cloth in ClothSheet.find_in_world(world=self.world):
+            if self.leaves_cloth_to_engine:
+                self._build_drawn_cloth_sheet(cloth=cloth)
+            else:
+                self._build_cloth_sheet(cloth=cloth)
         self.spec.compile()
         self.spec.to_file(file_path)
         import xml.etree.ElementTree as ET
@@ -3033,10 +3176,12 @@ class MujocoBuilder(MultiSimBuilder):
             # A body's own inertial wins; its geoms only stand in for one it lacks.
             compiler_element.set("inertiafromgeom", "auto")
             compiler_element.set("balanceinertia", "true")
-            compiler_element.set("boundmass", str(self.minimum_mass))
+            compiler_element.set("boundmass", str(self._body_minimum_mass))
             compiler_element.set("boundinertia", str(self.minimum_inertia))
+        # the spec builds its list of bodies anew on every read
+        body_specs = self.spec.bodies
         for body_id, body_element in enumerate(root.findall(".//body")):
-            body_spec = self.spec.bodies[body_id + 1]
+            body_spec = body_specs[body_id + 1]
             if numpy.isclose(body_spec.mass, 0.0):
                 continue
             inertial_element = body_element.find("inertial")
@@ -3067,6 +3212,11 @@ class MujocoBuilder(MultiSimBuilder):
                 world=self.world,
                 element_names=self.element_names,
             ).home_joint_positions()
+        if not self.leaves_cloth_to_engine:
+            for cloth in ClothSheet.find_in_world(world=self.world):
+                # a vertex starts where its body was built, so its slide joints start at
+                # zero
+                qpos += [0.0] * cloth.starting_surface.vertices.size
         key_element.set("qpos", " ".join(map(str, qpos)))
         tree.write(file_path, encoding="utf-8", xml_declaration=True)
 
@@ -3753,6 +3903,96 @@ class MujocoBuilder(MultiSimBuilder):
                 for joint_name, joint_coef in mujoco_tendon.joints.items():
                     tendon.wrap_joint(joint_name, joint_coef)
 
+    def _build_drawn_cloth_sheet(self, *, cloth: ClothSheet) -> None:
+        """
+        Builds a cloth sheet as a flex that belongs to the world body and touches
+        nothing, for a cloth engine to move.
+
+        :param cloth: The cloth sheet to build.
+        """
+        flex = self.spec.add_flex()
+        flex.name = cloth.name
+        flex.dim = 2
+        flex.vertbody = [self.spec.worldbody.name]
+        flex.vert = cloth.starting_surface.vertices.flatten().tolist()
+        flex.elem = cloth.starting_surface.faces.flatten().tolist()
+        flex.radius = cloth.collision_radius
+        flex.selfcollide = mujoco.mjtFlexSelf.mjFLEXSELF_NONE
+        flex.contype = ContactCategories.NONE
+        flex.conaffinity = ContactCategories.NONE
+        flex.rgba = list(cloth.color.to_red_green_blue_opacity())
+
+    def _build_cloth_sheet(self, *, cloth: ClothSheet) -> None:
+        """
+        Builds a cloth sheet as a flex of freely sliding vertex bodies, added last to the
+        world body so that their joints come last in the joint positions.
+
+        .. note:: Every vertex weighs at least :attr:`cloth_vertex_minimum_mass`, so a
+            cloth with very many vertices weighs more than its :attr:`ClothSheet.mass`.
+
+        .. note:: MuJoCo keeps at most ``mjMAXCONPAIR`` contacts per colliding pair and
+            drops the rest silently. A flex and a geom are one pair, so every vertex also
+            collides as a sphere of its own, which keeps a large cloth from sinking in.
+
+        :param cloth: The cloth sheet to build.
+        """
+        vertex_mass = cloth.mass / len(cloth.starting_surface.vertices)
+        vertex_body_names = []
+        for index, position in enumerate(cloth.starting_surface.vertices):
+            vertex_body = self.spec.worldbody.add_body(
+                name=f"{cloth.name}_vertex_{index}",
+                pos=position.tolist(),
+                mass=vertex_mass,
+                ipos=[0.0, 0.0, 0.0],
+            )
+            for axis in [
+                Vector3Dimensional.X(),
+                Vector3Dimensional.Y(),
+                Vector3Dimensional.Z(),
+            ]:
+                vertex_body.add_joint(
+                    type=mujoco.mjtJoint.mjJNT_SLIDE, axis=axis.to_np().tolist()[:3]
+                )
+            vertex_body.add_geom(
+                type=mujoco.mjtGeom.mjGEOM_SPHERE,
+                size=[cloth.collision_radius, 0.0, 0.0],
+                mass=0.0,
+                **MujocoGeom(
+                    contact_type=ContactCategories.CLOTH_VERTEX,
+                    contact_affinity=ContactCategories.DEFAULT,
+                ).to_dict(),
+                group=GeomVisibilityAndCollisionType.ONLY_COLLIDABLE,
+                margin=self.cloth_vertex_contact.margin_to_radius_ratio
+                * cloth.collision_radius,
+                solref=self.cloth_vertex_contact.stiffness.to_list(),
+                solimp=self.cloth_vertex_contact.impedance.to_list(),
+            )
+            vertex_body_names.append(vertex_body.name)
+        flex = self.spec.add_flex()
+        flex.name = cloth.name
+        flex.dim = 2
+        flex.vertbody = vertex_body_names
+        # every vertex lies at the origin of its body
+        flex.vert = [0.0] * cloth.starting_surface.vertices.size
+        flex.elem = cloth.starting_surface.faces.flatten().tolist()
+        flex.radius = cloth.collision_radius
+        flex.thickness = cloth.thickness.value.center()
+        flex.young = cloth.elasticity.youngs_modulus.center()
+        if cloth.elasticity.poissons_ratio is not None:
+            flex.poisson = cloth.elasticity.poissons_ratio.center()
+        # the edge equality keeps the sheet from stretching, so elasticity resists bending
+        flex.elastic2d = MujocoFlexElasticity.BENDING
+        flex.selfcollide = (
+            mujoco.mjtFlexSelf.mjFLEXSELF_AUTO
+            if cloth.collides_with_itself
+            else mujoco.mjtFlexSelf.mjFLEXSELF_NONE
+        )
+        flex.rgba = list(cloth.color.to_red_green_blue_opacity())
+        flex.edgedamping = cloth.edge_damping
+        edges = self.spec.add_equality()
+        edges.type = mujoco.mjtEq.mjEQ_FLEX
+        edges.name1 = cloth.name
+
     def body_spec_of(self, *, entity: KinematicStructureEntity) -> mujoco.MjsBody:
         """
         :param entity: An entity already built into the model.
@@ -4371,6 +4611,12 @@ class MultiSimSynchronizer(ModelChangeCallback, ABC):
     Sibling state-change callback registered in ``world.state.state_change_callbacks``.
     """
 
+    _left_out_entity_ids: set[UUID] = field(init=False, default_factory=set, repr=False)
+    """
+    The ids of the entities added while the simulation runs that are left out of it,
+    see :meth:`is_left_out_of_simulation`.
+    """
+
     def __post_init__(self):
         super().__post_init__()
         self._state_callback = _MultiSimStateCallback(
@@ -4378,22 +4624,46 @@ class MultiSimSynchronizer(ModelChangeCallback, ABC):
             synchronizer=self,
         )
 
-    def on_model_change(self, **kwargs):
+    def is_left_out_of_simulation(self, *, entity: KinematicStructureEntity) -> bool:
+        """
+        :param entity: An entity added while the simulation runs.
+        :return: Whether the entity is left out of the simulation: it hangs off an entity
+            that is, or it moves freely without colliding with anything, such as an
+            object perception believes in, which would only fall through the floor.
+        """
+        connection = entity.parent_connection
+        if connection.parent.id in self._left_out_entity_ids:
+            return True
+        collides = isinstance(entity, Body) and len(entity.collision.shapes) > 0
+        return not collides and isinstance(connection, Connection6DoF)
+
+    def on_model_change(self, **kwargs: Any) -> None:
+        """
+        Spawn the entities and connections the latest model modification added, except
+        those :meth:`is_left_out_of_simulation` leaves out.
+        """
         for modification in self._world._model_manager.model_modification_blocks[-1]:
             if isinstance(modification, AddKinematicStructureEntityModification):
                 entity = modification.kinematic_structure_entity
+                if self.is_left_out_of_simulation(entity=entity):
+                    self._left_out_entity_ids.add(entity.id)
+                    continue
                 self.entity_spawner.spawn(
                     simulator=self.simulator,
                     entity=entity,
                     element_names=self.element_names,
                 )
             elif isinstance(modification, AddConnectionModification):
+                if modification.connection.child.id in self._left_out_entity_ids:
+                    continue
                 self.entity_spawner.spawn(
                     simulator=self.simulator,
                     entity=modification.connection,
                     element_names=self.element_names,
                 )
             elif isinstance(modification, MoveBranchModification):
+                if modification.child_id in self._left_out_entity_ids:
+                    continue
                 self.entity_spawner.spawn(
                     simulator=self.simulator,
                     entity=self._world.get_parent_connection_by_child_id(
@@ -5191,7 +5461,7 @@ class MultiSim(ABC):
         else:
             self._scene_directory = None
         self.file_path = Path(file_path)
-        builder = self.builder_class()
+        builder = self._create_builder()
         builder.build_world(world=world, file_path=str(self.file_path))
         self.simulator = self.simulator_class(
             file_path=str(self.file_path),
@@ -5204,6 +5474,12 @@ class MultiSim(ABC):
             simulator=self.simulator,
             element_names=builder.element_names,
         )
+
+    def _create_builder(self) -> MultiSimBuilder:
+        """
+        :return: What builds :attr:`world` in the simulator.
+        """
+        return self.builder_class()
 
     def start_simulation(
         self, *, constraints: SimulatorConstraints | None = None
@@ -5274,6 +5550,11 @@ class MujocoSimulationSnapshot:
     What the actuators were commanded to at that moment.
     """
 
+    cloth_state: ClothState | None = None
+    """
+    The cloth at that moment, or ``None`` if MuJoCo simulates it.
+    """
+
 
 class MujocoSim(MultiSim):
     """
@@ -5285,6 +5566,56 @@ class MujocoSim(MultiSim):
     builder_class: ClassVar[type[MultiSimBuilder]] = MujocoBuilder
     simulator: MujocoSimulator
     synchronizer: MujocoSynchronizer
+
+    cloth_engine: ClothEngine | None
+    """
+    What simulates the cloth sheets of the world, or ``None`` to leave them to MuJoCo.
+    """
+
+    def __init__(
+        self,
+        world: World,
+        headless: bool = False,
+        step_size: float = 1e-3,
+        file_path: Path | None = None,
+        cloth_engine: ClothEngine | None = None,
+        **kwargs: Any,
+    ) -> None:
+        """
+        Initializes the simulation as :meth:`MultiSim.__init__` does.
+
+        :param cloth_engine: What simulates the cloth sheets of the world, or ``None`` to
+            leave them to MuJoCo.
+        """
+        self.cloth_engine = cloth_engine
+        super().__init__(
+            world=world,
+            headless=headless,
+            step_size=step_size,
+            file_path=file_path,
+            **kwargs,
+        )
+        cloths = ClothSheet.find_in_world(world=world)
+        if cloth_engine is not None and cloths:
+            self.simulator.load_cloth_engine(
+                cloth_engine=cloth_engine,
+                cloths=[
+                    ClothMesh(
+                        name=cloth.name,
+                        vertices=numpy.asarray(cloth.starting_surface.vertices),
+                        triangles=numpy.asarray(cloth.starting_surface.faces),
+                        areal_density=cloth.mass / cloth.starting_surface.area,
+                        bending_rigidity=cloth.bending_rigidity,
+                    )
+                    for cloth in cloths
+                ],
+            )
+
+    def _create_builder(self) -> MultiSimBuilder:
+        """
+        Differs from the base in leaving cloth out when an engine simulates it.
+        """
+        return self.builder_class(leaves_cloth_to_engine=self.cloth_engine is not None)
 
     def start_stepped_simulation(self) -> None:
         """
@@ -5342,6 +5673,11 @@ class MujocoSim(MultiSim):
                     ]
                 ),
                 servo_commands=self.synchronizer.servo_commands,
+                cloth_state=(
+                    self.simulator.cloth_engine.capture_state()
+                    if self.simulator.cloth_engine is not None
+                    else None
+                ),
             )
 
     def restore_snapshot(self, *, snapshot: MujocoSimulationSnapshot) -> None:
@@ -5372,6 +5708,12 @@ class MujocoSim(MultiSim):
                     mujoco.mjtState.mjSTATE_INTEGRATION,
                 )
                 mujoco.mj_forward(self.simulator._mj_model, self.simulator._mj_data)
+                if snapshot.cloth_state is not None:
+                    self.simulator.cloth_engine.restore_state(
+                        state=snapshot.cloth_state,
+                        model=self.simulator._mj_model,
+                        data=self.simulator._mj_data,
+                    )
 
     @property
     def _physics_state_size(self) -> int:
