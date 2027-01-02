@@ -111,6 +111,16 @@ class GarmentKeypoint(StrEnum):
         )
         return GarmentPart.TROUSERS if self in trousers else GarmentPart.TOP
 
+    def on_side(self, *, side: Side) -> GarmentKeypoint:
+        """
+        :param side: A side of the garment.
+        :return: This keypoint, or the same point on the other side, whichever lies on
+            the given side; a keypoint on the middle line itself.
+        """
+        if self.side is None or self.side is side:
+            return self
+        return self.mirrored
+
     @property
     def mirrored(self) -> GarmentKeypoint:
         """

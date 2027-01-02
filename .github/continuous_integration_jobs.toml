@@ -84,3 +84,7 @@ PYTEST_XDIST_AUTO_NUM_WORKERS = "4"
 [test_environments.robokudo]
 # MuJoCo renders the simulated-camera tests with EGL, as for semantic_digital_twin.
 MUJOCO_GL = "egl"
+
+[test_environments.experiments]
+# MuJoCo renders the garment keypoint dataset with EGL, as for semantic_digital_twin.
+MUJOCO_GL = "egl"

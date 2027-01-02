@@ -10,8 +10,10 @@ from pathlib import Path
 import experiments
 import experiments.control_loop_experiments.benchmark
 import experiments.control_loop_experiments.scenarios
+import experiments.garment_keypoint_dataset
 import coraplex.orm.ormatic_interface
 
+from krrood.class_diagrams.utils import classes_of_package
 from krrood.ormatic.ormatic import ORMatic
 from krrood.ormatic.utils import classes_of_module
 import experiments.control_loop_experiments.control_loop_profiler
@@ -28,6 +30,9 @@ ignored_classes |= set(
 ignored_classes |= set(
     classes_of_module(experiments.spatial_math_experiments.benchmark)
 )
+
+# the garment keypoint dataset is written to image and label files, not to a database
+ignored_classes |= set(classes_of_package(experiments.garment_keypoint_dataset))
 
 # Create an ORMatic object with the classes to be mapped
 ormatic = ORMatic.from_package(
