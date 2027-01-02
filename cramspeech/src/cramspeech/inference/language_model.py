@@ -31,6 +31,27 @@ class CompletionKey(StrEnum):
     What the model wrote, without the prompt.
     """
 
+    FINISH_REASON = "finish_reason"
+    """
+    Why the model stopped writing.
+    """
+
+
+class FinishReason(StrEnum):
+    """
+    Why llama.cpp stopped writing a completion.
+    """
+
+    STOP = "stop"
+    """
+    The model finished its text.
+    """
+
+    LENGTH = "length"
+    """
+    The model ran out of tokens before its text was complete.
+    """
+
 
 @dataclass(kw_only=True)
 class ModelAnswer:
@@ -43,6 +64,11 @@ class ModelAnswer:
     The text the model wrote, in the format its grammar allows.
     """
 
+    is_cut_off: bool
+    """
+    Whether the model ran out of tokens before its text was complete.
+    """
+
     @classmethod
     def from_json(cls, *, payload: dict[str, Any]) -> ModelAnswer:
         """
@@ -50,7 +76,10 @@ class ModelAnswer:
         :return: The answer the completion holds.
         """
         [choice] = payload[CompletionKey.CHOICES]
-        return cls(text=choice[CompletionKey.TEXT])
+        return cls(
+            text=choice[CompletionKey.TEXT],
+            is_cut_off=choice[CompletionKey.FINISH_REASON] == FinishReason.LENGTH,
+        )
 
 
 # %% Compute device
@@ -127,6 +156,14 @@ class GrammarConstrainedModel:
             n_ctx=self.context_token_count,
             verbose=False,
         )
+
+    def fits_into_context(self, *, prompt: str) -> bool:
+        """
+        :param prompt: The text the model is to continue.
+        :return: Whether the model can read all of it and still write something.
+        """
+        tokens = self.language_model.tokenize(prompt.encode(), special=True)
+        return len(tokens) < self.context_token_count
 
     def complete(self, *, prompt: str, grammar: LlamaGrammar) -> ModelAnswer:
         """
