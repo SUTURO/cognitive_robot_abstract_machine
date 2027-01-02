@@ -37,7 +37,7 @@ jobs:
     needs: [to-lowercase]
     runs-on: ubuntu-latest
     # A runner out of disk or memory hangs instead of failing
-    timeout-minutes: 60
+    timeout-minutes: 75
     container:
       image: ${{ needs.to-lowercase.outputs.repo_lowercase }}
       # The host's root, for free_runner_disk.sh and show_runner_resources.sh
@@ -66,8 +66,8 @@ jobs:
           cd cognitive_robot_abstract_machine
           source /opt/ros/cram-env/bin/activate
           sudo apt-get update
-          sudo apt-get install -y xvfb libxcb-icccm4 libxcb-image0 libxcb-keysyms1 libxcb-render-util0 libxcb-xinerama0 libxcb-xkb1 libxkbcommon-x11-0 libegl1
-          uv sync --extra dev,doc --active
+          sudo apt-get install -y xvfb libxcb-icccm4 libxcb-image0 libxcb-keysyms1 libxcb-render-util0 libxcb-xinerama0 libxcb-xkb1 libxkbcommon-x11-0 libegl1 libportaudio2
+          uv sync --extra dev,doc,speech --active
 
       - name: Restore cache
         uses: actions/cache/restore@v4
@@ -111,6 +111,8 @@ jobs:
             coraplex/demos/coraplex_hsr_search_demo/test_demo.py
             coraplex/demos/coraplex_hsr_human_detection_demo/test_demo.py
             coraplex/demos/coraplex_real_tracy/test_demo.py
+            coraplex/demos/suturo_gpsr_demo/test_demo.py
+            coraplex/demos/suturo_gpsr_demo/tests/gpsr_demo_test.py
             experiments/src/experiments/real_stretch_apartment_demo/test_demo.py
             experiments/src/experiments/daisy_gripper_demo/test_demo.py
           )
