@@ -14,12 +14,13 @@ import trimesh
 from typing_extensions import TYPE_CHECKING, Callable, Generic, TypeVar
 
 from krrood.bounds import Bounds
-from krrood.entity_query_language.factories import ConditionType
+from krrood.entity_query_language.factories import ConditionType, or_
 from krrood.entity_query_language.query.match import Match
 from krrood.patterns.subclass_safe_generic import SubClassSafeGeneric
 from semantic_digital_twin.exceptions import NoGraspGeometry
 from semantic_digital_twin.grasping.axial_grasp import AxialGrasp
 from semantic_digital_twin.grasping.object_relative_grasp import ObjectRelativeGrasp
+from semantic_digital_twin.grasping.pinch_grasp import PinchGrasp
 from semantic_digital_twin.grasping.surface_grasp import SurfaceGrasp
 
 if TYPE_CHECKING:
@@ -334,3 +335,33 @@ class PinchTheTopOfAWall(PinchAWall):
             lower=1 - self.rim_fraction.upper * rim_depth_fraction,
             upper=1 - self.rim_fraction.lower * rim_depth_fraction,
         )
+
+
+# %% pinching an object where its surface is known
+
+
+@dataclass(kw_only=True)
+class PinchASurface(GraspStrategy[PinchGrasp]):
+    """
+    Pinch an object whose shape changes, such as a cloth, at its :meth:`~semantic_digita
+    l_twin.semantic_annotations.mixins.IsGraspable.pinched_surface_pose`, either way
+    round.
+    """
+
+    depth: Bounds[float] = field(default_factory=lambda: Bounds(lower=0.02, upper=0.02))
+    """
+    The depths to close the fingers at past the surface, in metres, both included; equal
+    bounds fix the depth.
+    """
+
+    def conditions(
+        self, *, grasp: Match[PinchGrasp], graspable: IsGraspable
+    ) -> list[ConditionType]:
+        return [
+            grasp.depth >= self.depth.lower,
+            grasp.depth <= self.depth.upper,
+            or_(
+                grasp.turned_about_approach == False,
+                grasp.turned_about_approach == True,
+            ),
+        ]
