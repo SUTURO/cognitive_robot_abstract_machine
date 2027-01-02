@@ -10,7 +10,6 @@ from __future__ import annotations
 
 from dataclasses import dataclass, field, replace
 from enum import StrEnum
-from pathlib import Path
 
 import mujoco
 import numpy as np
@@ -26,7 +25,6 @@ from coraplex.robot_plans.actions.core.placing import PlaceAction
 from coraplex.robot_plans.actions.core.robot_body import MoveTorsoAction, ParkArmsAction
 from cramph.composites import Sequence
 from cramph.statechart import Statechart
-from krrood.patterns.path_enumeration import PathEnumeration
 from krrood_spatial_math.spatial_types import (
     HomogeneousTransformationMatrix3Dimensional,
     Pose3Dimensional,
@@ -77,12 +75,12 @@ if TYPE_CHECKING:
 # %% the scene
 
 
-class SceneFile(PathEnumeration):
+class SceneFile(StrEnum):
     """
-    The files the scene is built from, under the coraplex resources.
+    The files the scene is built from, in the ``iai_objects`` ROS package.
     """
 
-    MILK = Path(__file__).resolve().parents[2] / "resources" / "objects" / "milk.stl"
+    MILK = "package://iai_objects/objects/milk.stl"
     """
     The mesh of the milk carton.
     """
@@ -281,7 +279,7 @@ class LabMilkTransportDemonstration(RobotDemonstration):
             name=SceneBody.MILK,
             root_specification=BodySpecification.mesh(
                 name=SceneBody.MILK,
-                filename=str(SceneFile.MILK),
+                filename=SceneFile.MILK,
                 connection_specification=Connection6DoFSpecification(),
             ),
         ).spawn(world=world)
