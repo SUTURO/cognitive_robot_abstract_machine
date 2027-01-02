@@ -41,6 +41,7 @@ from semantic_digital_twin.collision_checking.collision_rules import (
     AllowSelfCollisions,
 )
 from semantic_digital_twin.reasoning.predicates import PlaceIsOccupied
+from semantic_digital_twin.reasoning.queries import find_supporting_annotation
 from semantic_digital_twin.robots.robot_part_mixins import HasTwoFingers
 from semantic_digital_twin.robots.robot_parts import (
     AbstractRobot,
@@ -48,7 +49,11 @@ from semantic_digital_twin.robots.robot_parts import (
     EndEffector,
     TCamera,
 )
-from semantic_digital_twin.semantic_annotations.mixins import TKinematicStructureEntity
+from semantic_digital_twin.semantic_annotations.mixins import (
+    HasRootBody,
+    IsGraspable,
+    TKinematicStructureEntity,
+)
 from semantic_digital_twin.semantic_annotations.semantic_annotations import Floor
 from semantic_digital_twin.spatial_computations.raytracer import RayTracer
 from krrood_spatial_math.spatial_types import Pose3Dimensional
@@ -359,3 +364,33 @@ def occluding_bodies(camera: Camera, body: Body) -> list[Body]:
     indices = indices[(indices > -1) & (indices != body.index)]
     bodies = [camera._world.kinematic_structure[i] for i in indices]
     return bodies
+
+
+@symbolic_function
+def is_annotation_held(*, item: IsGraspable) -> bool:
+    """
+    Check whether an end effector holds ``item`` or what ``item`` rests on.
+
+    :param item: The graspable object to test.
+    :return: Whether any body of ``item`` or its support chain is held.
+    """
+    held_bodies = {
+        body
+        for end_effector in item._world.get_semantic_annotations_by_type(
+            semantic_annotation_type=EndEffector
+        )
+        for body in end_effector.held_bodies
+    }
+    if not held_bodies:
+        return False
+    visited: set[HasRootBody] = set()
+    current: HasRootBody = item
+    while current not in visited:
+        if not held_bodies.isdisjoint(current.bodies):
+            return True
+        visited.add(current)
+        support = find_supporting_annotation(item=current)
+        if not isinstance(support, HasRootBody):
+            return False
+        current = support
+    return False
