@@ -239,6 +239,78 @@ spelled there, and it accepts any other drink too.
 The [human-robot interaction demo](demo/human_robot_interaction/README.md) uses it: Toya
 welcomes guests and introduces them to each other, speaking through the robot over ROS.
 
+## Carrying out a plan
+
+`StepMapper` turns the steps of a plan into coraplex actions, one step after the other, since what
+a step needs depends on what the world looks like by then. It needs the extra `execution` and a
+ROS 2 installation, which coraplex uses:
+
+```python
+from cramspeech.execution.introduction import RobotIntroduction
+from cramspeech.execution.named_world import NamedWorld
+from cramspeech.execution.step_mapper import StepMapper
+from cramspeech.planning_core.exceptions import PlanLanguageError
+from cramspeech.planning_core.plan_language import InstructionPlan, SayStep, SayToken
+
+snapshot = NamedWorld(world=world)                      # what the plan has to be written for
+plan = InstructionPlan.read_python_text(text=text_of_the_plan)
+if isinstance(plan, PlanLanguageError):                # the text is no plan
+    raise plan
+
+for command in plan.commands:
+    mapper = StepMapper(
+        context=context,                               # the world and the robot
+        operator=operator,                             # the Human who gives the instructions
+        introduction=RobotIntroduction(
+            greeting="Hello!",
+            about_myself="I am Toya.",
+            team_name="We are team SUTURO.",
+            team_country="We are from Germany.",
+            team_affiliation="We are from the University of Bremen.",
+        ),
+    )
+    for step in command.steps:
+        actions = mapper.create_actions(step=step)
+        if isinstance(actions, SayToken):              # what to say instead of acting
+            run(mapper.create_actions(step=SayStep(text=actions)))
+            break
+        run(actions)                                   # before the next step is mapped
+```
+
+- `NamedWorld` names furniture after its body, so that a person can say "coffee table" and not
+  just "table".
+- The robot drives to rooms, furniture and people, searches, counts, picks up, places, opens,
+  closes and talks. It offers an object to a person but does not let go of it.
+- With a full hand, it puts the object down to open a door and picks it up again.
+- It knows people by their name, the one who gives the instructions as `operator` and anybody
+  else as `person`. Any other step becomes `SayToken.CANNOT_DO`.
+
+With `asks_robokudo_for_people=True`, the robot also finds and counts people who wave, raise an
+arm, point, sit, stand or lie, and finds out the posture or the gesture of a person. RoboKudo has
+to be asked for them before such a step is mapped:
+
+```python
+from coraplex.perception import RoboKudoQuerying
+
+query = mapper.create_person_query(step=step)
+if query is not None:
+    run(mapper.create_look_at_people(step=step))
+    mapper.remember_people(
+        step=step,
+        designators=RoboKudoQuerying(ros_node=ros_node).ask(
+            requested=query.to_object_designator()
+        ),
+    )
+actions = mapper.create_actions(step=step)
+```
+
+The robot looks once, from up to three meters away, so it neither finds nor counts anybody who is
+hidden, outside the picture or more than 3.5 meters away.
+
+RoboKudo does not say who somebody is. Whoever it sees within `person_tolerance` (1 meter) of the
+operator is not found as somebody else, and only somebody it sees within that distance of where a
+person is known to be is described as that person.
+
 ## Testing on a laptop
 
 `cramspeech.piper.Speaker` says sentences on the laptop with a [Piper](https://github.com/OHF-Voice/piper1-gpl)
@@ -268,10 +340,11 @@ is not downloaded again. Each voice has its own license, in its `MODEL_CARD` in
 and asks to be credited as "Jenny (Dioco)" wherever it speaks. Ryan is CC BY-NC-SA 4.0, for non-commercial use only.
 
 The tests replace the microphone, the models and Piper with stand-ins, so they need no audio
-hardware or download. From the repository root:
+hardware or download. Those of carrying out a plan need coraplex, ROS 2 and the HSR description.
+From the repository root:
 
 ```bash
-CRAM_ORM_BUILD=never python -m pytest test/cramspeech_test --confcutdir=test/cramspeech_test
+CRAM_ORM_BUILD=never python -m pytest test/cramspeech_test
 ```
 
 ## Errors

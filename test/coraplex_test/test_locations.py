@@ -14,7 +14,11 @@ from typing_extensions import Iterator
 
 from coraplex.locations.base import Location
 from coraplex.locations.costmaps import RingCostmap
-from coraplex.locations.locations import ReachabilityLocation, VisibilityLocation
+from coraplex.locations.locations import (
+    FrontLocation,
+    ReachabilityLocation,
+    VisibilityLocation,
+)
 from coraplex.plans.context_extensions import RobotAccess, StatementGrounding
 from semantic_digital_twin.specifications.robots import RobotSpecification
 from semantic_digital_twin.specifications.worlds import WorldSpecification
@@ -26,6 +30,7 @@ from krrood_spatial_math.spatial_types import (
     HomogeneousTransformationMatrix3Dimensional,
 )
 from krrood_spatial_math.spatial_types import Pose3Dimensional
+from krrood_spatial_math.spatial_types_2_dimensional import Pose2Dimensional
 from semantic_digital_twin.world import World
 from semantic_digital_twin.world_description.connections import FixedConnection
 from semantic_digital_twin.world_description.geometry import Box, Scale
@@ -470,6 +475,36 @@ def test_a_visibility_location_offers_poses_facing_its_target(single_robot_world
         heading = pose.rotation_matrix.to_np()[:2, 0]
         offset = target.position.to_np()[:2] - pose.position.to_np()[:2]
         np.testing.assert_allclose(heading, offset / np.linalg.norm(offset), atol=1e-6)
+
+
+# %% standing in front of a target
+
+
+def test_a_front_location_offers_poses_facing_its_target_in_the_order_of_the_distances(
+    single_robot_world,
+):
+    """
+    The front of a target is where its x-axis points, however it is turned.
+    """
+    world, robot, extensions = single_robot_world
+    target = _box_in(world).root
+    with world.modify_world():
+        target.parent_connection.update_parent_T_connection(
+            parent_T_connection=HomogeneousTransformationMatrix3Dimensional.from_xyz_rpy(
+                x=1.0, y=2.0, z=0.9, yaw=np.pi / 2
+            )
+        )
+    location = FrontLocation(target=target, distances=[1.5, 0.5])
+
+    expected = [
+        Pose2Dimensional.from_xy_yaw(x=1.0, y=2.0 + distance, yaw=-np.pi / 2)
+        for distance in location.distances
+    ]
+    np.testing.assert_allclose(
+        [pose.to_np() for pose in location],
+        [pose.to_np() for pose in expected],
+        atol=1e-9,
+    )
 
 
 # %% the seed a costmap location samples with
