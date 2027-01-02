@@ -39,6 +39,7 @@ from krrood_spatial_math.spatial_types_2_dimensional import (
     Pose2Dimensional,
 )
 from semantic_digital_twin.reasoning.placing_poses import PlacingPoseFinder
+from semantic_digital_twin.reasoning.queries import is_open
 from semantic_digital_twin.semantic_annotations.mixins import (
     HasCaseAsRootBody,
     IsGraspable,
@@ -295,21 +296,24 @@ class StepMapper(PeopleMapper):
         if not matches:
             return SayToken.NOT_FOUND
         item = matches[0]
-        node = self.named_world.item_nodes[item]
+        is_enclosed = self.named_world.is_object_enclosed(item=item)
         search = (
             self.create_look_inside(item=item)
-            if node.is_enclosed
+            if is_enclosed
             else self.create_open_search(item=item)
         )
         if isinstance(search, SayToken):
             return search
         self.found_object = item
+        item_label = self.named_world.get_label(entity=item)
         if step.superlative is not None:
-            self.last_answer = node.label
-        self.enter_location(identifier=node.place_identifier)
-        place = self.named_world.places[node.place_identifier]
-        preposition = "in" if node.is_enclosed else "on"
-        sentence = f"I found the {node.label} {preposition} the {place.label}."
+            self.last_answer = item_label
+        place = self.named_world.get_place_of_object(item=item)
+        place_identifier = self.named_world.get_identifier(entity=place)
+        self.enter_location(identifier=place_identifier)
+        place_label = self.named_world.get_label(entity=place)
+        preposition = "in" if is_enclosed else "on"
+        sentence = f"I found the {item_label} {preposition} the {place_label}."
         return [*search, TalkAction(sentence=sentence)]
 
     def holds(self, *, words: str) -> bool:
@@ -330,7 +334,9 @@ class StepMapper(PeopleMapper):
             surface under the object if the step before named its furniture or it is on a
             case, or that it cannot be done if the furniture has no surface.
         """
-        place_identifier = self.named_world.item_nodes[item].place_identifier
+        place_identifier = self.named_world.get_identifier(
+            entity=self.named_world.get_place_of_object(item=item)
+        )
         room = self.named_world.get_room(identifier=place_identifier)
         if self.named_world.locations[
             self.location_identifier
@@ -370,7 +376,9 @@ class StepMapper(PeopleMapper):
         :return: The look inside, after the first door or drawer was opened if the
             furniture is closed, or that it cannot be done with a hand that stays full.
         """
-        identifier = self.named_world.item_nodes[item].place_identifier
+        identifier = self.named_world.get_identifier(
+            entity=self.named_world.get_place_of_object(item=item)
+        )
         item_pose = Pose3Dimensional(reference_frame=item.root)
         look: list[StatechartNode | Match] = [
             FaceAndLookAtAction(
@@ -406,7 +414,7 @@ class StepMapper(PeopleMapper):
         )
         self.last_answer = str(len(items))
         for item in items:
-            if not self.named_world.item_nodes[item].is_enclosed:
+            if not self.named_world.is_object_enclosed(item=item):
                 return self.create_open_search(item=item)
         return [self.create_parking()]
 
@@ -429,12 +437,14 @@ class StepMapper(PeopleMapper):
         if self.held_object is not None:
             return SayToken.CANNOT_DO
         item = self.found_object if self.found_object in matches else matches[0]
-        node = self.named_world.item_nodes[item]
+        place_identifier = self.named_world.get_identifier(
+            entity=self.named_world.get_place_of_object(item=item)
+        )
         taking = self.create_taking(item=item)
-        if node.is_enclosed and self.named_world.is_closed(
-            identifier=node.place_identifier
-        ):
-            opening = self.create_first_opening(identifier=node.place_identifier)
+        if self.named_world.is_object_enclosed(
+            item=item
+        ) and self.named_world.is_closed(identifier=place_identifier):
+            opening = self.create_first_opening(identifier=place_identifier)
             return [*opening, *taking]
         return taking
 
@@ -607,7 +617,7 @@ class StepMapper(PeopleMapper):
             # The way around obstacles would begin where the robot stands now.
             actions = [NavigateAction(planar_goal_pose=actions[-1].planar_goal_pose)]
         for closure in closures:
-            if self.named_world.stands_open(closure=closure):
+            if is_open(annotation=closure):
                 actions += [
                     CloseAction.from_handle(handle=closure.handle, arm=self.arm),
                     self.create_parking(),
@@ -626,9 +636,10 @@ class StepMapper(PeopleMapper):
         held_object = self.held_object
         if held_object is None:
             return actions
-        goal_poses = self.find_placing_poses(
-            identifier=self.named_world.places[identifier].room_identifier
+        room_identifier = self.named_world.get_identifier(
+            entity=self.named_world.get_room(identifier=identifier)
         )
+        goal_poses = self.find_placing_poses(identifier=room_identifier)
         if not goal_poses:
             return SayToken.CANNOT_DO
         return [

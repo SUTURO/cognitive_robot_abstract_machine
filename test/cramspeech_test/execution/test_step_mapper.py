@@ -55,6 +55,7 @@ from krrood_spatial_math.spatial_types_2_dimensional import (
     Point2Dimensional,
     Pose2Dimensional,
 )
+from semantic_digital_twin.reasoning.robot_predicates import is_annotation_held
 from semantic_digital_twin.robots.hsrb import HSRB
 from semantic_digital_twin.semantic_annotations.semantic_annotations import (
     Fridge,
@@ -1113,8 +1114,11 @@ def test_robot_puts_something_down_from_where_it_drove_to(
     [second_drive] = placing.statechart.get_nodes_by_type(node_type=NavigateAction)
     assert second_drive.planar_goal_pose.to_np() == pytest.approx(stands_at.to_np())
     named_world = NamedWorld(world=mapper.context.world)
-    assert named_world.held_bodies.isdisjoint(milk.bodies)
-    assert named_world.item_nodes[milk].place_identifier == location
+    assert not is_annotation_held(item=milk)
+    assert (
+        named_world.get_identifier(entity=named_world.get_place_of_object(item=milk))
+        == location
+    )
 
 
 def find_standing_poses(mapper: StepMapper, *, call: str) -> list[Pose2Dimensional]:
@@ -1370,5 +1374,8 @@ def test_robot_brings_an_object_to_another_table(home_copy: World) -> None:
     ):
         run_plan(Sequence(nodes=map_call(mapper, call)), robot_extensions(mapper.robot))
 
-    place_identifier = NamedWorld(world=home_copy).item_nodes[milk].place_identifier
+    named_world = NamedWorld(world=home_copy)
+    place_identifier = named_world.get_identifier(
+        entity=named_world.get_place_of_object(item=milk)
+    )
     assert place_identifier == "kitchen_island_1"

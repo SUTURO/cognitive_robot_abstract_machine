@@ -5,6 +5,8 @@ nearest, and filtering and sorting annotations by colour, label and volume.
 
 from __future__ import annotations
 
+from collections import defaultdict
+
 from krrood.inheritance_path_length import (
     nearest_common_ancestor,
     inheritance_path_length,
@@ -27,25 +29,53 @@ from krrood_spatial_math.spatial_types import Vector3Dimensional
 from semantic_digital_twin.predefined_maps.kitchen_environment import KitchenEnvironment
 
 from semantic_digital_twin.reasoning.predicates import (
+    InsideOf,
     SupportedBy,
     Supports,
     compute_euclidean_planar_distance,
     OverFloorPlan,
 )
+from semantic_digital_twin.robots.robot_parts import EndEffector
 from semantic_digital_twin.semantic_annotations.mixins import (
+    HasMovableJoint,
     HasSupportingSurface,
+    IsGraspable,
     IsPerceivable,
     HasRootBody,
 )
-from semantic_digital_twin.semantic_annotations.semantic_annotations import Room, Sofa, Table, Shelf, CounterTop, Wall, \
-    Bedroom, LivingRoom
+from semantic_digital_twin.semantic_annotations.part_whole.furniture_parts import (
+    HasDoors,
+)
+from semantic_digital_twin.semantic_annotations.part_whole.relationship import HasParts
+from semantic_digital_twin.semantic_annotations.semantic_annotations import (
+    Bedroom,
+    CounterTop,
+    Door,
+    Floor,
+    Furniture,
+    Handle,
+    LivingRoom,
+    Room,
+    Shelf,
+    Sink,
+    Sofa,
+    Table,
+    Wall,
+)
+from semantic_digital_twin.spatial_computations.raytracer import RayTracer
 from semantic_digital_twin.world import World
 from krrood_image.color import Color
+from typing_extensions import TYPE_CHECKING
 
 from semantic_digital_twin.world_description.world_entity import (
     Body,
     SemanticAnnotation,
 )
+
+if TYPE_CHECKING:
+    from semantic_digital_twin.world_description.world_entity import (
+        KinematicStructureEntity,
+    )
 
 
 def semantic_annotations_on_surfaces(
@@ -273,10 +303,11 @@ def find_the_room_of_an_object(semantic_annotation: SemanticAnnotation) -> Room 
     )
     return next(query.evaluate(), None)
 
+
 def closest_object_in_a_room(
     main_body: Body,
     object_type: HasRootBody,
-    ignore_dimension: Vector3Dimensional=Vector3Dimensional.Z(),
+    ignore_dimension: Vector3Dimensional = Vector3Dimensional.Z(),
     *,
     room_type: type[Room] | None = None,
 ) -> Entity[SemanticAnnotation]:
@@ -292,7 +323,9 @@ def closest_object_in_a_room(
         body.
     """
     world = main_body._world
-    objects = variable_from(world.get_semantic_annotations_by_type(semantic_annotation_type=object_type))
+    objects = variable_from(
+        world.get_semantic_annotations_by_type(semantic_annotation_type=object_type)
+    )
 
     query = entity(objects)
     if room_type is not None:
@@ -307,4 +340,227 @@ def closest_object_in_a_room(
             body2=main_body,
             ignore_dimension=ignore_dimension,
         )
+    )
+
+
+# %% furniture, support, containment and opening state
+def find_top_level_furniture(*, world: World) -> list[HasRootBody]:
+    """
+    Find standalone furniture annotations in ``world``, excluding structural parts other
+    than :class:`Sink`.
+
+    :param world: The world to search.
+    :return: The top-level furniture annotations that act as named places.
+    """
+    parts = {
+        part
+        for whole in world.semantic_annotations
+        if isinstance(whole, HasParts)
+        for part in whole.parts
+        if not isinstance(part, Sink)
+    }
+    return [
+        annotation
+        for annotation in world.semantic_annotations
+        if isinstance(annotation, (Furniture, HasDoors, Sink))
+        and isinstance(annotation, HasRootBody)
+        and annotation not in parts
+    ]
+
+
+@symbolic_function
+def find_supporting_annotation(*, item: HasRootBody) -> SemanticAnnotation | None:
+    """
+    Find the semantic annotation directly supporting ``item``.
+
+    :param item: The annotation whose direct support is queried.
+    :return: The supporting object, furniture, part or floor annotation, or ``None``.
+    """
+    world = item._world
+    item_bodies = item.bodies_with_collision
+    if not item_bodies:
+        return None
+    excluded_bodies = set(item.bodies)
+    candidates = [
+        body for body in world.bodies_with_collision if body not in excluded_bodies
+    ]
+    support_body: Body | None = None
+    if candidates:
+        item_body = variable(Body, item_bodies)
+        candidate = variable(Body, candidates)
+        support_body = next(
+            an(
+                entity(candidate).where(
+                    SupportedBy(supported=item_body, supporting=candidate)
+                )
+            ).evaluate(),
+            None,
+        )
+
+    if support_body is None:
+        root_P_origin = (
+            item.bounding_box_collection_in_frame(reference_frame=world.root)
+            .bounding_box()
+            .center
+        )
+        root_P_target = root_P_origin - Vector3Dimensional.Z(reference_frame=world.root)
+        hits = RayTracer(world=world).ray_test(
+            origin_points=root_P_origin.to_np()[:3],
+            target_points=root_P_target.to_np()[:3],
+            multiple_hits=True,
+        )
+        support_body = max(
+            (
+                (hit_point[2], body)
+                for hit_point, body in zip(hits.hit_points, hits.bodies)
+                if body not in excluded_bodies
+            ),
+            key=lambda hit: hit[0],
+            default=(0.0, None),
+        )[1]
+
+    if support_body is None:
+        return None
+    top_level_furniture = set(find_top_level_furniture(world=world))
+    annotations_by_root: defaultdict[KinematicStructureEntity, list[HasRootBody]] = (
+        defaultdict(list)
+    )
+    for annotation in world.semantic_annotations:
+        if annotation is not item and isinstance(annotation, HasRootBody):
+            annotations_by_root[annotation.root].append(annotation)
+    chain = world.compute_chain_of_kinematic_structure_entities(
+        root=world.root, tip=support_body
+    )
+    for ancestor in reversed(chain):
+        matches = annotations_by_root.get(ancestor)
+        if not matches:
+            continue
+        return min(
+            matches,
+            key=lambda match: (
+                not (
+                    isinstance(match, IsGraspable)
+                    and not isinstance(match, (Door, Furniture, Handle))
+                ),
+                match not in top_level_furniture,
+                not isinstance(match, Floor),
+            ),
+        )
+    return None
+
+
+@symbolic_function
+def find_furniture_of_object(*, item: IsGraspable) -> HasRootBody | None:
+    """
+    Find the top-level furniture ``item`` belongs to via attachment or support.
+
+    :param item: The graspable object to locate.
+    :return: The owning furniture annotation, or ``None`` if on a floor or held.
+    """
+    world = item._world
+    held_bodies = {
+        body
+        for end_effector in world.get_semantic_annotations_by_type(
+            semantic_annotation_type=EndEffector
+        )
+        for body in end_effector.held_bodies
+    }
+    furniture_by_root = {
+        furniture.root: furniture for furniture in find_top_level_furniture(world=world)
+    }
+    visited: set[SemanticAnnotation] = set()
+    current: HasRootBody = item
+    while current not in visited:
+        if not held_bodies.isdisjoint(current.bodies):
+            return None
+        visited.add(current)
+        chain = world.compute_chain_of_kinematic_structure_entities(
+            root=world.root, tip=current.root
+        )
+        furniture = next(
+            (
+                furniture_by_root[ancestor]
+                for ancestor in reversed(chain)
+                if ancestor in furniture_by_root
+            ),
+            None,
+        )
+        if furniture is not None:
+            return furniture
+        support = find_supporting_annotation(item=current)
+        if not isinstance(support, HasRootBody) or isinstance(support, Floor):
+            return None
+        current = support
+    return None
+
+
+@symbolic_function
+def is_inside_furniture(
+    *,
+    item: IsGraspable,
+    furniture: HasRootBody,
+    minimum_containment_ratio: float = InsideOf.minimum_containment_ratio,
+) -> bool:
+    """
+    Check whether ``item`` is enclosed inside the volume of ``furniture``.
+
+    :param item: The graspable object to test.
+    :param furniture: The furniture annotation whose owned bodies are checked.
+    :param minimum_containment_ratio: Exclusive lower bound on the fraction of vertices
+        inside a furniture body, defaulting to
+        :attr:`InsideOf.minimum_containment_ratio`.
+    :return: Whether any collision body of ``item`` lies inside ``furniture``.
+    """
+    item_bodies = item.bodies_with_collision
+    if not item_bodies:
+        return False
+    if any(
+        InsideOf(body=item_body, other=furniture.root).compute_containment_ratio()
+        > minimum_containment_ratio
+        for item_body in item_bodies
+    ):
+        return True
+    if not isinstance(furniture, HasParts):
+        return False
+    return any(
+        is_inside_furniture(
+            item=item,
+            furniture=part,
+            minimum_containment_ratio=minimum_containment_ratio,
+        )
+        for part in furniture.parts
+        if isinstance(part, HasRootBody) and not isinstance(part, Sink)
+    )
+
+
+@symbolic_function
+def is_open(
+    *, annotation: HasMovableJoint | HasParts, minimum_opening_ratio: float = 0.9
+) -> bool:
+    """
+    Check whether a door, drawer or piece of furniture stands open.
+
+    :param annotation: A closure or furniture annotation.
+    :param minimum_opening_ratio: Minimum normalized travel from 0 (closed) to 1 (open).
+    :return: Whether the closure, or any closure part, meets the ratio.
+    """
+    if isinstance(annotation, HasMovableJoint):
+        joint = annotation.movable_joint
+        if joint is None:
+            return False
+        limits = joint.dof.limits
+        limit_positions = {limits.lower.position, limits.upper.position}
+        if None in limit_positions or len(limit_positions) == 1:
+            return False
+        ratio = annotation.opening_ratio
+        if abs(limits.upper.position) < abs(limits.lower.position):
+            # It opens towards its lower limit, from which opening_ratio counts.
+            ratio = 1 - ratio
+        return ratio >= minimum_opening_ratio
+    if not isinstance(annotation, HasParts):
+        return False
+    return any(
+        is_open(annotation=part, minimum_opening_ratio=minimum_opening_ratio)
+        for part in annotation.parts
+        if isinstance(part, (HasMovableJoint, HasParts)) and not isinstance(part, Sink)
     )

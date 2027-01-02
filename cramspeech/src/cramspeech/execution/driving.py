@@ -21,6 +21,7 @@ from krrood_spatial_math.spatial_types_2_dimensional import (
     Point2Dimensional,
     Pose2Dimensional,
 )
+from semantic_digital_twin.reasoning.queries import find_the_room_of_an_object
 from semantic_digital_twin.semantic_annotations.semantic_annotations import (
     Floor,
     Human,
@@ -97,8 +98,8 @@ class DriveMapper:
         :param item: A person or the robot.
         :return: The identifier of the room they are in.
         """
-        room = self.named_world.find_room(item=item)
-        return self.named_world.named_entities.floors[room].room_identifier
+        room = find_the_room_of_an_object(item)
+        return self.named_world.get_identifier(entity=room)
 
     # %% driving
     def find_location_middle(self, *, identifier: str) -> Point3Dimensional:

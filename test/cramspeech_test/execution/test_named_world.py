@@ -27,25 +27,29 @@ def test_furniture_is_named_after_its_body(home: World) -> None:
     """
     named_world = NamedWorld(world=home)
 
-    place = named_world.places["coffee_table_1"]
-
     coffee_table = home.get_semantic_annotation_by_name(name="coffee_table")
     assert named_world.locations["coffee_table_1"] is coffee_table
-    assert (place.label, place.category_labels) == (
-        "coffee table",
-        ("table", "furniture"),
+    assert named_world.get_label(entity=coffee_table) == "coffee table"
+    assert {"coffee_table_1", "coffee table", "table", "furniture"}.issubset(
+        named_world.get_names(entity=coffee_table)
     )
 
 
-def test_snapshot_uses_the_names_that_are_found_again(home: World) -> None:
+def test_location_identifiers_match_named_entities(home: World) -> None:
     """
-    A plan is written for the snapshot and carried out with the locations.
+    Every room, floor and piece of furniture resolves through
+    :attr:`NamedWorld.locations`.
     """
     named_world = NamedWorld(world=home)
 
-    graph = named_world.read_snapshot().world_graph
-
-    identifiers = {node.identifier for node in (*graph.rooms, *graph.places)}
+    identifiers = {
+        named_world.get_identifier(entity=entity)
+        for entity in (
+            *named_world.rooms,
+            *(room.floor for room in named_world.rooms),
+            *named_world.furniture,
+        )
+    }
     assert identifiers == set(named_world.locations)
 
 

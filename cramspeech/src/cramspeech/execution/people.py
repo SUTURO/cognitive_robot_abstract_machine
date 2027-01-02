@@ -22,7 +22,11 @@ from coraplex.robot_plans.actions.core.speech import TalkAction
 from krrood.entity_query_language.verbalization.morphology import singular
 from krrood.patterns.float_enumeration import FloatEnum
 from krrood_spatial_math.spatial_types import Pose3Dimensional
-from semantic_digital_twin.reasoning.queries import closest_object_in_a_room
+from semantic_digital_twin.reasoning.queries import (
+    closest_object_in_a_room,
+    find_the_room_of_an_object,
+)
+from semantic_digital_twin.robots.robot_parts import EndEffector
 from semantic_digital_twin.semantic_annotations.mixins import IsGraspable
 from semantic_digital_twin.semantic_annotations.semantic_annotations import Human
 from typing_extensions import TYPE_CHECKING, Self
@@ -240,11 +244,18 @@ class PeopleMapper(DriveMapper):
         """
         The object in the hand of the robot, without what rests on it.
         """
+        held_bodies = {
+            body
+            for end_effector in self.context.world.get_semantic_annotations_by_type(
+                semantic_annotation_type=EndEffector
+            )
+            for body in end_effector.held_bodies
+        }
         return next(
             (
                 item
                 for item in self.named_world.objects
-                if not self.named_world.held_bodies.isdisjoint(item.bodies)
+                if not held_bodies.isdisjoint(item.bodies)
             ),
             None,
         )
@@ -334,7 +345,7 @@ class PeopleMapper(DriveMapper):
                 person
                 for person in people
                 if person is not self.operator
-                and self.named_world.find_room(item=person) is room
+                and find_the_room_of_an_object(person) is room
             ),
             None,
         )
@@ -357,7 +368,7 @@ class PeopleMapper(DriveMapper):
         )
         if isinstance(drive, SayToken):
             return drive
-        label = self.named_world.item_nodes[self.held_object].label
+        label = self.named_world.get_label(entity=self.held_object)
         return [*drive, TalkAction(sentence=f"Here is the {label}.")]
 
     # %% people the camera sees

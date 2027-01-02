@@ -4,11 +4,18 @@ What the names in a plan stand for in a world.
 
 from __future__ import annotations
 
-from dataclasses import dataclass, replace
-from functools import cached_property
+from dataclasses import dataclass
 
 from krrood.entity_query_language.verbalization.morphology import singular
-from semantic_digital_twin.reasoning.queries import sort_annotations_by_volume
+from semantic_digital_twin.reasoning.queries import (
+    find_furniture_of_object,
+    find_supporting_annotation,
+    find_the_room_of_an_object,
+    is_inside_furniture,
+    is_open,
+    sort_annotations_by_volume,
+)
+from semantic_digital_twin.reasoning.robot_predicates import is_annotation_held
 from semantic_digital_twin.semantic_annotations.mixins import (
     HasCaseAsRootBody,
     HasRootBody,
@@ -21,84 +28,40 @@ from semantic_digital_twin.semantic_annotations.part_whole.furniture_parts impor
 from semantic_digital_twin.semantic_annotations.semantic_annotations import (
     Door,
     Drawer,
+    Floor,
     Room,
     ShelfLayer,
 )
 
-from cramspeech.inference.world_reader import (
-    HouseholdItemType,
-    ReadWorld,
-    WorldGraphReader,
+from cramspeech.inference.named_world import (
+    NamedWorld as InferenceNamedWorld,
+    PlaceCapability,
 )
 from cramspeech.planning_core.plan_language import ObjectSuperlative
-from cramspeech.planning_core.world import HouseholdItemNode, ObjectNode, PlaceNode
 
 
 # %% rooms, furniture and objects by name
 @dataclass(kw_only=True)
-class NamedWorld(WorldGraphReader):
+class NamedWorld(InferenceNamedWorld):
     """
-    Finds the rooms, furniture and objects that the names in a plan stand for.
-
-    The plan has to be written for the snapshot that a named world reads, which names
-    furniture after its body, such as ``coffee_table_1`` instead of ``table_2``.
+    Extends :class:`cramspeech.inference.named_world.NamedWorld` with execution lookups
+    for rooms, objects, surfaces and closures over a live CRAM world.
     """
 
-    # %% names
-    @cached_property
-    def named_entities(self) -> ReadWorld:
-        """
-        The rooms, places and objects under the names that plans use.
-        """
-        return self.read_world()
-
-    @cached_property
-    def places(self) -> dict[str, PlaceNode]:
-        """
-        The floors and the furniture by their identifiers.
-        """
-        return {
-            place.identifier: place for place in self.named_entities.world_graph.places
-        }
-
-    @cached_property
+    @property
     def locations(self) -> dict[str, Room | HasRootBody]:
         """
         The rooms and the furniture by their identifiers.
 
         The identifier of a floor stands for its room.
         """
-        rooms = {
-            identifier: room
-            for room, floor in self.named_entities.floors.items()
-            for identifier in (floor.room_identifier, floor.identifier)
-        }
-        return rooms | {
-            place.identifier: furniture
-            for furniture, place in self.named_entities.furniture_places.items()
-        }
-
-    @cached_property
-    def item_nodes(self) -> dict[IsGraspable, HouseholdItemNode]:
-        """
-        The names of each object.
-        """
-        held = [item for item in self.objects if self.is_held(item=item)]
-        standing = [item for item in self.objects if item not in held]
-        graph = self.named_entities.world_graph
-        return dict(zip(standing, graph.objects)) | dict(zip(held, graph.held_objects))
-
-    def read_furniture_type(self, *, furniture: HasRootBody) -> HouseholdItemType:
-        """
-        Differs from :meth:`WorldGraphReader.read_furniture_type` in the label, which is
-        the name of the body, while the words for the class become the first category.
-        """
-        item_type = super().read_furniture_type(furniture=furniture)
-        return replace(
-            item_type,
-            label=furniture.root.name.name.replace("_", " "),
-            category_labels=(item_type.label, *item_type.category_labels),
-        )
+        locations: dict[str, Room | HasRootBody] = {}
+        for room in self.rooms:
+            locations[self.get_identifier(entity=room)] = room
+            locations[self.get_identifier(entity=room.floor)] = room
+        for furniture in self.furniture:
+            locations[self.get_identifier(entity=furniture)] = furniture
+        return locations
 
     # %% what a name stands for
     def get_room(self, *, identifier: str) -> Room:
@@ -106,9 +69,33 @@ class NamedWorld(WorldGraphReader):
         :param identifier: The identifier of a room or a place.
         :return: The room, or the one the place is in.
         """
-        if identifier in self.places:
-            return self.locations[self.places[identifier].room_identifier]
-        return self.locations[identifier]
+        location = self.locations[identifier]
+        if isinstance(location, Room):
+            return location
+        return find_the_room_of_an_object(location)
+
+    def get_place_of_object(self, *, item: IsGraspable) -> HasRootBody | Floor | None:
+        """
+        :param item: A graspable object.
+        :return: The top-level furniture holding ``item``, its room floor, or ``None``.
+        """
+        furniture = find_furniture_of_object(item=item)
+        if furniture is not None:
+            return furniture
+        room = find_the_room_of_an_object(item)
+        return room.floor if room is not None else None
+
+    def is_object_enclosed(self, *, item: IsGraspable) -> bool:
+        """
+        :param item: A graspable object.
+        :return: Whether ``item`` sits inside an openable piece of furniture.
+        """
+        furniture = find_furniture_of_object(item=item)
+        return (
+            furniture is not None
+            and PlaceCapability.OPENABLE in self.get_capabilities(place=furniture)
+            and is_inside_furniture(item=item, furniture=furniture)
+        )
 
     def is_called(self, *, item: IsGraspable, words: str) -> bool:
         """
@@ -117,7 +104,7 @@ class NamedWorld(WorldGraphReader):
         :return: Whether the words name the object.
         """
         name = words.casefold()
-        return not self.item_nodes[item].names.isdisjoint({name, singular(name)})
+        return not self.get_names(entity=item).isdisjoint({name, singular(name)})
 
     def find_objects(
         self,
@@ -132,17 +119,21 @@ class NamedWorld(WorldGraphReader):
         :param superlative: What the first object has to be the most of.
         :return: The objects there that the words name.
         """
-        matches = [
-            item
-            for item, node in self.item_nodes.items()
-            if isinstance(node, ObjectNode)
-            and location_identifier
-            in (
-                node.place_identifier,
-                self.places[node.place_identifier].room_identifier,
-            )
-            and self.is_called(item=item, words=words)
-        ]
+        matches: list[IsGraspable] = []
+        for item in self.objects:
+            if is_annotation_held(item=item) or not self.is_called(
+                item=item, words=words
+            ):
+                continue
+            place = self.get_place_of_object(item=item)
+            if place is None:
+                continue
+            place_identifiers = {self.get_identifier(entity=place)}
+            room = find_the_room_of_an_object(place)
+            if room is not None:
+                place_identifiers.add(self.get_identifier(entity=room))
+            if location_identifier in place_identifiers:
+                matches.append(item)
         if superlative is None:
             return matches
         if superlative is ObjectSuperlative.THINNEST:
@@ -167,9 +158,9 @@ class NamedWorld(WorldGraphReader):
             return self.find_furniture_surfaces(furniture=location)
         return [
             surface
-            for furniture in self.named_entities.furniture_places
+            for furniture in self.furniture
             if not isinstance(furniture, HasCaseAsRootBody)
-            and self.find_room(item=furniture) is location
+            and find_the_room_of_an_object(furniture) is location
             for surface in self.find_furniture_surfaces(furniture=furniture)
         ]
 
@@ -179,7 +170,8 @@ class NamedWorld(WorldGraphReader):
         :return: The surface the object stands on, also if it stands on a part of it
             such as a cooktop, or nothing if it stands on none.
         """
-        if item not in self.supports:
+        support = find_supporting_annotation(item=item)
+        if not isinstance(support, HasRootBody):
             return None
         surfaces = {
             surface.root: surface
@@ -188,7 +180,7 @@ class NamedWorld(WorldGraphReader):
             )
         }
         chain = self.world.compute_chain_of_kinematic_structure_entities(
-            root=self.world.root, tip=self.supports[item]
+            root=self.world.root, tip=support.root
         )
         return next(
             (surfaces[body] for body in reversed(chain) if body in surfaces), None
@@ -215,15 +207,20 @@ class NamedWorld(WorldGraphReader):
         :param identifier: The identifier of a room or a place.
         :return: The doors and then the drawers of the place that move and have a handle.
         """
-        closures = self.furniture_closures.get(self.locations[identifier], [])
-        return sorted(
-            (
-                closure
-                for closure in closures
-                if closure.handle is not None and closure.movable_joint is not None
-            ),
-            key=lambda closure: isinstance(closure, Drawer),
-        )
+        location = self.locations[identifier]
+        closures: list[Door | Drawer] = []
+        if isinstance(location, HasRootBody):
+            for annotation in self.world.semantic_annotations:
+                if not isinstance(annotation, (Door, Drawer)):
+                    continue
+                if annotation.handle is None or annotation.movable_joint is None:
+                    continue
+                chain = self.world.compute_chain_of_kinematic_structure_entities(
+                    root=self.world.root, tip=annotation.root
+                )
+                if location.root in chain:
+                    closures.append(annotation)
+        return sorted(closures, key=lambda closure: isinstance(closure, Drawer))
 
     def is_closed(self, *, identifier: str) -> bool:
         """
@@ -233,5 +230,5 @@ class NamedWorld(WorldGraphReader):
         """
         closures = self.find_closures(identifier=identifier)
         return bool(closures) and not any(
-            self.stands_open(closure=closure) for closure in closures
+            is_open(annotation=closure) for closure in closures
         )
