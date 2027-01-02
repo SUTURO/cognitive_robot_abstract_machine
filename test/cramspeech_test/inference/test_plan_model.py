@@ -15,6 +15,7 @@ from cramspeech.inference.conversation import (
 )
 from cramspeech.inference.exceptions import OverlongConversation, UnfinishedTurn
 from cramspeech.inference.language_model import FinishReason
+from cramspeech.inference.named_world import NamedWorld
 from cramspeech.inference.plan_model import PlanModel
 from cramspeech.inference.turn_grammar import TurnGrammar
 from cramspeech.planning_core.eql import EqlQuery, WorldQueryEngine
@@ -24,42 +25,97 @@ from cramspeech.planning_core.plan_language import (
     NavigateToLocationStep,
     PickUpStep,
 )
-from cramspeech.planning_core.world import (
-    ObjectNode,
-    PlaceNode,
-    RoomNode,
-    WorldGraph,
-    WorldSnapshot,
+from krrood_spatial_math.spatial_types import (
+    HomogeneousTransformationMatrix3Dimensional,
 )
+from semantic_digital_twin.robots.minimal_robot import MinimalRobot
+from semantic_digital_twin.semantic_annotations.mixins import HasRootBody
+from semantic_digital_twin.semantic_annotations.semantic_annotations import (
+    Apple,
+    Bedroom,
+    Floor,
+    Kitchen,
+    Room,
+    Table,
+)
+from semantic_digital_twin.specifications.kinematic_structure_entities import (
+    BodySpecification,
+)
+from semantic_digital_twin.world import World
+from semantic_digital_twin.world_description.geometry import Scale
 
 from ..dataset.language_model_stand_ins import LanguageModelWritingTextsInTurn
 
 
 # %% world and turns
+def add_box[TItem: HasRootBody](
+    *,
+    world: World,
+    item_class: type[TItem],
+    name: str,
+    center: tuple[float, float, float],
+    size: tuple[float, float, float],
+) -> TItem:
+    """
+    Create a box-shaped annotation in ``world`` at ``center`` with ``size``.
+    """
+    return item_class.create_with_new_body_in_world(
+        name=name,
+        world=world,
+        world_root_T_self=HomogeneousTransformationMatrix3Dimensional.from_xyz_rpy(
+            x=center[0], y=center[1], z=center[2], reference_frame=world.root
+        ),
+        scale=Scale(x=size[0], y=size[1], z=size[2]),
+    )
+
+
+def add_room(*, world: World, room_class: type[Room], center_x: float) -> Room:
+    """
+    Add a room annotation with a square floor centered at ``center_x``.
+    """
+    floor = add_box(
+        world=world,
+        item_class=Floor,
+        name=f"{room_class.__name__.lower()}_floor",
+        center=(center_x, 0.0, -0.05),
+        size=(4.0, 4.0, 0.1),
+    )
+    room = room_class(floor=floor)
+    with world.modify_world():
+        world.add_semantic_annotation(semantic_annotation=room)
+    return room
+
+
 @pytest.fixture
-def snapshot() -> WorldSnapshot:
+def named_world() -> NamedWorld:
     """
     :return: A kitchen with a table that holds an apple, seen from the bedroom.
     """
-    return WorldSnapshot(
-        world_graph=WorldGraph(
-            rooms=(
-                RoomNode(identifier="kitchen_1", kind="kitchen"),
-                RoomNode(identifier="bedroom_1", kind="bedroom"),
-            ),
-            places=(
-                PlaceNode(
-                    identifier="table_1", label="table", room_identifier="kitchen_1"
-                ),
-            ),
-            objects=(
-                ObjectNode(
-                    identifier="apple_1", label="apple", place_identifier="table_1"
-                ),
-            ),
+    world = World.create_with_root_body(root_body_name="root")
+    add_room(world=world, room_class=Kitchen, center_x=0.0)
+    add_room(world=world, room_class=Bedroom, center_x=6.0)
+    base = BodySpecification(
+        name="robot_base",
+        parent_T_self=HomogeneousTransformationMatrix3Dimensional.from_xyz_rpy(
+            x=6.0, y=0.0, z=0.1, reference_frame=world.root
         ),
-        robot_location="bedroom_1",
+    ).spawn(world=world)
+    MinimalRobot.from_branch_in_world(branch_root=base)
+    add_box(
+        world=world,
+        item_class=Table,
+        name="table",
+        center=(0.0, 0.0, 0.25),
+        size=(0.8, 0.6, 0.5),
     )
+    add_box(
+        world=world,
+        item_class=Apple,
+        name="apple",
+        center=(0.0, 0.0, 0.55),
+        size=(0.08, 0.08, 0.1),
+    )
+    return NamedWorld(world=world)
 
 
 @pytest.fixture
@@ -105,7 +161,7 @@ def create_plan_model(*, texts: list[str]) -> PlanModel:
 
 # %% plans
 def test_model_queries_the_world_and_then_plans(
-    snapshot: WorldSnapshot, query_turn: QueryTurn, plan: InstructionPlan
+    named_world: NamedWorld, query_turn: QueryTurn, plan: InstructionPlan
 ) -> None:
     """
     The answer to a query is in the prompt of the next turn, and the turn with the plan
@@ -114,7 +170,7 @@ def test_model_queries_the_world_and_then_plans(
     plan_model = create_plan_model(texts=[query_turn.to_text(), plan.to_python_text()])
 
     written_plan = plan_model.plan_instruction(
-        instruction="Take the apple.", snapshot=snapshot
+        instruction="Take the apple.", named_world=named_world
     )
 
     [query] = query_turn.queries
@@ -123,7 +179,7 @@ def test_model_queries_the_world_and_then_plans(
     )
     exchange = QueryExchange(
         turn=query_turn,
-        answers=(WorldQueryEngine(snapshot=snapshot).answer_query(query=query),),
+        answers=(WorldQueryEngine(named_world=named_world).answer_query(query=query),),
     )
     second_prompt = replace(first_prompt, exchanges=(exchange,))
     assert written_plan == plan
@@ -147,14 +203,14 @@ def grammar_texts(monkeypatch: pytest.MonkeyPatch) -> None:
 
 @pytest.mark.usefixtures("grammar_texts")
 def test_plan_may_only_name_what_the_answers_have_shown(
-    snapshot: WorldSnapshot, query_turn: QueryTurn, plan: InstructionPlan
+    named_world: NamedWorld, query_turn: QueryTurn, plan: InstructionPlan
 ) -> None:
     """
     In the first turn the model knows only where the robot is.
     """
     plan_model = create_plan_model(texts=[query_turn.to_text(), plan.to_python_text()])
 
-    plan_model.plan_instruction(instruction="Take the apple.", snapshot=snapshot)
+    plan_model.plan_instruction(instruction="Take the apple.", named_world=named_world)
 
     assert plan_model.language_model.grammars == [
         TurnGrammar(location_identifiers=frozenset({"bedroom_1"})).to_gbnf_text(),
@@ -166,7 +222,7 @@ def test_plan_may_only_name_what_the_answers_have_shown(
 
 @pytest.mark.usefixtures("grammar_texts")
 def test_model_has_to_plan_after_its_last_turn_of_queries(
-    snapshot: WorldSnapshot, query_turn: QueryTurn, plan: InstructionPlan
+    named_world: NamedWorld, query_turn: QueryTurn, plan: InstructionPlan
 ) -> None:
     """
     The robot does not wait forever for a model that only asks.
@@ -178,7 +234,7 @@ def test_model_has_to_plan_after_its_last_turn_of_queries(
     plan_model.maximum_query_turn_count = 2
 
     written_plan = plan_model.plan_instruction(
-        instruction="Take the apple.", snapshot=snapshot
+        instruction="Take the apple.", named_world=named_world
     )
 
     [_, second_grammar, last_grammar] = plan_model.language_model.grammars
@@ -190,7 +246,7 @@ def test_model_has_to_plan_after_its_last_turn_of_queries(
 
 
 def test_each_instruction_starts_a_new_conversation(
-    snapshot: WorldSnapshot, query_turn: QueryTurn, plan: InstructionPlan
+    named_world: NamedWorld, query_turn: QueryTurn, plan: InstructionPlan
 ) -> None:
     """
     What the model has asked for one instruction is not in the prompt of the next.
@@ -199,7 +255,9 @@ def test_each_instruction_starts_a_new_conversation(
     plan_model = create_plan_model(texts=[*texts, *texts])
 
     for _ in range(2):
-        plan_model.plan_instruction(instruction="Take the apple.", snapshot=snapshot)
+        plan_model.plan_instruction(
+            instruction="Take the apple.", named_world=named_world
+        )
 
     prompts = plan_model.language_model.prompts
     assert prompts[:2] == prompts[2:]
@@ -215,7 +273,7 @@ def test_each_instruction_starts_a_new_conversation(
     ],
     ids=["plan between two steps", "plan inside a step", "query"],
 )
-def test_turn_that_is_cut_off_is_an_error(snapshot: WorldSnapshot, text: str) -> None:
+def test_turn_that_is_cut_off_is_an_error(named_world: NamedWorld, text: str) -> None:
     """
     The model wanted to write more, so even a text that reads as a plan is none.
     """
@@ -223,7 +281,7 @@ def test_turn_that_is_cut_off_is_an_error(snapshot: WorldSnapshot, text: str) ->
     plan_model.language_model.finish_reason = FinishReason.LENGTH
 
     error = plan_model.plan_instruction(
-        instruction="Take the apple.", snapshot=snapshot
+        instruction="Take the apple.", named_world=named_world
     )
 
     assert error == UnfinishedTurn(turn_text=text)
@@ -231,19 +289,20 @@ def test_turn_that_is_cut_off_is_an_error(snapshot: WorldSnapshot, text: str) ->
 
 # %% conversations that are too long
 def test_conversation_that_outgrows_the_context_is_an_error(
-    snapshot: WorldSnapshot, query_turn: QueryTurn, plan: InstructionPlan
+    named_world: NamedWorld, query_turn: QueryTurn, plan: InstructionPlan
 ) -> None:
     """
     The first turn still fits, but not the one that would follow the answer to it.
     """
     plan_model = create_plan_model(texts=[query_turn.to_text(), plan.to_python_text()])
     first_prompt = PlanningConversation(
-        instruction="Take the apple.", robot_location=snapshot.robot_location
+        instruction="Take the apple.",
+        robot_location=named_world.get_robot_room_identifier(),
     ).to_prompt()
     plan_model.context_token_count = len(first_prompt.encode()) + 1
 
     error = plan_model.plan_instruction(
-        instruction="Take the apple.", snapshot=snapshot
+        instruction="Take the apple.", named_world=named_world
     )
 
     assert error == OverlongConversation(

@@ -10,6 +10,7 @@ from random import Random
 
 import pytest
 from cramspeech.inference.conversation import QueryTurn, ToolCallField, ToolName
+from cramspeech.inference.named_world import NamedWorld, PlaceCapability
 from cramspeech.inference.resource_files import InferenceResourcePath
 from cramspeech.inference.turn_grammar import TurnGrammar
 from cramspeech.planning_core.eql import (
@@ -32,14 +33,31 @@ from cramspeech.planning_core.plan_language import (
     SayStep,
     SayToken,
 )
-from cramspeech.planning_core.world import (
-    ObjectNode,
-    PlaceCapability,
-    PlaceNode,
-    RoomNode,
-    WorldGraph,
-    WorldSnapshot,
+from krrood_spatial_math.spatial_types import (
+    HomogeneousTransformationMatrix3Dimensional,
+    Vector3Dimensional,
 )
+from semantic_digital_twin.robots.minimal_robot import MinimalRobot
+from semantic_digital_twin.semantic_annotations.semantic_annotations import (
+    Apple,
+    Door,
+    Floor,
+    Fridge,
+    Handle,
+    Kitchen,
+)
+from semantic_digital_twin.specifications.connections import (
+    ScrewAxisConnectionSpecification,
+)
+from semantic_digital_twin.specifications.kinematic_structure_entities import (
+    BodySpecification,
+)
+from semantic_digital_twin.world import World
+from semantic_digital_twin.world_description.connections import ScrewAxisConnection
+from semantic_digital_twin.world_description.degree_of_freedom import (
+    DegreeOfFreedomLimits,
+)
+from semantic_digital_twin.world_description.geometry import Scale
 
 from ..dataset.byte_language_model import ByteLanguageModel
 from ..planning_core.test_plan_language import steps_by_line
@@ -68,30 +86,75 @@ def grammar() -> TurnGrammar:
 
 
 @pytest.fixture
-def snapshot() -> WorldSnapshot:
+def named_world() -> NamedWorld:
     """
     :return: A kitchen with an open fridge that holds an apple.
     """
-    return WorldSnapshot(
-        world_graph=WorldGraph(
-            rooms=(RoomNode(identifier="kitchen_1", kind="kitchen"),),
-            places=(
-                PlaceNode(
-                    identifier="fridge_1",
-                    label="fridge",
-                    room_identifier="kitchen_1",
-                    capabilities=frozenset({PlaceCapability.OPENABLE}),
-                ),
-            ),
-            objects=(
-                ObjectNode(
-                    identifier="apple_1", label="apple", place_identifier="fridge_1"
-                ),
-            ),
+    world = World.create_with_root_body(root_body_name="root")
+    floor = Floor.create_with_new_body_in_world(
+        name="kitchen_floor",
+        world=world,
+        world_root_T_self=HomogeneousTransformationMatrix3Dimensional.from_xyz_rpy(
+            z=-0.05, reference_frame=world.root
         ),
-        robot_location="kitchen_1",
-        open_containers=frozenset({"fridge_1"}),
+        scale=Scale(x=4.0, y=4.0, z=0.1),
     )
+    with world.modify_world():
+        world.add_semantic_annotation(semantic_annotation=Kitchen(floor=floor))
+    base = BodySpecification(
+        name="robot_base",
+        parent_T_self=HomogeneousTransformationMatrix3Dimensional.from_xyz_rpy(
+            x=-1.0, z=0.1, reference_frame=world.root
+        ),
+    ).spawn(world=world)
+    MinimalRobot.from_branch_in_world(branch_root=base)
+    fridge = Fridge.create_with_new_body_in_world(
+        name="fridge",
+        world=world,
+        world_root_T_self=HomogeneousTransformationMatrix3Dimensional.from_xyz_rpy(
+            z=0.5, reference_frame=world.root
+        ),
+        scale=Scale(x=0.6, y=0.6, z=1.0),
+    )
+    door = Door.create_with_new_body_in_world(
+        name="fridge_door",
+        world=world,
+        world_root_T_self=HomogeneousTransformationMatrix3Dimensional.from_xyz_rpy(
+            x=0.32, z=0.5, reference_frame=world.root
+        ),
+        scale=Scale(x=0.04, y=0.6, z=1.0),
+    )
+    handle = Handle.create_with_new_body_in_world(
+        name="fridge_handle",
+        world=world,
+        world_root_T_self=HomogeneousTransformationMatrix3Dimensional.from_xyz_rpy(
+            x=0.36, y=0.2, z=0.5, reference_frame=world.root
+        ),
+        scale=Scale(x=0.04, y=0.04, z=0.15),
+    )
+    with world.modify_world():
+        door.add(part=handle)
+        door.mount_on_movable_joint(
+            connection_specification=ScrewAxisConnectionSpecification(
+                screw_axis=ScrewAxisConnection.create_revolute_screw_axis(
+                    axis=Vector3Dimensional.Z()
+                ),
+                dof_limits=DegreeOfFreedomLimits.from_position_range_and_speed(
+                    lower_position=0.0, upper_position=1.5, maximum_speed=1.0
+                ),
+            )
+        )
+        fridge.add(part=door)
+    door.movable_joint.position = door.movable_joint.dof.limits.upper.position
+    Apple.create_with_new_body_in_world(
+        name="apple",
+        world=world,
+        world_root_T_self=HomogeneousTransformationMatrix3Dimensional.from_xyz_rpy(
+            z=0.5, reference_frame=world.root
+        ),
+        scale=Scale(x=0.08, y=0.08, z=0.08),
+    )
+    return NamedWorld(world=world)
 
 
 def read_prompt_queries() -> list[str]:
@@ -449,14 +512,14 @@ def test_whatever_plan_is_written_can_be_read(
 
 
 def test_whatever_query_is_written_can_be_answered(
-    language_model: ByteLanguageModel, grammar: TurnGrammar, snapshot: WorldSnapshot
+    language_model: ByteLanguageModel, grammar: TurnGrammar, named_world: NamedWorld
 ) -> None:
     """
     Every turn that starts like a query is read back as its queries, and the world has
     an answer to each of them.
     """
     random = Random(0)
-    engine = WorldQueryEngine(snapshot=snapshot)
+    engine = WorldQueryEngine(named_world=named_world)
     texts = [
         language_model.write_random_text(
             grammar_text=grammar.to_gbnf_text(),
@@ -474,7 +537,9 @@ def test_whatever_query_is_written_can_be_answered(
     assert [turn.to_text() for turn in turns] == texts
     assert {answer.splitlines()[0] for answer in answers} == {
         AnswerText.NO_MATCHES,
-        "kitchen_1: fridge_1 [open]",
+        "kitchen_1: floor_1",
+        "kitchen_1: floor_1, fridge_1 [open]",
+        "kitchen_1: floor_1, fridge_1 [open] (apple_1)",
         "kitchen_1: fridge_1 [open] (apple_1)",
     }
 
@@ -490,11 +555,11 @@ def test_the_prompt_names_the_tool_and_every_capability() -> None:
     assert f"Capabilities: {', '.join(PlaceCapability)}." in prompt
 
 
-def test_the_world_answers_the_examples_of_the_prompt(snapshot: WorldSnapshot) -> None:
+def test_the_world_answers_the_examples_of_the_prompt(named_world: NamedWorld) -> None:
     """
     The kitchen has an apple and no table, and its fridge is not closed.
     """
-    engine = WorldQueryEngine(snapshot=snapshot)
+    engine = WorldQueryEngine(named_world=named_world)
 
     answers = [
         engine.answer_query(query=EqlQuery(query_text=query_text))
@@ -505,16 +570,16 @@ def test_the_world_answers_the_examples_of_the_prompt(snapshot: WorldSnapshot) -
         "kitchen_1: fridge_1 [open] (apple_1)",
         AnswerText.NO_MATCHES,
         AnswerText.NO_MATCHES,
-        "kitchen_1: fridge_1 [open]",
+        "kitchen_1: floor_1, fridge_1 [open]",
     ]
 
 
-def test_the_world_knows_every_field_the_prompt_names(snapshot: WorldSnapshot) -> None:
+def test_the_world_knows_every_field_the_prompt_names(named_world: NamedWorld) -> None:
     """
     The prompt lists the fields as ``room has names``.
     """
     prompt = InferenceResourcePath.PLANNING_PROMPT.read_text()
-    engine = WorldQueryEngine(snapshot=snapshot)
+    engine = WorldQueryEngine(named_world=named_world)
     fields = [
         f"{variable}.{field_name}"
         for variable, names in re.findall(

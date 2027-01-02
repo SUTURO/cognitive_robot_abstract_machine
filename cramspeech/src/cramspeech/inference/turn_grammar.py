@@ -13,7 +13,7 @@ from typing_extensions import Iterable
 
 from cramspeech.inference.resource_files import InferenceResourcePath
 from cramspeech.planning_core.plan_language import PlanKeyword, PlanStep, SayToken
-from cramspeech.planning_core.world import PlaceCapability
+from cramspeech.inference.named_world import PlaceCapability
 
 
 # %% vocabulary

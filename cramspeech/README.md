@@ -203,8 +203,8 @@ from pathlib import Path
 
 from huggingface_hub import hf_hub_download
 
+from cramspeech.inference.named_world import NamedWorld
 from cramspeech.inference.plan_model import PlanModel
-from cramspeech.inference.world_reader import WorldGraphReader
 from cramspeech.planning_core.exceptions import PlanLanguageError
 
 plan_model = PlanModel(                        # about 1.9 GB, downloaded once
@@ -213,7 +213,7 @@ plan_model = PlanModel(                        # about 1.9 GB, downloaded once
 transcript = recognizer.hear_next_utterance(timeout=10.0)
 plan = plan_model.plan_instruction(
     instruction=transcript.text,
-    snapshot=WorldGraphReader(world=world).read_snapshot(),  # the CRAM world of the robot
+    named_world=NamedWorld(world=world),  # the CRAM world of the robot
 )
 if isinstance(plan, PlanLanguageError):       # for example, the plan is cut off
     logging.warning("No plan: %s", plan)       # says what is wrong
@@ -282,8 +282,7 @@ is not downloaded again. Each voice has its own license, in its `MODEL_CARD` in
 and asks to be credited as "Jenny (Dioco)" wherever it speaks. Ryan is CC BY-NC-SA 4.0, for non-commercial use only.
 
 The tests replace the microphone, the models and Piper with stand-ins, so they need no audio
-hardware or download. One test of the world reader needs the meshes of the `iai_apartment` package.
-From the repository root:
+hardware or download. From the repository root:
 
 ```bash
 CRAM_ORM_BUILD=never python -m pytest test/cramspeech_test --confcutdir=test/cramspeech_test

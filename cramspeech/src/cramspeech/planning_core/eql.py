@@ -20,10 +20,20 @@ from krrood.entity_query_language.factories import (
     or_,
     variable_from,
 )
+from semantic_digital_twin.reasoning.queries import (
+    find_furniture_of_object,
+    find_the_room_of_an_object,
+    is_inside_furniture,
+    is_open,
+)
+from semantic_digital_twin.reasoning.robot_predicates import is_annotation_held
+from semantic_digital_twin.semantic_annotations.mixins import HasMovableJoint
+from semantic_digital_twin.semantic_annotations.part_whole.relationship import HasParts
+from semantic_digital_twin.semantic_annotations.semantic_annotations import Floor
 from typing_extensions import TYPE_CHECKING, Any
 
+from cramspeech.inference.named_world import NamedWorld, PlaceCapability
 from cramspeech.planning_core.exceptions import UnsupportedQuerySyntax
-from cramspeech.planning_core.world import PlaceCapability, RoomNode, WorldSnapshot
 
 if TYPE_CHECKING:
     from krrood.entity_query_language.query.query import Entity
@@ -76,6 +86,23 @@ class EqlQuery:
 
 # %% views
 @dataclass(frozen=True, kw_only=True)
+class RoomView:
+    """
+    A room as a query sees it.
+    """
+
+    identifier: str
+    """
+    The name plans use for the room.
+    """
+
+    names: frozenset[str]
+    """
+    The words a query finds the room by, in lower case.
+    """
+
+
+@dataclass(frozen=True, kw_only=True)
 class PlaceView:
     """
     A place as a query sees it.
@@ -91,7 +118,7 @@ class PlaceView:
     The words a query finds the place by, in lower case.
     """
 
-    room: RoomNode
+    room: RoomView
     """
     The room the place is in.
     """
@@ -129,7 +156,7 @@ class ItemView:
     """
 
     @property
-    def room(self) -> RoomNode:
+    def room(self) -> RoomView:
         """
         The room the object is in.
         """
@@ -175,9 +202,9 @@ class WorldQueryEngine:
     revealed.
     """
 
-    snapshot: WorldSnapshot
+    named_world: NamedWorld
     """
-    The world when the conversation starts.
+    The live CRAM world adapter when the conversation starts.
     """
 
     maximum_returned_matches: int = 16
@@ -194,41 +221,113 @@ class WorldQueryEngine:
         """
         Reveal where the robot stands, which the prompt tells.
         """
-        self.revealed_location_identifiers = {self.snapshot.robot_location}
+        self.revealed_location_identifiers = {
+            self.named_world.get_robot_room_identifier()
+        }
+
+    @cached_property
+    def room_views(self) -> tuple[RoomView, ...]:
+        """
+        Every room of the world, in the order of :attr:`named_world`.
+        """
+        return tuple(
+            RoomView(
+                identifier=self.named_world.get_identifier(entity=room),
+                names=self.named_world.get_names(entity=room),
+            )
+            for room in self.named_world.rooms
+        )
 
     @cached_property
     def place_views(self) -> tuple[PlaceView, ...]:
         """
-        Every place of the world, in the order of the world graph.
+        Every floor and top-level furniture place of the world.
         """
-        graph = self.snapshot.world_graph
-        rooms = {room.identifier: room for room in graph.rooms}
-        return tuple(
-            PlaceView(
-                identifier=place.identifier,
-                names=place.names,
-                room=rooms[place.room_identifier],
-                capabilities=place.capabilities,
-                is_open=place.identifier in self.snapshot.open_containers,
+        room_view_by_room = dict(zip(self.named_world.rooms, self.room_views))
+        places: list[PlaceView] = []
+        for room, room_view in room_view_by_room.items():
+            places.append(
+                PlaceView(
+                    identifier=self.named_world.get_identifier(entity=room.floor),
+                    names=self.named_world.get_names(entity=room.floor),
+                    room=room_view,
+                    capabilities=self.named_world.get_capabilities(place=room.floor),
+                    is_open=False,
+                )
             )
-            for place in graph.places
-        )
+        for furniture in self.named_world.furniture:
+            room = find_the_room_of_an_object(furniture)
+            if room not in room_view_by_room:
+                continue
+            place_is_open = (
+                False
+                if isinstance(furniture, Floor)
+                else (
+                    is_open(annotation=furniture)
+                    if isinstance(furniture, (HasMovableJoint, HasParts))
+                    else False
+                )
+            )
+            places.append(
+                PlaceView(
+                    identifier=self.named_world.get_identifier(entity=furniture),
+                    names=self.named_world.get_names(entity=furniture),
+                    room=room_view_by_room[room],
+                    capabilities=self.named_world.get_capabilities(place=furniture),
+                    is_open=place_is_open,
+                )
+            )
+        return tuple(places)
 
     @cached_property
     def item_views(self) -> tuple[ItemView, ...]:
         """
-        Every object that is not hidden inside a closed place, in the order of the world
-        graph.
+        Every object that is not held and not hidden inside a closed place.
         """
-        places = {place.identifier: place for place in self.place_views}
-        return tuple(
-            ItemView(
-                identifier=item.identifier,
-                names=item.names,
-                place=places[item.place_identifier],
+        place_view_by_identifier = {
+            place.identifier: place for place in self.place_views
+        }
+        items: list[ItemView] = []
+        for item in self.named_world.objects:
+            if is_annotation_held(item=item):
+                continue
+            furniture = find_furniture_of_object(item=item)
+            if furniture is not None:
+                place_identifier = self.named_world.get_identifier(entity=furniture)
+                place_view = place_view_by_identifier.get(place_identifier)
+                if place_view is None:
+                    continue
+                if (
+                    PlaceCapability.OPENABLE in place_view.capabilities
+                    and is_inside_furniture(item=item, furniture=furniture)
+                    and not place_view.is_open
+                ):
+                    continue
+            else:
+                room = find_the_room_of_an_object(item)
+                if room is None:
+                    continue
+                place_view = place_view_by_identifier[
+                    self.named_world.get_identifier(entity=room.floor)
+                ]
+            items.append(
+                ItemView(
+                    identifier=self.named_world.get_identifier(entity=item),
+                    names=self.named_world.get_names(entity=item),
+                    place=place_view,
+                )
             )
-            for item in self.snapshot.world_graph.objects
-            if not item.is_enclosed or places[item.place_identifier].is_open
+        return tuple(items)
+
+    @cached_property
+    def held_item_identifiers(self) -> tuple[str, ...]:
+        """
+        Identifiers of objects held by the robot or resting on a held object.
+        """
+        return tuple(
+            self.named_world.get_identifier(entity=item)
+            for item in self.named_world.objects
+            if is_annotation_held(item=item)
         )
 
     def answer_query(self, *, query: EqlQuery) -> str:
@@ -250,16 +349,14 @@ class WorldQueryEngine:
         ] or [AnswerText.NO_MATCHES]
         if len(matches) > len(shown):
             lines.append(f"{AnswerText.MORE_MATCHES}: {len(matches) - len(shown)}")
-        held_objects = self.snapshot.world_graph.held_objects
-        if held_objects and query.variable is QueryVariable.ITEM:
+        if self.held_item_identifiers and query.variable is QueryVariable.ITEM:
             lines.append(
-                f"{AnswerText.HOLDING}: "
-                f"{', '.join(item.identifier for item in held_objects)}"
+                f"{AnswerText.HOLDING}: {', '.join(self.held_item_identifiers)}"
             )
         return "\n".join(lines)
 
     def group_by_room(
-        self, *, matches: list[RoomNode | PlaceView | ItemView]
+        self, *, matches: list[RoomView | PlaceView | ItemView]
     ) -> dict[str, dict[PlaceView, list[str]]]:
         """
         :param matches: Rooms, or places, or items.
@@ -270,7 +367,7 @@ class WorldQueryEngine:
         rooms: defaultdict[str, dict[PlaceView, list[str]]] = defaultdict(dict)
         for match in matches:
             match match:
-                case RoomNode():
+                case RoomView():
                     rooms[match.identifier].update(
                         {place: [] for place in self.place_views if place.room == match}
                     )
@@ -323,7 +420,7 @@ class WorldQueryEngine:
         :return: The query as an expression of the entity query language.
         """
         names = {
-            QueryVariable.ROOM: variable_from(self.snapshot.world_graph.rooms),
+            QueryVariable.ROOM: variable_from(self.room_views),
             QueryVariable.PLACE: variable_from(self.place_views),
             QueryVariable.ITEM: variable_from(self.item_views),
             **{

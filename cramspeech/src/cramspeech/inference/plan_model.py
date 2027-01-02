@@ -23,8 +23,8 @@ from cramspeech.planning_core.eql import WorldQueryEngine
 from cramspeech.planning_core.plan_language import InstructionPlan
 
 if TYPE_CHECKING:
+    from cramspeech.inference.named_world import NamedWorld
     from cramspeech.planning_core.exceptions import PlanLanguageError
-    from cramspeech.planning_core.world import WorldSnapshot
 
 
 # %% plan model
@@ -46,18 +46,19 @@ class PlanModel(GrammarConstrainedModel):
     """
 
     def plan_instruction(
-        self, *, instruction: str, snapshot: WorldSnapshot
+        self, *, instruction: str, named_world: NamedWorld
     ) -> InstructionPlan | PlanLanguageError:
         """
         :param instruction: The spoken instruction.
-        :param snapshot: The world when the instruction is given.
+        :param named_world: The live CRAM world adapter when the instruction is given.
         :return: The plan, or why there is none: a turn of the model that is neither a
             query nor a plan, such as one cut off at :attr:`maximum_output_token_count`,
             or a conversation that grows longer than :attr:`context_token_count`.
         """
-        engine = WorldQueryEngine(snapshot=snapshot)
+        engine = WorldQueryEngine(named_world=named_world)
         conversation = PlanningConversation(
-            instruction=instruction, robot_location=snapshot.robot_location
+            instruction=instruction,
+            robot_location=named_world.get_robot_room_identifier(),
         )
         while isinstance(
             turn := self.write_turn(conversation=conversation, engine=engine), QueryTurn
