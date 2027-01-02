@@ -631,14 +631,16 @@ class LookupStepMapper(StepMapper):
         item = next(
             (item for item in nearest_first.evaluate() if item in matches), None
         )
-        if item is None or self.named_world.item_nodes[item].is_enclosed:
+        if item is None or self.named_world.is_object_enclosed(item=item):
             return super().create_search(step=step)
         self.found_object = item
-        label = self.named_world.item_nodes[item].label
-        room = self.named_world.read_room_kind(
-            room=find_the_room_of_an_object(semantic_annotation=item)
+        label = self.named_world.get_label(entity=item)
+        room = self.named_world.get_label(
+            entity=find_the_room_of_an_object(semantic_annotation=item)
         )
-        furniture = self.named_world.places[location].label
+        furniture = self.named_world.get_label(
+            entity=self.named_world.locations[location]
+        )
         return [
             LookAtAction(
                 look_target=Pose3Dimensional(reference_frame=item.root),
@@ -1057,9 +1059,16 @@ class GpsrDemonstration(RobotDemonstration):
         :return: The tasks as :meth:`TaskDialog.ask_for_tasks` returns them.
         """
         mapper = self.create_mapper(world=world)
-        graph = mapper.named_world.named_entities.world_graph
-        names = [node.label for node in (*graph.objects, *graph.places)]
-        names += [room.kind for room in graph.rooms]
+        named_world = mapper.named_world
+        names = [
+            named_world.get_label(entity=entity)
+            for entity in (
+                *named_world.objects,
+                *(room.floor for room in named_world.rooms),
+                *named_world.furniture,
+                *named_world.rooms,
+            )
+        ]
         self.recognizer.transcriber.hotwords = list(dict.fromkeys(names))
 
         def say(sentence: str) -> None:
@@ -1281,7 +1290,7 @@ class GpsrDemonstration(RobotDemonstration):
         mapper = self.create_mapper(world=world)
         if mapper.held_object is None:
             return
-        label = mapper.named_world.item_nodes[mapper.held_object].label
+        label = mapper.named_world.get_label(entity=mapper.held_object)
         self.perform_step(
             step=PlaceStep(object_name=label, location=mapper.location_identifier),
             mapper=mapper,
