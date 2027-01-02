@@ -510,13 +510,20 @@ def replace_unnamed_furniture_by_its_room(
                 next_step, FindObjectStep
             ):
                 continue
-            furniture = named_world.places.get(step.location)
-            if furniture is None or any(
-                re.search(rf"\b{re.escape(name)}\b", instruction.casefold())
-                for name in furniture.names
+            furniture = named_world.locations.get(step.location)
+            if (
+                furniture is None
+                or isinstance(furniture, Room)
+                or any(
+                    re.search(rf"\b{re.escape(name)}\b", instruction.casefold())
+                    for name in named_world.get_names(entity=furniture)
+                )
             ):
                 continue
-            steps[index] = NavigateToLocationStep(location=furniture.room_identifier)
+            room_identifier = named_world.get_identifier(
+                entity=named_world.get_room(identifier=step.location)
+            )
+            steps[index] = NavigateToLocationStep(location=room_identifier)
         commands.append(CommandPlan(steps=tuple(steps)))
     return InstructionPlan(commands=tuple(commands))
 
@@ -1141,7 +1148,7 @@ class GpsrDemonstration(RobotDemonstration):
         """
         named_world = NamedWorld(world=world)
         plan = self.plan_model.plan_instruction(
-            instruction=instruction, snapshot=named_world.read_snapshot()
+            instruction=instruction, named_world=named_world
         )
         if isinstance(plan, PlanLanguageError):
             logger.warning("The plan model wrote no plan: %s", plan)

@@ -15,6 +15,7 @@ from pathlib import Path
 
 from coraplex.plans.executors import KinematicallySimulatedPlanExecutor
 from cramspeech.execution.step_mapper import StepMapper
+from cramspeech.inference.named_world import NamedWorld
 from cramspeech.inference.plan_model import PlanModel
 from cramspeech.planning_core.exceptions import PlanLanguageError
 from cramspeech.planning_core.plan_language import (
@@ -22,7 +23,6 @@ from cramspeech.planning_core.plan_language import (
     PlanStep,
     SayToken,
 )
-from cramspeech.planning_core.world import WorldSnapshot
 
 
 # %% stored plans
@@ -43,7 +43,7 @@ class StoredPlans(PlanModel):
     """
 
     def plan_instruction(
-        self, *, instruction: str, snapshot: WorldSnapshot
+        self, *, instruction: str, named_world: NamedWorld
     ) -> InstructionPlan | PlanLanguageError:
         """
         Differs from :meth:`PlanModel.plan_instruction` in reading :attr:`plan_texts`.
