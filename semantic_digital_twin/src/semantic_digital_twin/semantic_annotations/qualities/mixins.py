@@ -109,14 +109,15 @@ class HasMaterialElasticity(HasMassDensity, Mixin):
     """
 
 
-# %% Qualities of outer coverings
+# %% Qualities of sheets and outer coverings
 
 
 @dataclass(eq=False, kw_only=True)
 class HasPhysicalThickness(HasQualities, Mixin):
     """
-    A mixin class for semantic annotations that are the outer covering of an object,
-    such as the peel of a fruit or the shell of an egg.
+    A mixin class for semantic annotations that are thin across their surface: a sheet,
+    such as a cloth, or the outer covering of an object, such as the peel of a fruit or
+    the shell of an egg.
     """
 
     physical_thickness: PhysicalThickness | None = field(
