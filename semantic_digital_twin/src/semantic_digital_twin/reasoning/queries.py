@@ -7,7 +7,6 @@ from __future__ import annotations
 
 from collections import defaultdict
 
-import numpy as np
 from krrood.inheritance_path_length import (
     nearest_common_ancestor,
     inheritance_path_length,
@@ -379,48 +378,46 @@ def find_supporting_annotation(*, item: HasRootBody) -> SemanticAnnotation | Non
     """
     world = item._world
     item_bodies = item.bodies_with_collision
+    if not item_bodies:
+        return None
     excluded_bodies = set(item.bodies)
     candidates = [
         body for body in world.bodies_with_collision if body not in excluded_bodies
     ]
     support_body: Body | None = None
-    if item_bodies and candidates:
+    if candidates:
+        item_body = variable(Body, item_bodies)
         candidate = variable(Body, candidates)
-        for item_body in item_bodies:
-            support_body = next(
-                an(
-                    entity(candidate).where(
-                        SupportedBy(supported=item_body, supporting=candidate)
-                    )
-                ).evaluate(),
-                None,
-            )
-            if support_body is not None:
-                break
-
-    if support_body is None and item_bodies:
-        ray_tracer = RayTracer(world=world)
-        ray_tracer.scene.delete_geometry(
-            [
-                ray_tracer.scene.graph[node][1]
-                for node, body_index in ray_tracer.scene_to_index.items()
-                if ray_tracer.index_to_body[body_index] in excluded_bodies
-            ]
+        support_body = next(
+            an(
+                entity(candidate).where(
+                    SupportedBy(supported=item_body, supporting=candidate)
+                )
+            ).evaluate(),
+            None,
         )
-        if ray_tracer.scene.geometry:
-            root_P_origin = (
-                item.bounding_box_collection_in_frame(reference_frame=world.root)
-                .bounding_box()
-                .center[:3]
-            )
-            root_V_down = np.array([0.0, 0.0, -1.0])
-            origins = np.array([root_P_origin])
-            hits = ray_tracer.ray_test(
-                origin_points=origins,
-                target_points=origins + root_V_down,
-            )
-            if len(hits.bodies) > 0:
-                support_body = hits.bodies[0]
+
+    if support_body is None:
+        root_P_origin = (
+            item.bounding_box_collection_in_frame(reference_frame=world.root)
+            .bounding_box()
+            .center
+        )
+        root_P_target = root_P_origin - Vector3Dimensional.Z(reference_frame=world.root)
+        hits = RayTracer(world=world).ray_test(
+            origin_points=root_P_origin.to_np()[:3],
+            target_points=root_P_target.to_np()[:3],
+            multiple_hits=True,
+        )
+        support_body = max(
+            (
+                (hit_point[2], body)
+                for hit_point, body in zip(hits.hit_points, hits.bodies)
+                if body not in excluded_bodies
+            ),
+            key=lambda hit: hit[0],
+            default=(0.0, None),
+        )[1]
 
     if support_body is None:
         return None
@@ -438,18 +435,17 @@ def find_supporting_annotation(*, item: HasRootBody) -> SemanticAnnotation | Non
         matches = annotations_by_root.get(ancestor)
         if not matches:
             continue
-        for match in matches:
-            if isinstance(match, IsGraspable) and not isinstance(
-                match, (Door, Furniture, Handle)
-            ):
-                return match
-        for match in matches:
-            if match in top_level_furniture:
-                return match
-        for match in matches:
-            if isinstance(match, Floor):
-                return match
-        return matches[0]
+        return min(
+            matches,
+            key=lambda match: (
+                not (
+                    isinstance(match, IsGraspable)
+                    and not isinstance(match, (Door, Furniture, Handle))
+                ),
+                match not in top_level_furniture,
+                not isinstance(match, Floor),
+            ),
+        )
     return None
 
 
@@ -469,54 +465,33 @@ def find_furniture_of_object(*, item: IsGraspable) -> HasRootBody | None:
         )
         for body in end_effector.held_bodies
     }
-    if not held_bodies.isdisjoint(item.bodies):
-        return None
     furniture_by_root = {
         furniture.root: furniture for furniture in find_top_level_furniture(world=world)
     }
-    attached_chain = world.compute_chain_of_kinematic_structure_entities(
-        root=world.root, tip=item.root
-    )
-    attached_furniture = next(
-        (
-            furniture_by_root[ancestor]
-            for ancestor in reversed(attached_chain)
-            if ancestor in furniture_by_root
-        ),
-        None,
-    )
-    if attached_furniture is not None:
-        return attached_furniture
-
-    visited: set[SemanticAnnotation] = {item}
+    visited: set[SemanticAnnotation] = set()
     current: HasRootBody = item
-    while True:
-        support = find_supporting_annotation(item=current)
-        if (
-            support is None
-            or isinstance(support, Floor)
-            or not held_bodies.isdisjoint(support.bodies)
-        ):
+    while current not in visited:
+        if not held_bodies.isdisjoint(current.bodies):
             return None
-        if not isinstance(support, HasRootBody):
-            return None
-        support_chain = world.compute_chain_of_kinematic_structure_entities(
-            root=world.root, tip=support.root
+        visited.add(current)
+        chain = world.compute_chain_of_kinematic_structure_entities(
+            root=world.root, tip=current.root
         )
-        supporting_furniture = next(
+        furniture = next(
             (
                 furniture_by_root[ancestor]
-                for ancestor in reversed(support_chain)
+                for ancestor in reversed(chain)
                 if ancestor in furniture_by_root
             ),
             None,
         )
-        if supporting_furniture is not None:
-            return supporting_furniture
-        if support in visited:
+        if furniture is not None:
+            return furniture
+        support = find_supporting_annotation(item=current)
+        if not isinstance(support, HasRootBody) or isinstance(support, Floor):
             return None
-        visited.add(support)
         current = support
+    return None
 
 
 @symbolic_function
@@ -539,27 +514,22 @@ def is_inside_furniture(
     item_bodies = item.bodies_with_collision
     if not item_bodies:
         return False
-    furniture_bodies: list[Body] = []
-    seen: set[SemanticAnnotation] = {furniture}
-    queue: list[SemanticAnnotation] = [furniture]
-    while queue:
-        current = queue.pop(0)
-        if isinstance(current, HasRootBody):
-            collision = current.root.collision
-            if collision is not None and collision.shapes:
-                furniture_bodies.append(current.root)
-        if not isinstance(current, HasParts):
-            continue
-        for part in current.parts:
-            if part in seen or isinstance(part, Sink):
-                continue
-            seen.add(part)
-            queue.append(part)
-    return any(
-        InsideOf(body=item_body, other=furniture_body).compute_containment_ratio()
+    if any(
+        InsideOf(body=item_body, other=furniture.root).compute_containment_ratio()
         > minimum_containment_ratio
         for item_body in item_bodies
-        for furniture_body in furniture_bodies
+    ):
+        return True
+    if not isinstance(furniture, HasParts):
+        return False
+    return any(
+        is_inside_furniture(
+            item=item,
+            furniture=part,
+            minimum_containment_ratio=minimum_containment_ratio,
+        )
+        for part in furniture.parts
+        if isinstance(part, HasRootBody) and not isinstance(part, Sink)
     )
 
 
